@@ -5,12 +5,15 @@ const mode = vercelEnvironment === 'preview' ? 'preview'
       process.env.NEXT_PUBLIC_STUDENT_PORTAL_DEMO_EMULATORS === 'true' ? 'emulator'
   : 'disabled';
 
+const studentPortalAllowed = mode === 'preview' || mode === 'emulator' ||
+  (mode === 'production' && process.env.STUDENT_PORTAL_PRODUCTION_ENABLED === 'true');
+
 export default {
   env: {
     NEXT_PUBLIC_GRADEFLOW_FIREBASE_MODE: mode,
-    NEXT_PUBLIC_STUDENT_PORTAL_ENABLED: ['preview', 'emulator'].includes(mode) &&
+    NEXT_PUBLIC_STUDENT_PORTAL_ENABLED: studentPortalAllowed &&
       process.env.NEXT_PUBLIC_STUDENT_PORTAL_ENABLED === 'true' ? 'true' : 'false',
-    NEXT_PUBLIC_STUDENT_PORTAL_ADMIN_ENABLED: ['preview', 'emulator'].includes(mode) &&
+    NEXT_PUBLIC_STUDENT_PORTAL_ADMIN_ENABLED: studentPortalAllowed &&
       process.env.NEXT_PUBLIC_STUDENT_PORTAL_ADMIN_ENABLED === 'true' ? 'true' : 'false',
   },
 };

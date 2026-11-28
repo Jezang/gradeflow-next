@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {firebaseConfig} from '../lib/firebase-config.ts';
-import {readStagingServiceAccount, selectFirebaseWebConfig, validateStudentFirebaseTarget} from '../lib/firebase-environment.ts';
+import {readStudentServiceAccount, selectFirebaseWebConfig, validateStudentFirebaseTarget} from '../lib/firebase-environment.ts';
 
 const projectId = 'gradeflow-staging-test';
 const preview = {
@@ -21,11 +21,14 @@ test('preview requires an isolated web configuration and never falls back to pro
   assert.deepEqual(selectFirebaseWebConfig('production', preview), firebaseConfig);
 });
 
-test('server refuses project mismatches, Production mode and preview emulator variables', () => {
+test('server only accepts the correct project for each hosted environment', () => {
   assert.equal(validateStudentFirebaseTarget('preview', projectId, projectId), projectId);
   assert.throws(() => validateStudentFirebaseTarget('preview', projectId, firebaseConfig.projectId));
   assert.throws(() => validateStudentFirebaseTarget('preview', firebaseConfig.projectId, firebaseConfig.projectId));
   assert.throws(() => validateStudentFirebaseTarget('production', projectId, projectId));
+  const productionProject = firebaseConfig.projectId;
+  assert.equal(validateStudentFirebaseTarget('production', productionProject, productionProject), productionProject);
+  assert.throws(() => validateStudentFirebaseTarget('production', productionProject, productionProject, undefined, '127.0.0.1:8080'));
   assert.throws(() => validateStudentFirebaseTarget('preview', projectId, projectId, '127.0.0.1:9099'));
 });
 
@@ -43,15 +46,15 @@ test('staging service-account project and email domain must match', () => {
     client_email: 'synthetic@' + projectId + '.iam.gserviceaccount.com',
     private_key: '-----BEGIN PRIVATE KEY-----\nTEST-PLACEHOLDER',
   };
-  assert.equal(readStagingServiceAccount(JSON.stringify(testAccount), projectId).projectId, projectId);
-  assert.throws(() => readStagingServiceAccount(JSON.stringify({...testAccount, project_id: firebaseConfig.projectId}), projectId));
-  assert.throws(() => readStagingServiceAccount(JSON.stringify({...testAccount, client_email: 'synthetic@example.invalid'}), projectId));
-  assert.throws(() => readStagingServiceAccount(undefined, projectId));
+  assert.equal(readStudentServiceAccount(JSON.stringify(testAccount), projectId).projectId, projectId);
+  assert.throws(() => readStudentServiceAccount(JSON.stringify({...testAccount, project_id: firebaseConfig.projectId}), projectId));
+  assert.throws(() => readStudentServiceAccount(JSON.stringify({...testAccount, client_email: 'synthetic@example.invalid'}), projectId));
+  assert.throws(() => readStudentServiceAccount(undefined, projectId));
 });
 
-test('Next build ignores supplied mode and keeps production portal switches closed', async () => {
+test('Next build ignores supplied mode and requires explicit opt-in for production portal switches', async () => {
   const keys = [
-    'VERCEL', 'VERCEL_ENV', 'NEXT_PUBLIC_GRADEFLOW_FIREBASE_MODE',
+    'VERCEL', 'VERCEL_ENV', 'NEXT_PUBLIC_GRADEFLOW_FIREBASE_MODE', 'STUDENT_PORTAL_PRODUCTION_ENABLED',
     'NEXT_PUBLIC_STUDENT_PORTAL_ENABLED', 'NEXT_PUBLIC_STUDENT_PORTAL_ADMIN_ENABLED',
   ];
   const previous = Object.fromEntries(keys.map(key => [key, process.env[key]]));
@@ -66,10 +69,16 @@ test('Next build ignores supplied mode and keeps production portal switches clos
 
     process.env.VERCEL = '1';
     process.env.VERCEL_ENV = 'production';
+    delete process.env.STUDENT_PORTAL_PRODUCTION_ENABLED;
     const production = (await import('../next.config.mjs?production')).default.env;
     assert.equal(production.NEXT_PUBLIC_GRADEFLOW_FIREBASE_MODE, 'production');
     assert.equal(production.NEXT_PUBLIC_STUDENT_PORTAL_ENABLED, 'false');
     assert.equal(production.NEXT_PUBLIC_STUDENT_PORTAL_ADMIN_ENABLED, 'false');
+
+    process.env.STUDENT_PORTAL_PRODUCTION_ENABLED = 'true';
+    const enabledProduction = (await import('../next.config.mjs?enabled-production')).default.env;
+    assert.equal(enabledProduction.NEXT_PUBLIC_STUDENT_PORTAL_ENABLED, 'true');
+    assert.equal(enabledProduction.NEXT_PUBLIC_STUDENT_PORTAL_ADMIN_ENABLED, 'true');
 
     process.env.VERCEL_ENV = 'preview';
     const staging = (await import('../next.config.mjs?preview')).default.env;
