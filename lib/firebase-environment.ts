@@ -37,21 +37,24 @@ export function validateStudentFirebaseTarget(
   }
   if (mode === 'preview' && projectPattern.test(serverProject) && serverProject !== firebaseConfig.projectId &&
       !serverProject.startsWith('demo-') && !authEmulator && !dbEmulator) return serverProject;
+  if (mode === 'production' && serverProject === firebaseConfig.projectId && !authEmulator && !dbEmulator) {
+    return serverProject;
+  }
   throw Error('Student Firebase target is unavailable');
 }
 
-export function readStagingServiceAccount(value: string | undefined, projectId: string) {
+export function readStudentServiceAccount(value: string | undefined, projectId: string) {
   let parsed: Record<string, unknown>;
   try {
     parsed = JSON.parse(value ?? '');
   } catch {
-    throw Error('Missing staging Firebase credentials');
+    throw Error('Missing student Firebase credentials');
   }
   const {project_id, client_email, private_key, type} = parsed ?? {};
   if (type !== 'service_account' || project_id !== projectId ||
       typeof client_email !== 'string' || !client_email.endsWith('@' + projectId + '.iam.gserviceaccount.com') ||
       typeof private_key !== 'string' || !private_key.startsWith('-----BEGIN PRIVATE KEY-----')) {
-    throw Error('Staging Firebase credentials must match the staging project');
+    throw Error('Student Firebase credentials must match the configured project');
   }
   return {projectId, clientEmail: client_email, privateKey: private_key};
 }
