@@ -1,7 +1,6 @@
 'use client';
 
 import Link from 'next/link';
-import {PortalQuickLinks} from '../components/portal-quick-links';
 import {useEffect, useState, type FormEvent} from 'react';
 import {onAuthStateChanged, type User} from 'firebase/auth';
 import {studentAuth} from '../../lib/firebase';
@@ -24,17 +23,6 @@ export default function StudentPage() {
   const [passwordChanged, setPasswordChanged] = useState(false);
   const [activationOpen, setActivationOpen] = useState(false);
   const [activated, setActivated] = useState(false);
-  const [theme, setTheme] = useState<'sakura' | 'mint'>('sakura');
-
-  useEffect(() => {
-    try {if (window.localStorage.getItem('gradeflow-student-theme') === 'mint') setTheme('mint')} catch {}
-  }, []);
-
-  function changeTheme(value: 'sakura' | 'mint') {
-    setTheme(value);
-    try {window.localStorage.setItem('gradeflow-student-theme',value)} catch {}
-  }
-
   useEffect(() => {
     if (!enabled) return;
     try {
@@ -48,12 +36,10 @@ export default function StudentPage() {
   }, [authAttempt]);
 
   return (
-    <main className="student-preview student-portal" data-theme={theme}>
-      <header id="student-overview">
-        <span className="student-avatar" aria-hidden="true">🌸</span>
-        <h1>GradeFlow สำหรับนักเรียน</h1>
+    <main className="student-preview student-portal">
+      <header>
+        <h1>คะแนนของฉัน</h1>
       </header>
-      {enabled && <PortalQuickLinks role="student" />}
       {!enabled ? (
         <section>
           <h2>ยังไม่เปิดให้บริการ</h2>
@@ -75,8 +61,6 @@ export default function StudentPage() {
           readTerms={readStudentTerms}
           readWorks={readStudentWorks}
           signOut={studentSignOut}
-          theme={theme}
-          setTheme={changeTheme}
           passwordSettings={<StudentPasswordChange user={session.user} onChanged={async () => {
             setPasswordChanged(true);
             await studentSignOut();
