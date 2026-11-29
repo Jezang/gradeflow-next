@@ -20,7 +20,7 @@ export function staffGradeLookupEnabled(env: NodeJS.ProcessEnv) {
   );
 }
 
-export async function readStaffStudentResults(db: Firestore, uid: string, studentNumber: string, termId?: string, ranks = false) {
+export async function readStaffStudentResults(db: Firestore, uid: string, studentNumber: string, termId?: string, ranks = false, initial = false) {
   if (!validStudentProjectionId(uid) || !/^[0-9]{1,32}$/.test(studentNumber) ||
       (termId !== undefined && !validStudentProjectionId(termId))) return null;
   return db.runTransaction(async tx => {
@@ -31,14 +31,17 @@ export async function readStaffStudentResults(db: Firestore, uid: string, studen
     if (matches.size !== 1 || matches.docs[0].get('active') !== true) return null;
     const studentId = matches.docs[0].id;
     if (!validStudentProjectionId(studentId)) return null;
+    let termList: {id:string;label:string}[]|undefined;
     if (termId === undefined) {
       const terms = await tx.get(db.collection('terms').limit(101));
       if (terms.size > 100) throw Error('Too many terms');
-      return {terms:terms.docs.map(doc => {
+      termList = terms.docs.map(doc => {
         const label = doc.get('name');
         if (!validStudentProjectionId(doc.id) || !validStudentProjectionLabel(label)) throw Error('Invalid term');
         return {id:doc.id,label};
-      }).sort((a,b) => b.id.localeCompare(a.id,'en',{numeric:true}))};
+      }).sort((a,b) => b.id.localeCompare(a.id,'en',{numeric:true}));
+      if (!initial || !termList.length) return {terms:termList, ...(initial?{initialResult:null,selectedTerm:''}:{})};
+      termId = termList[0].id;
     }
     const term = await tx.get(db.doc('terms/' + termId));
     if (!term.exists) return null;
@@ -61,7 +64,8 @@ export async function readStaffStudentResults(db: Firestore, uid: string, studen
         }
       }
     }
-    return {summary:publishedStudentSummary(works),standings,works:works.map(({id,title,course,subjectName,score,maxScore,submitted,attendance}) =>
+    const resultData = {summary:publishedStudentSummary(works),standings,works:works.map(({id,title,course,subjectName,score,maxScore,submitted,attendance}) =>
       ({id,title,subject:subjectName ?? course,score,maxScore,submitted,...(attendance?{attendance}:{})}))};
+    return termList ? {terms:termList, selectedTerm:termId,initialResult:resultData}:resultData;
   },{readOnly:true});
 }
