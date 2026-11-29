@@ -139,3 +139,37 @@ test('onboarding queue leaves existing credentials untouched and rejects ambiguo
   assert.deepEqual(writes,[]);
  }
 });
+
+import {queueRosterAccounts,summarizeRosterQueue} from '../lib/student-onboarding-client.ts';
+
+test('post-save queue chunks requests, deduplicates IDs and counts confirmed outcomes',async()=>{
+ const ids=Array.from({length:12},(_,i)=>String(i+1).padStart(5,'0'));
+ const batches=[];
+ const send=async(_url,init)=>{
+  const {studentIds}=JSON.parse(init.body);
+  batches.push(studentIds);
+  return Response.json({results:studentIds.map(studentId=>({studentId,status:'queued'}))});
+ };
+ const result=await queueRosterAccounts([...ids,ids[0]],{getIdToken:async()=> 'demo-token'},()=>true,send);
+ assert.deepEqual(batches.map(b=>b.length),[10,2]);
+ assert.deepEqual(summarizeRosterQueue(result),{pending:12,existing:0,review:[]});
+});
+
+test('post-save queue reports denied, malformed and changed sessions as unconfirmed',async()=>{
+ const user={getIdToken:async()=> 'demo-token'};
+ for(const send of [
+  async()=>new Response(null,{status:403}),
+  async()=>Response.json({results:[{studentId:'wrong-id',status:'queued'}]}),
+  async()=>Response.json({results:[{studentId:'00123',status:'activated'}]}),
+  async()=>{throw Error('network')},
+ ]){
+  assert.deepEqual(await queueRosterAccounts(['00123'],user,()=>true,send),[{studentId:'00123',status:'needs-review'}]);
+ }
+ assert.deepEqual(await queueRosterAccounts(['00123'],user,()=>false,async()=>assert.fail('Must not request after sign-out')),[{studentId:'00123',status:'needs-review'}]);
+});
+
+test('post-save queue distinguishes already pending and existing accounts',async()=>{
+ const result=await queueRosterAccounts(['00123','00456'],{getIdToken:async()=> 'demo-token'},()=>true,
+  async()=>Response.json({results:[{studentId:'00456',status:'existing-account'},{studentId:'00123',status:'already-queued'}]}));
+ assert.deepEqual(summarizeRosterQueue(result),{pending:1,existing:1,review:[]});
+});
