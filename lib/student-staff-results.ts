@@ -51,7 +51,7 @@ export async function readStaffStudentResults(db: Firestore, uid: string, studen
       const hall = await readStaffHall(db,tx,studentId,termId);
       return {standings:{room:hall.room.rank,overall:hall.overall.rank},hall};
     }
-    const source = adminSourceAdapter(db,{getDocument:ref=>tx.get(ref as DocumentReference),getQuery:query=>tx.get(query as unknown as Query)});
+    const source = adminSourceAdapter(db,{getDocument:ref=>tx.get(ref as DocumentReference),getDocuments:refs=>tx.getAll(...refs as DocumentReference[]),getQuery:query=>tx.get(query as unknown as Query)});
     const result = await readStudentProjectionSource(source,studentId,termId);
     const works = planStudentProjection(studentId,termId,result.rows);
     // Ranking uses the same active roster/work scope as the teacher Hall of Fame.
