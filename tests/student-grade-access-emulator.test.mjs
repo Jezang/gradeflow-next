@@ -145,11 +145,16 @@ test('student number preview shows invented grades only and always fails closed 
 });
 
 test('staff trial uses original academic records, rejects unauthorized staff and fails closed outside staging', async () => {
-  const {readStaffStudentResults, staffTrialEnabled} = await import('../lib/student-staff-results.ts');
+  const {readStaffStudentResults, staffTrialEnabled, staffGradeLookupEnabled} = await import('../lib/student-staff-results.ts');
   const base = {VERCEL:'1',VERCEL_ENV:'preview',STUDENT_PORTAL_PROJECT_ID:'radeflow-next-staging',STUDENT_PORTAL_SERVER_ENABLED:'true'};
   assert.equal(staffTrialEnabled(base),true);
   assert.equal(staffTrialEnabled({...base,VERCEL_ENV:'production'}),false);
   assert.equal(staffTrialEnabled({...base,STUDENT_PORTAL_PROJECT_ID:'gradeflow-next'}),false);
+  const production = {...base,VERCEL_ENV:'production',STUDENT_PORTAL_PROJECT_ID:'gradeflow-next',STUDENT_PORTAL_SERVER_ENABLED:'false'};
+  assert.equal(staffGradeLookupEnabled(production),false);
+  assert.equal(staffGradeLookupEnabled({...production,STUDENT_STAFF_LOOKUP_PRODUCTION_ENABLED:'true'}),true);
+  assert.equal(staffGradeLookupEnabled({...production,STUDENT_STAFF_LOOKUP_PRODUCTION_ENABLED:'true',STUDENT_PORTAL_PROJECT_ID:'radeflow-next-staging'}),false);
+  assert.equal(staffGradeLookupEnabled({...production,STUDENT_STAFF_LOOKUP_PRODUCTION_ENABLED:'true',VERCEL:'0'}),false);
   const studentId = 'staff-trial-student', admin = 'staff-trial-admin', teacher = 'staff-trial-teacher';
   const termId = 'staff-trial-term', course = 'staff-trial-course', subject = 'staff-trial-subject';
   const prefix = 'teachingAssignments/' + course;
