@@ -92,13 +92,24 @@ export async function activatePendingStudent(auth:Auth,db:Firestore,body:unknown
    tx.create(bindingRef,{studentId:sid,uid,active:true,credentialVersion});
    tx.create(verifierRef,{...password,studentId:sid,uid});
    tx.set(proofRef,{studentId:sid,aliasKey:key,state:'consumed',consumedAt:Date.now()});
-   tx.update(requestRef,{state:'activated',activatedAt:Date.now()});
+   tx.update(requestRef,{state:'activated',activatedAt:Date.now(),authEnablePending:true,activationCredentialVersion:credentialVersion});
    tx.set(db.doc('studentPortalAccountAudit/'+uid),{actorUid:uid,studentId:sid,active:true,action:'activation',updatedAt:Date.now()});
    return true;
   });
   if(!committed)return 'denied';
-  try{await auth.updateUser(uid,{disabled:false})}
-  catch{return 'needs-review'}
-  return 'activated';
+  try{
+   await auth.updateUser(uid,{disabled:false});
+   const confirmed=await db.runTransaction(async tx=>{
+    const [request,binding,owner]=await tx.getAll(requestRef,bindingRef,ownerRef);
+    if(request.get('state')!=='activated'||request.get('studentId')!==sid||
+     request.get('activationCredentialVersion')!==credentialVersion||
+     binding.get('uid')!==uid||binding.get('studentId')!==sid||
+     binding.get('credentialVersion')!==credentialVersion||binding.get('active')!==true||
+     owner.get('studentId')!==sid||owner.get('uid')!==uid)return false;
+    tx.update(requestRef,{authEnablePending:false,authEnabledAt:Date.now()});
+    return true;
+   });
+   return confirmed?'activated':'needs-review';
+  }catch{return 'needs-review'}
  });
 }
