@@ -137,7 +137,7 @@ function ScoreLookup({staff}: {staff?:User}) {
                 autoComplete="off" required maxLength={32} disabled={busy} value={input}
                 onChange={event => setInput(event.target.value)} />
             </label>
-            {!staff && <p>ทดลองด้วยเลข 00001 หรือ 00002 (ไม่ใช่ข้อมูลจริง)</p>}
+            {!staff && <details className="hybrid-demo-options"><summary>เลขทดลอง (ข้อมูลสมมติ)</summary><div className="hybrid-demo-grid">{[{id:'00001',label:'ส่ง 75% / มีคะแนน 0'},{id:'00003',label:'ส่งครบ 100%'},{id:'00004',label:'ยังไม่มีงาน'}].map(item=><button type="button" key={item.id} disabled={busy} onClick={()=>setInput(item.id)}><strong>{item.id}</strong><small>{item.label}</small></button>)}</div></details>}
             <button type="submit" disabled={busy}>{busy ? 'กำลังโหลด…' : 'ดูคะแนน'}</button>
           </form>
         </section>
