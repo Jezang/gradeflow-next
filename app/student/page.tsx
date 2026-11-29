@@ -58,7 +58,7 @@ export default function StudentPage() {
   return <>
     {staffMode ? (checking ? <main className="student-preview"><p role="status">กำลังตรวจสอบบัญชีผู้ดูแล…</p></main> : staff
       ? <ScoreLookup key={staff.uid} staff={staff} />
-      : <main className="student-preview"><section><h1>{productionStaff?'ตรวจสอบคะแนนนักเรียน — ผู้ดูแล':'ทดลองสำหรับผู้ดูแล'}</h1><Link href="/login/teacher">เข้าสู่ระบบด้วยบัญชีเจ้าหน้าที่เดิม</Link><p>หลังเข้าสู่ระบบ ให้กลับมาที่หน้าคะแนน</p></section></main>)
+      : <main className="student-preview"><section><h1>{productionStaff?'ตรวจสอบคะแนนนักเรียน — ผู้ดูแล':'ทดลองสำหรับผู้ดูแล'}</h1><Link href="/login/teacher">เข้าสู่ระบบด้วยบัญชีเจ้าหน้าที่เดิม</Link><p>หลังเข้าสู่ระบบ ให้กลับมาที่หน้าคะแนน</p></section><TeacherContact/></main>)
       : <ScoreLookup />}
     {!productionStaff && <div className="student-preview"><button type="button" onClick={()=>{setStaff(null);setChecking(!staffMode);setStaffMode(!staffMode)}}>{staffMode?'กลับไปข้อมูลสมมติ':'ทดลองสำหรับผู้ดูแล'}</button></div>}
   </>;
@@ -73,11 +73,13 @@ function ScoreLookup({staff}: {staff?:User}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [theme,setTheme]=useState('sakura');
+  const [workFilter,setWorkFilter]=useState<'all'|'graded'|'pending'|'missing'>('all');
   useEffect(()=>{try{const saved=localStorage.getItem('gradeflow-student-hybrid-theme');if(saved&&['sakura','mint','night'].includes(saved))setTheme(saved)}catch{}},[]);
   function changeTheme(next:string){setTheme(next);try{localStorage.setItem('gradeflow-student-hybrid-theme',next)}catch{}}
 
   function close() {
     setCode('');
+    setWorkFilter('all');
     setTerms([]);
     setTerm('');
     setResult(null);
@@ -93,6 +95,7 @@ function ScoreLookup({staff}: {staff?:User}) {
       const {terms: published}: {terms: Term[]} = await lookupGrades(input,undefined,false,staff);
       const firstTerm = published[0]?.id ?? '';
       const initial: Result | null = firstTerm ? await lookupGrades(input, firstTerm,false,staff) : null;
+      setWorkFilter('all');
       setTerms(published);
       setTerm(firstTerm);
       setResult(initial);
@@ -111,6 +114,7 @@ function ScoreLookup({staff}: {staff?:User}) {
     setError('');
     try {
       setResult(await lookupGrades(code, nextTerm, ranks,staff));
+      if(nextTerm!==term)setWorkFilter('all');
       setTerm(nextTerm);
     } catch (failure) {
       if (failure instanceof Error && failure.message === 'invalid') close();
@@ -160,10 +164,12 @@ function ScoreLookup({staff}: {staff?:User}) {
                 <p>อันดับรวม <strong>{result.standings.overall ?? 'ข้อมูลไม่เพียงพอ'}</strong></p>
               </> : <button type="button" disabled={busy} onClick={() => void load(term, true)}>{busy ? 'กำลังโหลด…' : 'ดูอันดับของฉัน'}</button>}
             </section>
-            <div id="work-list" className="hybrid-work-summary">{[{label:"ตรวจแล้ว",count:result.works.filter(w=>w.score!==null).length,tone:"graded"},{label:"รอตรวจ",count:result.works.filter(w=>w.submitted&&w.score===null).length,tone:"pending"},{label:"ยังไม่ส่ง",count:result.works.filter(w=>!w.submitted).length,tone:"missing"}].map(item=><div key={item.tone} data-state={item.tone}><strong>{item.count}</strong><span>{item.label}</span></div>)}</div>
-            <WorkGroup label="งานค้าง / ยังไม่ส่ง" works={result.works.filter(work => !work.submitted)} />
-            <WorkGroup label="ส่งแล้วรอตรวจ" works={result.works.filter(work => work.submitted && work.score === null)} />
-            <WorkGroup label="ตรวจแล้ว" works={result.works.filter(work => work.score !== null)} />
+            <section id="work-list" aria-labelledby="work-list-title"><div className="hybrid-work-heading"><h2 id="work-list-title">งานของฉัน</h2><button type="button" className="hybrid-all" aria-pressed={workFilter==='all'} onClick={()=>setWorkFilter('all')}>ทั้งหมด</button></div>
+              <div className="hybrid-work-summary" role="group" aria-label="กรองสถานะงาน">{([{label:"ตรวจแล้ว",count:result.works.filter(w=>w.submitted&&w.score!==null).length,tone:"graded"},{label:"รอตรวจ",count:result.works.filter(w=>w.submitted&&w.score===null).length,tone:"pending"},{label:"ยังไม่ส่ง",count:result.works.filter(w=>!w.submitted).length,tone:"missing"}] as const).map(item=><button type="button" key={item.tone} data-state={item.tone} aria-pressed={workFilter===item.tone} onClick={()=>setWorkFilter(item.tone)}><strong>{item.count}</strong><span>{item.label}</span></button>)}</div>
+              {(workFilter==='all'||workFilter==='missing')&&<WorkGroup label="ยังไม่ส่ง" works={result.works.filter(w=>!w.submitted)}/>}
+              {(workFilter==='all'||workFilter==='pending')&&<WorkGroup label="ส่งแล้วรอตรวจ" works={result.works.filter(w=>w.submitted&&w.score===null)}/>}
+              {(workFilter==='all'||workFilter==='graded')&&<WorkGroup label="ตรวจแล้ว" works={result.works.filter(w=>w.submitted&&w.score!==null)}/>}
+            </section>
           </>}
         </>
       )}
@@ -175,8 +181,8 @@ function ScoreLookup({staff}: {staff?:User}) {
 }
 
 function WorkGroup({label, works}: {label: string; works: Work[]}) {
-  return <section aria-label={label}>
-    <h2>{label} ({works.length})</h2>
+  return <div className="hybrid-work-group" role="group" aria-label={label}>
+    <h3>{label} ({works.length})</h3>
     {works.length ? <ul className="student-score-work">{works.map(work => (
       <li key={work.id}>
         <div><strong>{work.title}</strong><br /><small>{work.subject}</small></div>
@@ -184,5 +190,5 @@ function WorkGroup({label, works}: {label: string; works: Work[]}) {
           work.attendance && <span>{work.attendance === 'leave' ? 'ลา' : 'ขาด'}</span>}
       </li>
     ))}</ul> : <p>ไม่มีรายการ</p>}
-  </section>;
+  </div>;
 }
