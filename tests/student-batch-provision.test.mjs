@@ -35,3 +35,32 @@ test('bulk provisioning reports conflicts without discarding successful issued c
   assert.match(results[1].uid, /^student-[a-f0-9]{64}$/);
   assert.match(results[1].password, /^[A-Za-z0-9_-]{32}$/);
 });
+
+import {planStudentOnboarding} from '../lib/student-provision-plan.ts';
+
+test('onboarding prepares only new active students and preserves leading zeroes', () => {
+  assert.deepEqual(planStudentOnboarding([
+    {studentId:'demo-1',studentNumber:'00123',active:true},
+    {studentId:'demo-2',studentNumber:'00456',active:false},
+  ],[]),[{studentId:'demo-1',alias:'student-00123@students.gradeflow.invalid',action:'prepare-pending'}]);
+});
+
+test('onboarding keeps pending, active and suspended accounts unchanged on re-import', () => {
+  for (const state of ['pending','active','suspended']) {
+    const row={studentId:'demo-1',studentNumber:'00123',active:true};
+    const account={studentId:'demo-1',alias:'student-00123@students.gradeflow.invalid',state};
+    assert.deepEqual(planStudentOnboarding([row],[account]),[
+      {studentId:'demo-1',alias:account.alias,action:'keep-existing'},
+    ]);
+    assert.equal(account.state,state);
+  }
+});
+
+test('onboarding rejects duplicate aliases, conflicting identities and ambiguous account state', () => {
+  const row={studentId:'demo-1',studentNumber:'00123',active:true};
+  const account={studentId:'demo-1',alias:'student-00123@students.gradeflow.invalid',state:'active'};
+  assert.throws(()=>planStudentOnboarding([row,{...row,studentId:'demo-2'}],[]),/Duplicate login alias/);
+  assert.throws(()=>planStudentOnboarding([{...row,studentNumber:'123'}],[account]),/identity conflict/);
+  assert.throws(()=>planStudentOnboarding([{...row,studentId:'demo-2'}],[account]),/identity conflict/);
+  assert.throws(()=>planStudentOnboarding([row],[account,{...account,state:'pending'}]),/Ambiguous existing/);
+});
