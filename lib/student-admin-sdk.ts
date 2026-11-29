@@ -4,6 +4,7 @@ import {getAuth} from 'firebase-admin/auth';
 import {getFirestore} from 'firebase-admin/firestore';
 import {readStudentServiceAccount, validateStudentFirebaseTarget} from './firebase-environment';
 import {firebaseMode, firebaseWebConfig} from './firebase-target';
+import {staffGradeLookupEnabled} from './student-staff-results';
 
 export function studentServerEnabled() {
   return process.env.STUDENT_PORTAL_SERVER_ENABLED === 'true' && (
@@ -16,7 +17,15 @@ export function studentServerEnabled() {
 
 export function studentAdminServices() {
   if (!studentServerEnabled()) throw Error('Student server disabled');
+  return configuredStudentServices();
+}
 
+export function staffGradeAdminServices() {
+  if (!staffGradeLookupEnabled(process.env) || (firebaseMode !== 'preview' && firebaseMode !== 'production')) throw Error('Staff grade lookup disabled');
+  return configuredStudentServices();
+}
+
+function configuredStudentServices() {
   const projectId = validateStudentFirebaseTarget(
     firebaseMode, firebaseWebConfig().projectId, process.env.STUDENT_PORTAL_PROJECT_ID,
     process.env.FIREBASE_AUTH_EMULATOR_HOST, process.env.FIRESTORE_EMULATOR_HOST,
