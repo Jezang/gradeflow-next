@@ -229,6 +229,7 @@ test('activation requires the correct private proof, consumes it once, and store
  assert.equal(await activatePendingStudent(auth,db,input),'activated');
  assert.deepEqual(writes,['create-disabled','enable']);
  assert.equal(users.get(uid).disabled,false);
+ assert.equal((await db.doc('studentPortalOnboardingRequests/'+sid).get()).get('authEnablePending'),false);
  const verifier=(await db.doc('studentPortalLoginVerifiers/'+key).get()).data();
  assert.equal(await verifyStudentPassword(input.newPassword,verifier),true);
  assert.equal(await verifyStudentPassword(input.initialPassword,verifier),false);
@@ -268,6 +269,7 @@ test('failed synthetic Auth enable is not reported as activated and replay canno
  assert.equal(await activatePendingStudent(auth,db,input),'needs-review');
  assert.equal(users.get(uid).disabled,true);
  assert.deepEqual(writes,['create-disabled']);
+ assert.equal((await db.doc('studentPortalOnboardingRequests/'+sid).get()).get('authEnablePending'),true);
  const before=(await db.doc('studentPortalLoginVerifiers/'+key).get()).data();
  assert.equal((await db.doc('studentPortalActivation/'+sid).get()).get('state'),'consumed');
  assert.equal(await activatePendingStudent(auth,db,input),'denied');
