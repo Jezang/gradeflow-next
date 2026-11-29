@@ -108,3 +108,38 @@ test('published room and overall rankings use submission rate, ties and no peer 
   const reduced = await readGradesWithCode(db, issued.code, key, termId, true);
   assert.deepEqual(reduced.standings, {room:null, overall:1});
 });
+
+test('student number preview shows invented grades only and always fails closed outside staging preview', async () => {
+  const {POST} = await import('../app/api/student/grades/route.ts');
+  const env = {VERCEL:'1', VERCEL_ENV:'preview', STUDENT_PORTAL_SERVER_ENABLED:'true', STUDENT_PORTAL_PROJECT_ID:'radeflow-next-staging'};
+  const saved = Object.fromEntries(Object.keys(env).map(k => [k,process.env[k]]));
+  const call = body => POST(new Request('http://localhost/api/student/grades', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}));
+  try {
+    Object.assign(process.env, env);
+    assert.equal((await call({studentNumber:'00001'})).status, 200);
+    assert.equal((await call({studentNumber:'1'})).status, 403);
+    assert.equal((await call({studentNumber:1})).status, 400);
+    const response = await call({studentNumber:'00001',termId:'demo-term',ranks:true});
+    assert.equal(response.status,200);
+    assert.equal(response.headers.get('Cache-Control'),'no-store');
+    const data = await response.json();
+    assert.deepEqual(data.summary,{points:18,possible:30,champions:1});
+    assert.deepEqual(data.standings,{room:3,overall:6});
+    assert.ok(data.works.some(w => w.score === 0));
+    assert.ok(data.works.some(w => w.submitted && w.score === null));
+    assert.ok(data.works.some(w => !w.submitted));
+    assert.doesNotMatch(JSON.stringify(data), /demo-room-|demo-other-|00002/);
+    const second = await (await call({studentNumber:'00002',termId:'demo-term'})).json();
+    assert.equal(second.summary.points,15);
+    process.env.VERCEL_ENV = 'production';
+    assert.equal((await call({studentNumber:'00001'})).status,503);
+    process.env.VERCEL_ENV = 'preview';
+    process.env.STUDENT_PORTAL_PROJECT_ID = 'gradeflow-next';
+    assert.equal((await call({studentNumber:'00001'})).status,503);
+  } finally {
+    for(const [key,value] of Object.entries(saved)) {
+      if(value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
