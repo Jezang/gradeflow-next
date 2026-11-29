@@ -6,6 +6,8 @@ import {
 } from './recovery-v2.mjs';
 import {MAX_SEALED_BYTES,readRecoveryKey,generateRecoveryKey,sealRecoveryArchive,openRecoveryArchive} from './recovery-v2-sealed.mjs';
 
+import {discoverRecoveryScope} from './recovery-scope.mjs';
+
 const [command,project,file,arg,...extra] = process.argv.slice(2);
 const read = (path,limit = MAX_RECOVERY_BYTES) => {
   const info = statSync(path);
@@ -20,6 +22,21 @@ try {
   if (command === 'generate-key') {
     if (!project || file || arg || extra.length) throw Error('Invalid key invocation');
     generateRecoveryKey(project);
+  } else if (command==='discover-scope') {
+    if (!/^[a-z][a-z0-9-]{4,62}$/.test(project??'')||!file||arg||extra.length)throw Error('Invalid scope invocation');
+    const emulator=process.env.FIRESTORE_EMULATOR_HOST;
+    if(emulator){
+      if(!/^(127\\.0\\.0\\.1|localhost):\\d{1,5}$/.test(emulator)||!project.startsWith('demo-'))throw Error('Invalid emulator target');
+    }else if(process.env.GRADEFLOW_RECOVERY_SCOPE_PROJECT!==project){
+      throw Error('Explicitly confirm the hosted read target');
+    }
+    const db=getFirestore(initializeApp(emulator?{projectId:project}:{projectId:project,credential:applicationDefault()}));
+    try{
+      const {paths,...summary}=await discoverRecoveryScope(db);
+      if(!paths.length)throw Error('Empty recovery scope');
+      save(file,paths);
+      console.log(JSON.stringify(summary));
+    }finally{await db.terminate()}
   } else if (command==='audit-encrypted-set') {
     if (!/^[a-z][a-z0-9-]{4,62}$/.test(project??'')||!file||!arg||extra.length)throw Error('Invalid set audit invocation');
     key=readRecoveryKey(process.env.GRADEFLOW_RECOVERY_KEY_FILE);
