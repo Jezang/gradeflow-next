@@ -1,6 +1,8 @@
 'use client';
 
-import {useState, type FormEvent} from 'react';
+import {useEffect, useState, type FormEvent} from 'react';
+import {onIdTokenChanged, type User} from 'firebase/auth';
+import {firebaseServices} from '../../lib/firebase';
 import Link from 'next/link';
 import '../student-preview/student-preview.css';
 import './student.css';
@@ -11,10 +13,16 @@ type Work = {id: string; title: string; subject: string; score: number | null; m
 type Standings = {room: number | null; overall: number | null};
 type Result = {summary: {points: number; possible: number; champions: number}; works: Work[]; standings: Standings | null};
 
-async function lookupGrades(code: string, termId?: string, ranks = false) {
-  const response = await fetch('/api/student/grades', {
+async function lookupGrades(code: string, termId?: string, ranks = false, staff?: User) {
+  const headers: Record<string,string> = {'Content-Type':'application/json'};
+  if (staff) {
+    const auth = firebaseServices().auth;
+    if (auth.currentUser?.uid !== staff.uid) throw Error('invalid');
+    headers.Authorization = 'Bearer ' + await staff.getIdToken();
+  }
+  const response = await fetch(staff ? '/api/student/staff-grades' : '/api/student/grades', {
     method: 'POST',
-    headers: {'Content-Type': 'application/json'},
+    headers,
     cache: 'no-store',
     body: JSON.stringify({studentNumber: code, termId, ranks}),
     signal: AbortSignal.timeout(20_000),
@@ -22,16 +30,38 @@ async function lookupGrades(code: string, termId?: string, ranks = false) {
   if (response.status === 403 || response.status === 400) throw Error('invalid');
   if (response.status === 429) throw Error('limited');
   if (!response.ok) throw Error('unavailable');
-  return response.json();
+  const data = await response.json();
+  if (staff && firebaseServices().auth.currentUser?.uid !== staff.uid) throw Error('invalid');
+  return data;
 }
 
-function errorMessage(error: unknown) {
-  if (error instanceof Error && error.message === 'invalid') return 'ไม่พบเลขประจำตัวนักเรียนตัวอย่าง';
+function errorMessage(error: unknown, staff = false) {
+  if (error instanceof Error && error.message === 'invalid') return staff ? 'ไม่มีสิทธิ์หรือไม่พบเลขประจำตัวนักเรียน' : 'ไม่พบเลขประจำตัวนักเรียนตัวอย่าง';
   if (error instanceof Error && error.message === 'limited') return 'ลองหลายครั้งเกินไป กรุณารอสักครู่แล้วลองใหม่';
   return 'โหลดข้อมูลไม่ได้ กรุณาลองอีกครั้ง';
 }
 
 export default function StudentPage() {
+  const [staffMode,setStaffMode] = useState(false);
+  const [staff,setStaff] = useState<User|null>(null);
+  const [checking,setChecking] = useState(false);
+  useEffect(() => {
+    if (!staffMode || !enabled) return;
+    try {
+      return onIdTokenChanged(firebaseServices().auth,user=>{setStaff(user);setChecking(false)},()=>{setStaff(null);setChecking(false)});
+    } catch {setStaff(null);setChecking(false);}
+  },[staffMode]);
+  if (!enabled) return <ScoreLookup />;
+  return <>
+    {staffMode ? (checking ? <main className="student-preview"><p role="status">กำลังตรวจสอบบัญชีผู้ดูแล…</p></main> : staff
+      ? <ScoreLookup key={staff.uid} staff={staff} />
+      : <main className="student-preview"><section><h1>ทดลองสำหรับผู้ดูแล</h1><Link href="/login/teacher">เข้าสู่ระบบด้วยบัญชีเจ้าหน้าที่เดิม</Link><p>หลังเข้าสู่ระบบ ให้กลับมาที่หน้าคะแนน</p></section></main>)
+      : <ScoreLookup />}
+    <div className="student-preview"><button type="button" onClick={()=>{setStaff(null);setChecking(!staffMode);setStaffMode(!staffMode)}}>{staffMode?'กลับไปข้อมูลสมมติ':'ทดลองสำหรับผู้ดูแล'}</button></div>
+  </>;
+}
+
+function ScoreLookup({staff}: {staff?:User}) {
   const [input, setInput] = useState('');
   const [code, setCode] = useState('');
   const [terms, setTerms] = useState<Term[]>([]);
@@ -54,16 +84,16 @@ export default function StudentPage() {
     setBusy(true);
     setError('');
     try {
-      const {terms: published}: {terms: Term[]} = await lookupGrades(input);
+      const {terms: published}: {terms: Term[]} = await lookupGrades(input,undefined,false,staff);
       const firstTerm = published[0]?.id ?? '';
-      const initial: Result | null = firstTerm ? await lookupGrades(input, firstTerm) : null;
+      const initial: Result | null = firstTerm ? await lookupGrades(input, firstTerm,false,staff) : null;
       setTerms(published);
       setTerm(firstTerm);
       setResult(initial);
       setCode(input);
       setInput('');
     } catch (failure) {
-      setError(errorMessage(failure));
+      setError(errorMessage(failure,!!staff));
     } finally {
       setBusy(false);
     }
@@ -74,11 +104,11 @@ export default function StudentPage() {
     setBusy(true);
     setError('');
     try {
-      setResult(await lookupGrades(code, nextTerm, ranks));
+      setResult(await lookupGrades(code, nextTerm, ranks,staff));
       setTerm(nextTerm);
     } catch (failure) {
       if (failure instanceof Error && failure.message === 'invalid') close();
-      setError(errorMessage(failure));
+      setError(errorMessage(failure,!!staff));
     } finally {
       setBusy(false);
     }
@@ -86,7 +116,7 @@ export default function StudentPage() {
 
   return (
     <main className="student-preview student-portal">
-      <header><h1>คะแนนของฉัน</h1><p>หน้าทดลอง — ข้อมูลสมมติเท่านั้น</p></header>
+      <header><h1>คะแนนของฉัน</h1><p>{staff?'ทดลองอ่านข้อมูลจาก Firebase Staging — ผู้ดูแลเท่านั้น':'หน้าทดลอง — ข้อมูลสมมติเท่านั้น'}</p></header>
       {!enabled ? (
         <section><h2>ยังไม่เปิดให้บริการ</h2><Link href="/student-preview">ตัวอย่างหน้าคะแนน</Link></section>
       ) : !code ? (
@@ -97,7 +127,7 @@ export default function StudentPage() {
                 autoComplete="off" required maxLength={32} disabled={busy} value={input}
                 onChange={event => setInput(event.target.value)} />
             </label>
-            <p>ทดลองด้วยเลข 00001 หรือ 00002 (ไม่ใช่ข้อมูลจริง)</p>
+            {!staff && <p>ทดลองด้วยเลข 00001 หรือ 00002 (ไม่ใช่ข้อมูลจริง)</p>}
             <button type="submit" disabled={busy}>{busy ? 'กำลังโหลด…' : 'ดูคะแนน'}</button>
           </form>
         </section>
@@ -108,7 +138,7 @@ export default function StudentPage() {
               <select value={term} disabled={busy} onChange={event => void load(event.target.value)}>
                 {terms.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
               </select>
-            </label> : <p>ยังไม่มีภาคเรียนที่เผยแพร่</p>}
+            </label> : <p>ยังไม่มีข้อมูลภาคเรียน</p>}
             <button className="score-close" type="button" disabled={busy} onClick={close}>ปิดหน้าคะแนน</button>
           </section>
           {result && <>
@@ -118,7 +148,7 @@ export default function StudentPage() {
               <p>Sakura Champions <strong>{result.summary.champions}</strong> เหรียญ</p>
             </section>
             <section aria-label="อันดับของฉัน">
-              <h2>อันดับตามสัดส่วนการส่งงาน</h2>
+              <h2>อันดับตามสัดส่วนการส่งงาน</h2>{staff && <p>อันดับใช้ข้อมูลที่เผยแพร่และตรงกับคะแนนต้นทางเท่านั้น</p>}
               {result.standings ? <>
                 <p>อันดับในห้อง <strong>{result.standings.room ?? 'ข้อมูลไม่เพียงพอ'}</strong></p>
                 <p>อันดับรวม <strong>{result.standings.overall ?? 'ข้อมูลไม่เพียงพอ'}</strong></p>
