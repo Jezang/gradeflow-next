@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { onIdTokenChanged, signInWithEmailAndPassword, signOut, type User } from 'firebase/auth';
 import {StudentLookup} from './student-lookup';
+import GradeCodePanel from './grade-code-panel';
 import { studentAdminAuth, studentAdminDemo } from './student-admin-auth';
 import '../student-preview/student-preview.css';
 import './student-admin.css';
@@ -195,6 +196,7 @@ function ManagementForms({ user, admin }: { user: User; admin: boolean }) {
   return (
     <>
       {admin && <StudentLookup user={user} select={setSelectedStudent} />}
+      {admin && <GradeCodePanel key={'grade:' + selectedStudent} user={user} studentId={selectedStudent} />}
       {admin && (
         <section aria-labelledby="student-admin-accounts">
           <h2 id="student-admin-accounts">บัญชีนักเรียน</h2>

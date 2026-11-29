@@ -1,122 +1,148 @@
 'use client';
 
+import {useState, type FormEvent} from 'react';
 import Link from 'next/link';
-import {useEffect, useState, type FormEvent} from 'react';
-import {onAuthStateChanged, type User} from 'firebase/auth';
-import {studentAuth} from '../../lib/firebase';
-import {readStudentTerms, readStudentWorks, studentSignIn, studentSignOut} from '../../lib/student-portal-client';
-import {StudentDashboard} from './student-dashboard';
 import '../student-preview/student-preview.css';
 import './student.css';
 
 const enabled = process.env.NEXT_PUBLIC_STUDENT_PORTAL_ENABLED === 'true';
+type Term = {id: string; label: string};
+type Work = {id: string; title: string; subject: string; score: number | null; maxScore: number; submitted: boolean; attendance?: 'leave' | 'absent'};
+type Standings = {room: number | null; overall: number | null};
+type Result = {summary: {points: number; possible: number; champions: number}; works: Work[]; standings: Standings | null};
 
-type Session =
-  | {state: 'checking' | 'error' | 'signed-out'}
-  | {state: 'signed-in'; user: User};
-
-export default function StudentPage() {
-  const [session, setSession] = useState<Session>({state: 'checking'});
-  const [authAttempt, setAuthAttempt] = useState(0);
-  const [theme, setTheme] = useState<'sakura' | 'mint'>('sakura');
-
-  useEffect(() => {
-    try {if (window.localStorage.getItem('gradeflow-student-theme') === 'mint') setTheme('mint')} catch {}
-  }, []);
-
-  function changeTheme(value: 'sakura' | 'mint') {
-    setTheme(value);
-    try {window.localStorage.setItem('gradeflow-student-theme',value)} catch {}
-  }
-
-  useEffect(() => {
-    if (!enabled) return;
-    try {
-      return onAuthStateChanged(studentAuth(), (user) => {
-        setSession(user ? {state: 'signed-in', user} : {state: 'signed-out'});
-      }, () => setSession({state: 'error'}));
-    } catch {
-      setSession({state: 'error'});
-    }
-  }, [authAttempt]);
-
-  return (
-    <main className="student-preview student-portal" data-theme={theme}>
-      <header id="student-overview">
-        <span className="student-avatar" aria-hidden="true">🌸</span>
-        <h1>GradeFlow สำหรับนักเรียน</h1>
-      </header>
-      {!enabled ? (
-        <section>
-          <h2>ยังไม่เปิดให้บริการ</h2>
-          <a href="/student-preview">ทดลองหน้าจอจำลอง</a>
-        </section>
-      ) : session.state === 'checking' ? (
-        <p role="status">กำลังตรวจสอบบัญชี…</p>
-      ) : session.state === 'error' ? (
-        <section>
-          <p role="alert">ตรวจสอบบัญชีไม่ได้</p>
-          <button type="button" onClick={() => {
-            setSession({state: 'checking'});
-            setAuthAttempt((attempt) => attempt + 1);
-          }}>ลองอีกครั้ง</button>
-        </section>
-      ) : session.state === 'signed-in' ? (
-        <StudentDashboard
-          key={session.user.uid}
-          readTerms={readStudentTerms}
-          readWorks={readStudentWorks}
-          signOut={studentSignOut}
-          theme={theme}
-          setTheme={changeTheme}
-        />
-      ) : (
-        <StudentLogin />
-      )}
-    </main>
-  );
+async function lookupGrades(code: string, termId?: string, ranks = false) {
+  const response = await fetch('/api/student/grades', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    cache: 'no-store',
+    body: JSON.stringify({code, termId, ranks}),
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (response.status === 403 || response.status === 400) throw Error('invalid');
+  if (response.status === 429) throw Error('limited');
+  if (!response.ok) throw Error('unavailable');
+  return response.json();
 }
 
-function StudentLogin() {
-  const [studentNumber, setStudentNumber] = useState('');
-  const [password, setPassword] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('');
+function errorMessage(error: unknown) {
+  if (error instanceof Error && error.message === 'invalid') return 'รหัสดูคะแนนไม่ถูกต้องหรือใช้ไม่ได้แล้ว';
+  if (error instanceof Error && error.message === 'limited') return 'ลองหลายครั้งเกินไป กรุณารอสักครู่แล้วลองใหม่';
+  return 'โหลดข้อมูลไม่ได้ กรุณาลองอีกครั้ง';
+}
 
-  async function login(event: FormEvent<HTMLFormElement>) {
+export default function StudentPage() {
+  const [input, setInput] = useState('');
+  const [code, setCode] = useState('');
+  const [terms, setTerms] = useState<Term[]>([]);
+  const [term, setTerm] = useState('');
+  const [result, setResult] = useState<Result | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  function close() {
+    setCode('');
+    setTerms([]);
+    setTerm('');
+    setResult(null);
+    setError('');
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
     setBusy(true);
-    setMessage('');
+    setError('');
     try {
-      await studentSignIn(studentNumber, password);
-    } catch {
-      setMessage('เข้าสู่ระบบไม่สำเร็จ กรุณาตรวจสอบรหัสประจำตัวและรหัสผ่าน หรือติดต่อผู้ดูแลโรงเรียน');
+      const {terms: published}: {terms: Term[]} = await lookupGrades(input);
+      const firstTerm = published[0]?.id ?? '';
+      const initial: Result | null = firstTerm ? await lookupGrades(input, firstTerm) : null;
+      setTerms(published);
+      setTerm(firstTerm);
+      setResult(initial);
+      setCode(input);
+      setInput('');
+    } catch (failure) {
+      setError(errorMessage(failure));
     } finally {
-      setPassword('');
+      setBusy(false);
+    }
+  }
+
+  async function load(nextTerm: string, ranks = false) {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      setResult(await lookupGrades(code, nextTerm, ranks));
+      setTerm(nextTerm);
+    } catch (failure) {
+      if (failure instanceof Error && failure.message === 'invalid') close();
+      setError(errorMessage(failure));
+    } finally {
       setBusy(false);
     }
   }
 
   return (
-    <section>
-      <Link href="/login">← เลือกประเภทบัญชี</Link>
-      <h2>เข้าสู่ระบบนักเรียน</h2>
-      <form className="student-portal-form" onSubmit={login}>
-        <label>
-          รหัสประจำตัวนักเรียน
-          <input inputMode="numeric" pattern="[0-9]{1,32}" maxLength={32} autoComplete="username" required
-            disabled={busy} value={studentNumber} onChange={(event) => setStudentNumber(event.target.value)} />
-        </label>
-        <label>
-          รหัสผ่าน
-          <input type="password" autoComplete="current-password" required
-            disabled={busy} value={password} onChange={(event) => setPassword(event.target.value)} />
-        </label>
-        <button type="submit" disabled={busy}>{busy ? 'กำลังเข้าสู่ระบบ…' : 'เข้าสู่ระบบ'}</button>
-      </form>
-      {message && <p role="alert">{message}</p>}
-      <p>เข้าครั้งแรกหรือลืมรหัสผ่าน ให้ติดต่อผู้ดูแลโรงเรียน</p>
-    </section>
+    <main className="student-preview student-portal">
+      <header><h1>คะแนนของฉัน</h1></header>
+      {!enabled ? (
+        <section><h2>ยังไม่เปิดให้บริการ</h2><Link href="/student-preview">ตัวอย่างหน้าคะแนน</Link></section>
+      ) : !code ? (
+        <section>
+          <form className="student-portal-form" onSubmit={submit}>
+            <label>รหัสดูคะแนน 20 หลักที่ได้รับจากโรงเรียน
+              <input type="password" name="gradeCode" inputMode="numeric" pattern="[0-9]{20}"
+                autoComplete="off" required maxLength={20} disabled={busy} value={input}
+                onChange={event => setInput(event.target.value)} />
+            </label>
+            <button type="submit" disabled={busy}>{busy ? 'กำลังโหลด…' : 'ดูคะแนน'}</button>
+          </form>
+        </section>
+      ) : (
+        <>
+          <section>
+            {terms.length ? <label>ภาคเรียน
+              <select value={term} disabled={busy} onChange={event => void load(event.target.value)}>
+                {terms.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+              </select>
+            </label> : <p>ยังไม่มีภาคเรียนที่เผยแพร่</p>}
+            <button className="score-close" type="button" disabled={busy} onClick={close}>ปิดหน้าคะแนน</button>
+          </section>
+          {result && <>
+            <section aria-label="สรุปคะแนน">
+              <h2>คะแนนสะสม</h2>
+              <p><strong>{result.summary.points} / {result.summary.possible}</strong> คะแนนจากงานที่ตรวจแล้ว</p>
+              <p>Sakura Champions <strong>{result.summary.champions}</strong> เหรียญ</p>
+            </section>
+            <section aria-label="อันดับของฉัน">
+              <h2>อันดับตามสัดส่วนการส่งงาน</h2>
+              {result.standings ? <>
+                <p>อันดับในห้อง <strong>{result.standings.room ?? 'ข้อมูลไม่เพียงพอ'}</strong></p>
+                <p>อันดับรวม <strong>{result.standings.overall ?? 'ข้อมูลไม่เพียงพอ'}</strong></p>
+              </> : <button type="button" disabled={busy} onClick={() => void load(term, true)}>{busy ? 'กำลังโหลด…' : 'ดูอันดับของฉัน'}</button>}
+            </section>
+            <WorkGroup label="งานค้าง / ยังไม่ส่ง" works={result.works.filter(work => !work.submitted)} />
+            <WorkGroup label="ส่งแล้วรอตรวจ" works={result.works.filter(work => work.submitted && work.score === null)} />
+            <WorkGroup label="ตรวจแล้ว" works={result.works.filter(work => work.score !== null)} />
+          </>}
+        </>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </main>
   );
+}
+
+function WorkGroup({label, works}: {label: string; works: Work[]}) {
+  return <section aria-label={label}>
+    <h2>{label} ({works.length})</h2>
+    {works.length ? <ul className="student-score-work">{works.map(work => (
+      <li key={work.id}>
+        <div><strong>{work.title}</strong><br /><small>{work.subject}</small></div>
+        {work.score !== null ? <span>{work.score} / {work.maxScore}</span> :
+          work.attendance && <span>{work.attendance === 'leave' ? 'ลา' : 'ขาด'}</span>}
+      </li>
+    ))}</ul> : <p>ไม่มีรายการ</p>}
+  </section>;
 }
