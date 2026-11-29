@@ -147,3 +147,20 @@ test('student projection is default-off, own-only, read-only and revocable',asyn
   await assertFails(getDoc(doc(own,...path)));
  }finally{await seed(d=>setDoc(doc(d,'portalConfig','student'),{enabled:false}))}
 });
+
+test('public teacher contact is explicitly scoped, validated and admin-only writable',async()=>{
+ const path=['publicSchoolContact','teacher'];
+ const data={name:'School contact',hours:'08:00–16:00',line:'https://lin.ee/Test123',email:'teacher@example.com',form:'https://forms.gle/Test123',phone:''};
+ const admin=db('admin'), teacher=db('teacher'), anon=env.unauthenticatedContext().firestore();
+ await assertFails(setDoc(doc(teacher,...path),data));
+ await assertFails(setDoc(doc(anon,...path),data));
+ await assertSucceeds(setDoc(doc(admin,...path),data));
+ await assertSucceeds(getDoc(doc(anon,...path)));
+ await assertFails(getDocs(collection(anon,'publicSchoolContact')));
+ await assertFails(setDoc(doc(admin,...path),{...data,line:'https://line.me.evil.example/ti/p/abc'}));
+ await assertFails(setDoc(doc(admin,...path),{...data,email:'a%0Ab@example.com'}));
+ await assertFails(setDoc(doc(admin,...path),{...data,form:'javascript:alert(1)'}));
+ await assertFails(setDoc(doc(admin,...path),{...data,studentScore:10}));
+ await assertSucceeds(setDoc(doc(admin,...path),{...data,line:'',phone:'+66812345678'}));
+ await assertSucceeds(deleteDoc(doc(admin,...path)));
+});
