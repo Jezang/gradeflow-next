@@ -8,15 +8,18 @@ import '../student-preview/student-preview.css';
 import './student.css';
 import {SakuraGrowth} from '../components/sakura-growth';
 import {TeacherContact} from '../components/sakura-contact';
+import {SakuraAnimalAvatar,SakuraRankMedal,animalAt} from '../workspace/sakura-animals';
 
 const productionStaff = process.env.NEXT_PUBLIC_STAFF_GRADE_LOOKUP_ENABLED === 'true';
 const enabled = productionStaff || process.env.NEXT_PUBLIC_STUDENT_PORTAL_ENABLED === 'true';
 type Term = {id: string; label: string};
 type Work = {id: string; title: string; subject: string; score: number | null; maxScore: number; submitted: boolean; attendance?: 'leave' | 'absent'};
 type Standings = {room: number | null; overall: number | null};
-type Result = {summary: {points: number; possible: number; champions: number}; works: Work[]; standings: Standings | null};
+type HallBoard = {rank:number|null;podium:{rank:number;percent:number;own:boolean}[];reason?:'empty'|'scope'|'limit'|'room'};
+type Hall = {room:HallBoard;overall:HallBoard};
+type Result = {summary: {points: number; possible: number; champions: number}; works: Work[]; standings: Standings | null; hall?:Hall};
 
-async function lookupGrades(code: string, termId?: string, ranks = false, staff?: User) {
+async function lookupGrades(code: string, termId?: string, ranks = false, staff?: User, initial = false) {
   const headers: Record<string,string> = {'Content-Type':'application/json'};
   if (staff) {
     const auth = firebaseServices().auth;
@@ -27,7 +30,7 @@ async function lookupGrades(code: string, termId?: string, ranks = false, staff?
     method: 'POST',
     headers,
     cache: 'no-store',
-    body: JSON.stringify({studentNumber: code, termId, ranks}),
+    body: JSON.stringify({studentNumber: code, termId, ranks, ...(staff&&initial?{initial:true}:{})}),
     signal: AbortSignal.timeout(20_000),
   });
   if (response.status === 403 || response.status === 400) throw Error('invalid');
@@ -92,9 +95,10 @@ function ScoreLookup({staff}: {staff?:User}) {
     setBusy(true);
     setError('');
     try {
-      const {terms: published}: {terms: Term[]} = await lookupGrades(input,undefined,false,staff);
-      const firstTerm = published[0]?.id ?? '';
-      const initial: Result | null = firstTerm ? await lookupGrades(input, firstTerm,false,staff) : null;
+      const response = await lookupGrades(input,undefined,false,staff,!!staff);
+      const published: Term[] = response.terms;
+      const firstTerm = staff ? response.selectedTerm : published[0]?.id ?? '';
+      const initial: Result | null = staff ? response.initialResult : firstTerm ? await lookupGrades(input, firstTerm,false,staff) : null;
       setWorkFilter('all');
       setTerms(published);
       setTerm(firstTerm);
@@ -157,12 +161,18 @@ function ScoreLookup({staff}: {staff?:User}) {
               <h2>คะแนนสะสม</h2>
               <div className="student-metrics"><div><small>คะแนนสะสม</small><strong>{result.summary.points} / {result.summary.possible}</strong></div><div><small>Sakura Champion</small><strong>🌸 {result.summary.champions}</strong><small>เหรียญ</small></div></div>
             </section>
-            <section aria-label="อันดับของฉัน" className="hybrid-metric">
-              <h2>อันดับตามสัดส่วนการส่งงาน</h2>{staff && <p>อันดับใช้ข้อมูลที่เผยแพร่และตรงกับคะแนนต้นทางเท่านั้น</p>}
-              {result.standings ? <>
-                <p>อันดับในห้อง <strong>{result.standings.room ?? 'ข้อมูลไม่เพียงพอ'}</strong></p>
-                <p>อันดับรวม <strong>{result.standings.overall ?? 'ข้อมูลไม่เพียงพอ'}</strong></p>
-              </> : <button type="button" disabled={busy} onClick={() => void load(term, true)}>{busy ? 'กำลังโหลด…' : 'ดูอันดับของฉัน'}</button>}
+            <section aria-label="อันดับของฉัน" className="hybrid-metric student-hall">
+              <h2>🏆 Sakura Champions</h2>
+              <p>Hall of Fame · อันดับตามสัดส่วนการส่งงาน ไม่ใช้คะแนนสอบ</p>
+              {staff && <small>ใช้รายวิชา รายชื่อนักเรียน และงานที่เปิดใช้งานในภาคเรียนเดียวกับระบบครู ไม่แสดงชื่อเพื่อน</small>}
+              {result.hall ? <>
+                <HallPodium title="อันดับในห้อง" board={result.hall.room}/>
+                <HallPodium title="อันดับรวม" board={result.hall.overall}/>
+                <button type="button" disabled={busy} onClick={()=>void load(term,true)}>{busy?'กำลังคำนวณ…':'รีเฟรชอันดับ'}</button>
+              </> : result.standings ? <>
+                <HallPodium title="อันดับในห้อง" board={{rank:result.standings.room,podium:[]}}/>
+                <HallPodium title="อันดับรวม" board={{rank:result.standings.overall,podium:[]}}/>
+              </> : <button type="button" disabled={busy} onClick={() => void load(term, true)}>{busy ? 'กำลังคำนวณ…' : 'ดู Sakura Champions'}</button>}
             </section>
             <section id="work-list" aria-labelledby="work-list-title"><div className="hybrid-work-heading"><h2 id="work-list-title">งานของฉัน</h2><button type="button" className="hybrid-all" aria-pressed={workFilter==='all'} onClick={()=>setWorkFilter('all')}>ทั้งหมด</button></div>
               <div className="hybrid-work-summary" role="group" aria-label="กรองสถานะงาน">{([{label:"ตรวจแล้ว",count:result.works.filter(w=>w.submitted&&w.score!==null).length,tone:"graded"},{label:"รอตรวจ",count:result.works.filter(w=>w.submitted&&w.score===null).length,tone:"pending"},{label:"ยังไม่ส่ง",count:result.works.filter(w=>!w.submitted).length,tone:"missing"}] as const).map(item=><button type="button" key={item.tone} data-state={item.tone} aria-pressed={workFilter===item.tone} onClick={()=>setWorkFilter(item.tone)}><strong>{item.count}</strong><span>{item.label}</span></button>)}</div>
@@ -190,5 +200,20 @@ function WorkGroup({label, works}: {label: string; works: Work[]}) {
           work.attendance && <span>{work.attendance === 'leave' ? 'ลา' : 'ขาด'}</span>}
       </li>
     ))}</ul> : <p>ไม่มีรายการ</p>}
+  </div>;
+}
+
+function HallPodium({title,board}:{title:string;board:HallBoard}) {
+  const message=board.reason==='scope'?'รายวิชาเกินขอบเขตการคำนวณ (20 รายวิชา)':board.reason==='limit'?'ข้อมูลเกินขอบเขตการอ่านที่กำหนด':board.reason==='room'?'ยังระบุห้องเรียนปัจจุบันไม่ได้':'ยังไม่มีงานที่ใช้จัดอันดับ';
+  return <div className="student-hall-board">
+    <h3>{title} <strong>{board.rank??'—'}</strong></h3>
+    {board.rank===null?<p>{message}</p>:board.podium.length>0&&<div className="student-hall-podium" aria-label={title+' สามตำแหน่งแรก'}>
+      {board.podium.map((entry,index)=><div key={index} className={'student-hall-step step-'+index+(entry.own?' is-own':'')}>
+        <div className="student-hall-animal"><SakuraAnimalAvatar animal={animalAt(index)}/></div>
+        <div className="student-hall-medal"><SakuraRankMedal rank={entry.rank}/></div>
+        <strong>{entry.own?'นักเรียนที่ตรวจสอบ':'อันดับ '+entry.rank}</strong>
+        <small>{entry.percent.toFixed(1)}%</small>
+      </div>)}
+    </div>}
   </div>;
 }
