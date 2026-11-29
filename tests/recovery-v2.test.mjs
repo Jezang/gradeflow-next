@@ -180,3 +180,41 @@ if (stagingProject) {
     }
   });
 }
+
+
+import {discoverRecoveryScope} from '../scripts/recovery-scope.mjs';
+test('bounded scope discovery includes orphan descendants and excludes credential and staff records',{skip:Boolean(stagingProject)},async()=>{
+ assert.match(process.env.FIRESTORE_EMULATOR_HOST??'',/^(localhost|127\.0\.0\.1):\d+$/);
+ const app=initializeApp({projectId:'demo-gf-scope'},'scope-discovery');
+ const db=getFirestore(app);
+ const docs={
+  'students/fake-scope-a':{name:'Synthetic private name'},
+  'teachingAssignments/missing-course/work/missing-work/submissions/fake-scope-a':{score:0},
+  'studentPortalBindings/fake-scope-uid':{uid:'fake-scope-uid'},
+  'studentPortalOwners/fake-scope-a':{uid:'fake-scope-uid'},
+  'studentPortalViews/fake-scope-uid/terms/fake-term/works/fake-work':{score:0},
+  'studentPortalLoginVerifiers/fake-secret':{verifier:'never enumerate'},
+  'profiles/fake-teacher':{role:'teacher'},
+  'unrelated/fake/works/fake-unrelated':{name:'Not a GradeFlow projection'},
+ };
+ try{
+  const batch=db.batch();
+  for(const [path,data] of Object.entries(docs))batch.create(db.doc(path),data);
+  await batch.commit();
+  const report=await discoverRecoveryScope(db);
+  assert.deepEqual(report.paths,Object.keys(docs).slice(0,5).sort());
+  assert.deepEqual(report.counts,{academic:2,account:2,projection:1});
+  assert.equal(report.excludedPaths,1);
+  assert.ok(report.excludedRootCount>=2);
+  assert.equal(report.fullRecoveryPointVerified,false);
+  assert.doesNotMatch(JSON.stringify(report),/Synthetic private name|never enumerate|fake-secret|fake-teacher|fake-unrelated/);
+  await assert.rejects(discoverRecoveryScope(db,{limit:2}),/limit exceeded/);
+  await assert.rejects(discoverRecoveryScope(db,{limit:12001}),/Invalid/);
+ }finally{
+  const batch=db.batch();
+  for(const path of Object.keys(docs))batch.delete(db.doc(path));
+  await batch.commit();
+  await db.terminate();
+  await deleteApp(app);
+ }
+});
