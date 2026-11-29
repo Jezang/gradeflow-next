@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import {PortalQuickLinks} from '../components/portal-quick-links';
 import {useEffect, useState, type FormEvent} from 'react';
 import {onAuthStateChanged, type User} from 'firebase/auth';
 import {studentAuth} from '../../lib/firebase';
@@ -52,6 +53,7 @@ export default function StudentPage() {
         <span className="student-avatar" aria-hidden="true">🌸</span>
         <h1>GradeFlow สำหรับนักเรียน</h1>
       </header>
+      {enabled && <PortalQuickLinks role="student" />}
       {!enabled ? (
         <section>
           <h2>ยังไม่เปิดให้บริการ</h2>
