@@ -122,3 +122,60 @@ test('Auth emulator: authorized recovery after incomplete activation preserves U
  assert.equal((await signInWithCustomToken(student.auth,fresh.body.token)).user.uid,uid);
  assert.equal((await getDocFromServer(doc(student.db,work))).data().score,17);
 });
+
+
+import {randomBytes} from 'node:crypto';
+import {exportRecovery} from '../scripts/recovery-v2.mjs';
+import {sealRecoveryArchive,openRecoveryArchive} from '../scripts/recovery-v2-sealed.mjs';
+import {inspectStudentRecovery} from '../scripts/recovery-account-review.mjs';
+import {studentLoginAlias} from '../lib/student-login-identity.ts';
+import {studentAliasKey} from '../lib/student-password.ts';
+
+test('encrypted account inventory diagnoses missing identity, missing mapping and conflicts without mutation',async()=>{
+ const sid='auth-inventory-review-demo';
+ const input=await setup(sid,'00092004');
+ assert.equal(await activatePendingStudent(auth,db,input),'activated');
+ const uid='student-'+createHash('sha256').update(sid).digest('hex');
+ const owner=db.doc('studentPortalOwners/'+sid),binding=db.doc('studentPortalBindings/'+uid);
+ const verifier=db.doc('studentPortalLoginVerifiers/'+studentAliasKey(studentLoginAlias(input.studentNumber)));
+ const archive=await exportRecovery(db,[owner.path,binding.path]);
+ const key=randomBytes(32);
+ let manifest;
+ try{manifest=openRecoveryArchive(sealRecoveryArchive(archive,db.projectId,key),db.projectId,key)}finally{key.fill(0)}
+ const check=async status=>assert.deepEqual(await inspectStudentRecovery(db,auth,manifest,sid),{status});
+ const originalOwner=(await owner.get()).data(),originalBinding=(await binding.get()).data();
+ const originalVerifier=(await verifier.get()).data();
+ await check('intact-mapping');
+ await auth.updateUser(uid,{disabled:true});
+ await check('enable-unconfirmed');
+ assert.equal((await auth.getUser(uid)).disabled,true);
+ await auth.updateUser(uid,{disabled:false});
+ await binding.update({active:false});
+ await check('currently-inactive');
+ assert.equal((await binding.get()).get('active'),false);
+ await binding.set(originalBinding);
+ await verifier.delete();
+ await check('verifier-missing');
+ assert.equal((await verifier.get()).exists,false);
+ await verifier.set(originalVerifier);
+ await owner.delete();
+ await check('mapping-missing');
+ assert.equal((await owner.get()).exists,false);
+ await owner.set({uid:'other-fictional-uid',studentId:sid});
+ await check('manual-review');
+ assert.equal((await owner.get()).get('uid'),'other-fictional-uid');
+ await owner.set(originalOwner);
+ await auth.setCustomUserClaims(uid,{admin:true});
+ await check('manual-review');
+ assert.equal((await auth.getUser(uid)).customClaims.admin,true);
+ await auth.setCustomUserClaims(uid,null);
+ await auth.deleteUser(uid);
+ await check('identity-missing');
+ await assert.rejects(auth.getUser(uid),e=>e.code==='auth/user-not-found');
+ assert.deepEqual((await owner.get()).data(),originalOwner);
+ assert.deepEqual((await binding.get()).data(),originalBinding);
+ assert.deepEqual((await verifier.get()).data(),originalVerifier);
+ await auth.createUser({uid:'inventory-alias-collision',email:studentLoginAlias(input.studentNumber),disabled:true});
+ await check('manual-review');
+ assert.equal((await auth.getUser('inventory-alias-collision')).disabled,true);
+});
