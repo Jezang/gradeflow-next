@@ -173,3 +173,8 @@
 .hybrid-work-group h3{margin:0 0 4px;font-size:16px}
 .hybrid-work-group p{margin:0;font-size:13px}
 .student-score-work li+li{border-color:var(--surface-border)}
+
+.hybrid-demo-options summary{cursor:pointer;font-size:13px;font-weight:600}
+.hybrid-demo-grid{display:grid;gap:6px;margin-top:8px}
+.hybrid-student .hybrid-demo-grid button{background:var(--hybrid-card);color:var(--hybrid-ink);border:1px solid var(--surface-border);display:flex;align-items:center;justify-content:space-between;gap:6px;text-align:left;font-size:13px}
+.hybrid-student .hybrid-demo-grid small{color:inherit}
