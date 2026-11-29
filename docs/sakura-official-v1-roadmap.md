@@ -45,3 +45,7 @@ Approved revised roadmap: Phases 1, 2, 4, 5, 6, 7. Phase 3 is deferred pending u
 - Phase 7 still requires hosted admin and teacher acceptance, physical mobile and QR checks, hosted latency and quota measurements, and release approval.
 
 Owner scope revision: defer Phase 3; no Google student login or public real-score lookup in v1.0. Collect feedback before reconsidering.
+
+## Scanner acceptance update
+- Owner reported the previous staging preview's camera scan worked and requested automatic save for both receive-only and grade modes. This change defaults camera auto-save on, retains an optional manual confirmation mode, keeps the camera running for successive students, and reuses the existing transactional duplicate protection and score validation. USB scanners that emit Enter retain existing behavior.
+- On the new preview, use synthetic data only: scan an unsubmitted student in receive-only mode and verify a null score; scan an unsubmitted student in immediate grade mode at a chosen score (including zero); scan the same QR twice and verify the original submission/score is unchanged; scan the next student without reopening the camera; verify disabling auto-save requires confirmation. Check permission rejection, refresh, and the actual score on the student page. This new behavior must be retested on a physical mobile device before release.
