@@ -16,7 +16,7 @@ type Work = {id: string; title: string; subject: string; score: number | null; m
 type Standings = {room: number | null; overall: number | null};
 type Result = {summary: {points: number; possible: number; champions: number}; works: Work[]; standings: Standings | null};
 
-async function lookupGrades(code: string, termId?: string, ranks = false, staff?: User) {
+async function lookupGrades(code: string, termId?: string, ranks = false, staff?: User, initial = false) {
   const headers: Record<string,string> = {'Content-Type':'application/json'};
   if (staff) {
     const auth = firebaseServices().auth;
@@ -27,7 +27,7 @@ async function lookupGrades(code: string, termId?: string, ranks = false, staff?
     method: 'POST',
     headers,
     cache: 'no-store',
-    body: JSON.stringify({studentNumber: code, termId, ranks}),
+    body: JSON.stringify({studentNumber: code, termId, ranks, ...(staff&&initial?{initial:true}:{})}),
     signal: AbortSignal.timeout(20_000),
   });
   if (response.status === 403 || response.status === 400) throw Error('invalid');
@@ -92,9 +92,10 @@ function ScoreLookup({staff}: {staff?:User}) {
     setBusy(true);
     setError('');
     try {
-      const {terms: published}: {terms: Term[]} = await lookupGrades(input,undefined,false,staff);
-      const firstTerm = published[0]?.id ?? '';
-      const initial: Result | null = firstTerm ? await lookupGrades(input, firstTerm,false,staff) : null;
+      const response = await lookupGrades(input,undefined,false,staff,!!staff);
+      const published: Term[] = response.terms;
+      const firstTerm = staff ? response.selectedTerm : published[0]?.id ?? '';
+      const initial: Result | null = staff ? response.initialResult : firstTerm ? await lookupGrades(input, firstTerm,false,staff) : null;
       setWorkFilter('all');
       setTerms(published);
       setTerm(firstTerm);
@@ -158,10 +159,10 @@ function ScoreLookup({staff}: {staff?:User}) {
               <div className="student-metrics"><div><small>คะแนนสะสม</small><strong>{result.summary.points} / {result.summary.possible}</strong></div><div><small>Sakura Champion</small><strong>🌸 {result.summary.champions}</strong><small>เหรียญ</small></div></div>
             </section>
             <section aria-label="อันดับของฉัน" className="hybrid-metric">
-              <h2>อันดับตามสัดส่วนการส่งงาน</h2>{staff && <p>อันดับใช้ข้อมูลที่เผยแพร่และตรงกับคะแนนต้นทางเท่านั้น</p>}
+              <h2>อันดับตามสัดส่วนการส่งงาน</h2>{staff && <p>อันดับเปรียบเทียบเฉพาะข้อมูลที่เผยแพร่และตรงกับคะแนนต้นทาง หากยังไม่มีข้อมูลกลุ่มที่ครบถ้วน จะยังไม่แสดงอันดับ</p>}
               {result.standings ? <>
-                <p>อันดับในห้อง <strong>{result.standings.room ?? 'ข้อมูลไม่เพียงพอ'}</strong></p>
-                <p>อันดับรวม <strong>{result.standings.overall ?? 'ข้อมูลไม่เพียงพอ'}</strong></p>
+                <p>อันดับในห้อง <strong>{result.standings.room ?? 'ยังไม่มีอันดับที่ยืนยันได้'}</strong></p>
+                <p>อันดับรวม <strong>{result.standings.overall ?? 'ยังไม่มีอันดับที่ยืนยันได้'}</strong></p>
               </> : <button type="button" disabled={busy} onClick={() => void load(term, true)}>{busy ? 'กำลังโหลด…' : 'ดูอันดับของฉัน'}</button>}
             </section>
             <section id="work-list" aria-labelledby="work-list-title"><div className="hybrid-work-heading"><h2 id="work-list-title">งานของฉัน</h2><button type="button" className="hybrid-all" aria-pressed={workFilter==='all'} onClick={()=>setWorkFilter('all')}>ทั้งหมด</button></div>
