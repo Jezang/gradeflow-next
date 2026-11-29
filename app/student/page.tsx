@@ -7,6 +7,7 @@ import {studentAuth} from '../../lib/firebase';
 import {readStudentTerms, readStudentWorks, studentSignIn, studentSignOut} from '../../lib/student-portal-client';
 import {StudentDashboard} from './student-dashboard';
 import {StudentPasswordChange} from './student-password-change';
+import {StudentActivation} from './student-activation';
 import '../student-preview/student-preview.css';
 import './student.css';
 
@@ -20,6 +21,8 @@ export default function StudentPage() {
   const [session, setSession] = useState<Session>({state: 'checking'});
   const [authAttempt, setAuthAttempt] = useState(0);
   const [passwordChanged, setPasswordChanged] = useState(false);
+  const [activationOpen, setActivationOpen] = useState(false);
+  const [activated, setActivated] = useState(false);
   const [theme, setTheme] = useState<'sakura' | 'mint'>('sakura');
 
   useEffect(() => {
@@ -35,7 +38,7 @@ export default function StudentPage() {
     if (!enabled) return;
     try {
       return onAuthStateChanged(studentAuth(), (user) => {
-        if (user) setPasswordChanged(false);
+        if (user) {setPasswordChanged(false);setActivationOpen(false);setActivated(false)}
         setSession(user ? {state: 'signed-in', user} : {state: 'signed-out'});
       }, () => setSession({state: 'error'}));
     } catch {
@@ -80,7 +83,13 @@ export default function StudentPage() {
       ) : (
         <>
           {passwordChanged && <p role="status">เปลี่ยนรหัสผ่านสำเร็จ กรุณาเข้าสู่ระบบด้วยรหัสผ่านใหม่</p>}
-          <StudentLogin />
+          {process.env.NEXT_PUBLIC_STUDENT_ONBOARDING_ACTIVATION_ENABLED === 'true' && activationOpen ?
+            <StudentActivation onCancel={() => setActivationOpen(false)} onActivated={() => {setActivated(true);setActivationOpen(false)}} /> :
+            <>
+              {activated && <p role="status">เปิดบัญชีสำเร็จ เข้าสู่ระบบด้วยรหัสผ่านใหม่</p>}
+              <StudentLogin />
+              {process.env.NEXT_PUBLIC_STUDENT_ONBOARDING_ACTIVATION_ENABLED === 'true' && <button type="button" onClick={() => {setActivated(false);setActivationOpen(true)}}>เปิดใช้งานบัญชีครั้งแรก</button>}
+            </>}
         </>
       )}
     </main>
