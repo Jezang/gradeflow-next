@@ -18,7 +18,11 @@ export function mapTeacherWork(input:{courseId:string;workId:string;studentId:st
  const legacy=submission?.legacy;
  const legacyStatus=!submission?.auditId&&legacy&&typeof legacy==='object'&&'status' in legacy?legacy.status:undefined;
  const attendance=attendanceFor(submitted,input.attendance,legacyStatus);
- return {id,studentId,termId,active:true,course:course.subjectId,title:work.title,maxScore:work.maxScore,submitted,score,...(attendance?{attendance}:{}),deadline:date(work.deadline),revisionDeadline:date(work.revisionDeadline)};
+ // Imports and later edits do not establish when the original result was recorded.
+ const updatedAt=submission?.updatedAt;
+ const recordedAt=submitted&&submission?.auditId==null&&legacy==null&&updatedAt&&
+  typeof updatedAt==='object'&&'toMillis' in updatedAt&&typeof updatedAt.toMillis==='function'?updatedAt.toMillis():null;
+ return {id,studentId,termId,active:true,course:course.subjectId,title:work.title,maxScore:work.maxScore,submitted,score,...(attendance?{attendance}:{}),deadline:date(work.deadline),revisionDeadline:date(work.revisionDeadline),...(typeof recordedAt==='number'&&Number.isFinite(recordedAt)?{recordedAt}:{})};
 }
 
 export function projectionWorkId(courseId:string,workId:string){

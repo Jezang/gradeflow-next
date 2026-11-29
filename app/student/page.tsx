@@ -9,6 +9,7 @@ import './student.css';
 import {SakuraGrowth} from '../components/sakura-growth';
 import {TeacherContact} from '../components/sakura-contact';
 import {SakuraAnimalAvatar,SakuraRankMedal,animalAt} from '../workspace/sakura-animals';
+import {sakuraHistory} from '../../lib/student-sakura-progress';
 import {summarizeSubjects,workDeadlineState,deadlineLabel,type PortalWork} from '../../lib/student-portal-overview';
 
 const productionStaff = process.env.NEXT_PUBLIC_STAFF_GRADE_LOOKUP_ENABLED === 'true';
@@ -162,7 +163,9 @@ function ScoreLookup({staff}: {staff?:User}) {
             <button className="score-close" type="button" disabled={busy} onClick={close}>ปิดหน้าคะแนน</button>
           </section>
           {result && <>
-            <SakuraGrowth submitted={result.works.filter(w=>w.submitted).length} total={result.works.length}/>
+            <SakuraGrowth submitted={result.works.filter(w=>w.submitted).length} total={result.works.length}>
+              <SubmissionHistory works={result.works}/>
+            </SakuraGrowth>
             <section aria-label="สรุปคะแนน" id="scores" className="hybrid-metric">
               <h2>คะแนนสะสม</h2>
               <div className="student-metrics"><div><small>คะแนนสะสม</small><strong>{result.summary.points} / {result.summary.possible}</strong></div><div><small>Sakura Champion</small><strong>🌸 {result.summary.champions}</strong><small>เหรียญ</small></div></div>
@@ -179,6 +182,7 @@ function ScoreLookup({staff}: {staff?:User}) {
               </> : result.standings ? <>
                 <HallPodium title="อันดับในห้อง" board={{rank:result.standings.room,podium:[]}}/>
                 <HallPodium title="อันดับรวม" board={{rank:result.standings.overall,podium:[]}}/>
+                <button type="button" disabled={busy} onClick={()=>void load(term,true)}>{busy?'กำลังคำนวณ…':'รีเฟรชอันดับ'}</button>
               </> : <button type="button" disabled={busy} onClick={() => void load(term, true)}>{busy ? 'กำลังคำนวณ…' : 'ดู Sakura Champions'}</button>}
             </section>
             <section id="work-list" aria-labelledby="work-list-title"><div className="hybrid-work-heading"><h2 id="work-list-title">งานของฉัน</h2><button type="button" className="hybrid-all" aria-pressed={workFilter==='all'} onClick={()=>setWorkFilter('all')}>ทั้งหมด</button></div>
@@ -239,4 +243,21 @@ function SubjectOverview({works}:{works:Work[]}){
    {!subjects.length?<p>ยังไม่มีรายวิชาที่มีงาน</p>:subjects.map(s=><div className="student-subject-row" key={s.id}><div><strong>{s.label}</strong><small>ส่งแล้ว {s.submitted}/{s.total} งาน · ตรวจแล้ว {s.graded}</small><progress max={s.total} value={s.submitted} aria-label={'ความคืบหน้า '+s.label}/></div><strong>{s.points} / {s.possible}</strong></div>)}
    {(due>0||overdue>0||revision>0)&&<p className="student-due-alert">ใกล้ครบกำหนด {due} · เลยกำหนด {overdue} · ช่วงส่งแก้ไข {revision} งาน</p>}
  </section>;
+}
+
+function SubmissionHistory({works}:{works:Work[]}) {
+  const {weekly,streak,recentGraded} = sakuraHistory(works,Date.now());
+  return <div>
+    <h3>บันทึกการส่งงาน</h3>
+    {weekly === null ? <p>ข้อมูลวันที่บันทึกการส่งงานยังไม่ครบ</p> : <>
+      <p>บันทึกว่าส่งแล้วสัปดาห์นี้ {weekly} งาน</p>
+      <p>บันทึกการส่งงานต่อเนื่อง {streak} วัน</p>
+    </>}
+    {recentGraded.length > 0 && <>
+      <h4>เพิ่งบันทึกคะแนน</h4>
+      <ul>{recentGraded.map(work => <li key={work.id}>
+        {work.title} · {work.subject} · {work.score} / {work.maxScore} · {deadlineLabel(work.recordedAt)}
+      </li>)}</ul>
+    </>}
+  </div>;
 }

@@ -1,4 +1,4 @@
-export type PortalWork = {id:string;title:string;subject:string;subjectId?:string;score:number|null;maxScore:number;submitted:boolean;attendance?:'leave'|'absent';deadline?:number|null;revisionDeadline?:number|null};
+export type PortalWork = {id:string;title:string;subject:string;subjectId?:string;score:number|null;maxScore:number;submitted:boolean;attendance?:'leave'|'absent';deadline?:number|null;revisionDeadline?:number|null;recordedAt?:number};
 const validDate=(value:unknown):value is number=>typeof value==='number'&&Number.isFinite(value)&&Math.abs(value)<=8.64e15;
 export function summarizeSubjects(works:readonly PortalWork[]){
  const groups=new Map<string,{id:string;label:string;total:number;submitted:number;graded:number;points:number;possible:number}>();
