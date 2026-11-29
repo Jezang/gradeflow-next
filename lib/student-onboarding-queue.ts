@@ -1,6 +1,6 @@
 import type {Firestore} from 'firebase-admin/firestore';
-import {studentLoginAlias} from './student-login-identity';
-import {studentAliasKey} from './student-password';
+import {studentLoginAlias} from './student-login-identity.ts';
+import {studentAliasKey} from './student-password.ts';
 
 export type OnboardingQueueResult = 'queued' | 'already-queued' | 'existing-account' | 'needs-review';
 
