@@ -143,3 +143,43 @@ test('student number preview shows invented grades only and always fails closed 
     }
   }
 });
+
+test('staff trial uses original academic records, rejects unauthorized staff and fails closed outside staging', async () => {
+  const {readStaffStudentResults, staffTrialEnabled} = await import('../lib/student-staff-results.ts');
+  const base = {VERCEL:'1',VERCEL_ENV:'preview',STUDENT_PORTAL_PROJECT_ID:'radeflow-next-staging',STUDENT_PORTAL_SERVER_ENABLED:'true'};
+  assert.equal(staffTrialEnabled(base),true);
+  assert.equal(staffTrialEnabled({...base,VERCEL_ENV:'production'}),false);
+  assert.equal(staffTrialEnabled({...base,STUDENT_PORTAL_PROJECT_ID:'gradeflow-next'}),false);
+  const studentId = 'staff-trial-student', admin = 'staff-trial-admin', teacher = 'staff-trial-teacher';
+  const termId = 'staff-trial-term', course = 'staff-trial-course', subject = 'staff-trial-subject';
+  const prefix = 'teachingAssignments/' + course;
+  const batch = db.batch();
+  batch.set(db.doc('portalConfig/student'),{enabled:true});
+  batch.set(db.doc('profiles/'+admin),{active:true,role:'super_admin'});
+  batch.set(db.doc('profiles/'+teacher),{active:true,role:'teacher'});
+  batch.set(db.doc('students/'+studentId),{code:'007001',active:true});
+  batch.set(db.doc('terms/'+termId),{name:'Synthetic staff term'});
+  batch.set(db.doc('subjects/'+subject),{name:'Synthetic subject'});
+  batch.set(db.doc(prefix),{termId,subjectId:subject,roomId:'staff-trial-room'});
+  batch.set(db.doc(prefix+'/roster/'+studentId),{studentId,active:true});
+  for(const id of ['graded','pending','missing']) batch.set(db.doc(prefix+'/work/'+id),{active:true,title:id,maxScore:10});
+  batch.set(db.doc(prefix+'/work/graded/submissions/'+studentId),{studentId,submitted:true,score:0});
+  batch.set(db.doc(prefix+'/work/pending/submissions/'+studentId),{studentId,submitted:true,score:null});
+  await batch.commit();
+  assert.equal(await readStaffStudentResults(db,teacher,'007001',termId),null);
+  assert.equal(await readStaffStudentResults(db,'unknown-admin','007001',termId),null);
+  assert.equal(await readStaffStudentResults(db,admin,'7001',termId),null);
+  const data = await readStaffStudentResults(db,admin,'007001',termId,true);
+  assert.deepEqual(data.summary,{points:0,possible:10,champions:1});
+  assert.deepEqual(data.standings,{room:null,overall:null});
+  assert.equal(data.works.length,3);
+  assert.ok(data.works.some(w=>w.score===0));
+  assert.ok(data.works.some(w=>w.submitted&&w.score===null));
+  assert.ok(data.works.some(w=>!w.submitted));
+  assert.equal((await db.doc('studentPortalOwners/'+studentId).get()).exists,false);
+  await db.doc('profiles/'+admin).update({active:false});
+  assert.equal(await readStaffStudentResults(db,admin,'007001',termId),null);
+  await db.doc('profiles/'+admin).update({active:true});
+  await db.doc('students/staff-trial-duplicate').set({code:'007001',active:true});
+  assert.equal(await readStaffStudentResults(db,admin,'007001',termId),null);
+});
