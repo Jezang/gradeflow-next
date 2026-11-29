@@ -10,6 +10,7 @@ import './student-admin.css';
 import MembershipEditor from './membership-editor';
 import EnrollmentEditor from './enrollment-editor';
 import BulkAccounts from './bulk-accounts';
+import ActivationCodePanel from './activation-code-panel';
 
 type Access =
   | { state: 'loading' | 'signed-out' | 'forbidden' | 'error' }
@@ -223,6 +224,8 @@ function ManagementForms({ user, admin }: { user: User; admin: boolean }) {
           <button type="button" onClick={() => setIssued(null)}>ซ่อนรหัสผ่าน</button>
         </section>
       )}
+      {admin && process.env.NEXT_PUBLIC_STUDENT_ONBOARDING_ACTIVATION_ENABLED === 'true' &&
+        <ActivationCodePanel key={selectedStudent} user={user} studentId={selectedStudent} />}
       {admin && <BulkAccounts user={user} />}
       <section aria-labelledby="student-admin-publication">
         <h2 id="student-admin-publication">เผยแพร่ผลการเรียน</h2>
