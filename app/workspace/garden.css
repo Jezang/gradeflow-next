@@ -465,3 +465,18 @@
  @media(max-width:1150px){.teacher-hub .checking-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}}
  @media(max-width:430px){.teacher-hub .checking-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.teacher-hub .checking-metric{min-height:80px}.teacher-hub .checking-work-tabs button{border-radius:14px}}
 }
+
+/* Hybrid checking view: presentation only; leave score/QR transaction paths unchanged. */
+@media screen{
+ .hybrid-workspace .hybrid-scan-notice:empty{display:none}
+ .hybrid-workspace .scanner-intro>p:not([role]){margin:4px 0 12px;font-size:14px}
+ .hybrid-workspace .scanner-feedback[data-feedback=success]{background:#e2f4e9;color:#176449;border:1px solid #9bc9ae;animation:hybrid-saved .25s ease-out}
+ .hybrid-workspace .scanner-feedback[data-feedback=error]{background:#ffeaee;color:#8c2140;border:1px solid #e4a4b6}
+ .hybrid-workspace .sakura-score-table th,.hybrid-workspace .sakura-score-table td{padding:10px 12px}
+ .hybrid-workspace .sakura-score-table tbody tr:nth-child(even){background:color-mix(in srgb,var(--garden-card) 94%,var(--garden-ink))}
+ .hybrid-workspace .sakura-score-table td:nth-child(2){font-variant-numeric:tabular-nums;font-weight:650}
+ @media(min-width:851px){.hybrid-workspace .score-table-scroll{max-height:65dvh;overflow:auto}.hybrid-workspace .sakura-score-table th{position:sticky;top:0;z-index:1;background:var(--sakura-soft)}}
+ @media(max-width:600px){.hybrid-workspace .checking-card .checking-mark{width:44px;height:44px}.hybrid-workspace .sakura-score-table th,.hybrid-workspace .sakura-score-table td{padding:8px 5px}}
+}
+@keyframes hybrid-saved{from{opacity:.65;transform:translateY(3px)}to{opacity:1;transform:translateY(0)}}
+@media(prefers-reduced-motion:reduce){.hybrid-workspace .scanner-feedback{animation:none!important}}
