@@ -9,11 +9,12 @@ import './student.css';
 import {SakuraGrowth} from '../components/sakura-growth';
 import {TeacherContact} from '../components/sakura-contact';
 import {SakuraAnimalAvatar,SakuraRankMedal,animalAt} from '../workspace/sakura-animals';
+import {summarizeSubjects,workDeadlineState,deadlineLabel,type PortalWork} from '../../lib/student-portal-overview';
 
 const productionStaff = process.env.NEXT_PUBLIC_STAFF_GRADE_LOOKUP_ENABLED === 'true';
 const enabled = productionStaff || process.env.NEXT_PUBLIC_STUDENT_PORTAL_ENABLED === 'true';
 type Term = {id: string; label: string};
-type Work = {id: string; title: string; subject: string; score: number | null; maxScore: number; submitted: boolean; attendance?: 'leave' | 'absent'};
+type Work = PortalWork;
 type Standings = {room: number | null; overall: number | null};
 type HallBoard = {rank:number|null;podium:{rank:number;percent:number;own:boolean}[];reason?:'empty'|'scope'|'limit'|'room'};
 type Hall = {room:HallBoard;overall:HallBoard};
@@ -44,6 +45,7 @@ async function lookupGrades(code: string, termId?: string, ranks = false, staff?
 function errorMessage(error: unknown, staff = false) {
   if (error instanceof Error && error.message === 'invalid') return staff ? 'ไม่มีสิทธิ์หรือไม่พบเลขประจำตัวนักเรียน' : 'ไม่พบเลขประจำตัวนักเรียนตัวอย่าง';
   if (error instanceof Error && error.message === 'limited') return 'ลองหลายครั้งเกินไป กรุณารอสักครู่แล้วลองใหม่';
+  if(error instanceof Error&&(error.name==='TimeoutError'||error.name==='AbortError'))return 'โหลดข้อมูลนานเกินไป กรุณาลองอีกครั้ง';
   return 'โหลดข้อมูลไม่ได้ กรุณาลองอีกครั้ง';
 }
 
@@ -59,7 +61,7 @@ export default function StudentPage() {
   },[staffMode]);
   if (!enabled) return <ScoreLookup />;
   return <>
-    {staffMode ? (checking ? <main className="student-preview"><p role="status">กำลังตรวจสอบบัญชีผู้ดูแล…</p></main> : staff
+    {staffMode ? (checking ? <main className="student-preview"><LoadingPreview label="กำลังตรวจสอบบัญชีผู้ดูแล…"/></main> : staff
       ? <ScoreLookup key={staff.uid} staff={staff} />
       : <main className="student-preview"><section><h1>{productionStaff?'ตรวจสอบคะแนนนักเรียน — ผู้ดูแล':'ทดลองสำหรับผู้ดูแล'}</h1><Link href="/login/teacher">เข้าสู่ระบบด้วยบัญชีเจ้าหน้าที่เดิม</Link><p>หลังเข้าสู่ระบบ ให้กลับมาที่หน้าคะแนน</p></section><TeacherContact/></main>)
       : <ScoreLookup />}
@@ -147,6 +149,7 @@ function ScoreLookup({staff}: {staff?:User}) {
             {!staff && <details className="hybrid-demo-options"><summary>เลขทดลอง (ข้อมูลสมมติ)</summary><div className="hybrid-demo-grid">{[{id:'00001',label:'ส่ง 75% / มีคะแนน 0'},{id:'00003',label:'ส่งครบ 100%'},{id:'00004',label:'ยังไม่มีงาน'}].map(item=><button type="button" key={item.id} disabled={busy} onClick={()=>setInput(item.id)}><strong>{item.id}</strong><small>{item.label}</small></button>)}</div></details>}
             <button type="submit" disabled={busy}>{busy ? 'กำลังโหลด…' : 'ดูคะแนน'}</button>
           </form>
+          {busy&&<LoadingPreview label="กำลังโหลดคะแนนและรายวิชา…"/>}
         </section>
       ) : (
         <>
@@ -164,6 +167,7 @@ function ScoreLookup({staff}: {staff?:User}) {
               <h2>คะแนนสะสม</h2>
               <div className="student-metrics"><div><small>คะแนนสะสม</small><strong>{result.summary.points} / {result.summary.possible}</strong></div><div><small>Sakura Champion</small><strong>🌸 {result.summary.champions}</strong><small>เหรียญ</small></div></div>
             </section>
+            <SubjectOverview works={result.works}/>
             <section aria-label="อันดับของฉัน" className="hybrid-metric student-hall">
               <h2>🏆 Sakura Champions</h2>
               <p>Hall of Fame · อันดับตามสัดส่วนการส่งงาน ไม่ใช้คะแนนสอบ</p>
@@ -198,7 +202,7 @@ function WorkGroup({label, works}: {label: string; works: Work[]}) {
     <h3>{label} ({works.length})</h3>
     {works.length ? <ul className="student-score-work">{works.map(work => (
       <li key={work.id}>
-        <div><strong>{work.title}</strong><br /><small>{work.subject}</small></div>
+        <div><strong>{work.title}</strong><br /><small>{work.subject}</small>{deadlineLabel(work.deadline)&&<small className="student-due">กำหนดส่ง {deadlineLabel(work.deadline)}</small>}{deadlineLabel(work.revisionDeadline)&&<small className="student-due">ส่งแก้ไขได้ถึง {deadlineLabel(work.revisionDeadline)}</small>}{workDeadlineState(work,Date.now())&&<small className="student-due-alert">{workDeadlineState(work,Date.now())==='soon'?'ใกล้ครบกำหนด':workDeadlineState(work,Date.now())==='revision'?'อยู่ในช่วงส่งแก้ไข':'เลยกำหนดส่ง'}</small>}</div>
         {work.score !== null ? <span>{work.score} / {work.maxScore}</span> :
           work.attendance && <span>{work.attendance === 'leave' ? 'ลา' : 'ขาด'}</span>}
       </li>
@@ -219,4 +223,20 @@ function HallPodium({title,board}:{title:string;board:HallBoard}) {
       </div>)}
     </div>}
   </div>;
+}
+
+function LoadingPreview({label}:{label:string}) {
+ return <div className="student-loading-preview" role="status"><p>{label}</p><div aria-hidden="true"><i/><i/><i/></div></div>;
+}
+function SubjectOverview({works}:{works:Work[]}){
+ const subjects=summarizeSubjects(works);
+ const now=Date.now();
+ const due=works.filter(w=>workDeadlineState(w,now)==='soon').length;
+ const overdue=works.filter(w=>workDeadlineState(w,now)==='overdue').length;
+ const revision=works.filter(w=>workDeadlineState(w,now)==='revision').length;
+ return <section className="hybrid-metric student-subject-overview" aria-label="คะแนนแยกรายวิชา">
+   <h2>คะแนนแยกรายวิชา</h2>
+   {!subjects.length?<p>ยังไม่มีรายวิชาที่มีงาน</p>:subjects.map(s=><div className="student-subject-row" key={s.id}><div><strong>{s.label}</strong><small>ส่งแล้ว {s.submitted}/{s.total} งาน · ตรวจแล้ว {s.graded}</small><progress max={s.total} value={s.submitted} aria-label={'ความคืบหน้า '+s.label}/></div><strong>{s.points} / {s.possible}</strong></div>)}
+   {(due>0||overdue>0||revision>0)&&<p className="student-due-alert">ใกล้ครบกำหนด {due} · เลยกำหนด {overdue} · ช่วงส่งแก้ไข {revision} งาน</p>}
+ </section>;
 }
