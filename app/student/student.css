@@ -123,3 +123,30 @@
   flex-shrink: 0;
   font-variant-numeric: tabular-nums;
 }
+
+.hybrid-student{--hybrid-ink:#414a50;--hybrid-card:#fff;color:var(--hybrid-ink);background:var(--soft);padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+.hybrid-student[data-theme=night]{--accent:#f2b9d1;--soft:#252930;--hero-end:#48354a;--surface-border:#534c59;--hybrid-card:#333842;--hybrid-ink:#f4edf1;color-scheme:dark}
+.hybrid-student[data-theme=night] :is(header,section,article,.student-nav){background:var(--hybrid-card);color:var(--hybrid-ink)}
+.hybrid-student[data-theme=night] :is(input,select){background:#252930;color:#f4edf1;border-color:#786e7c}
+.hybrid-student[data-theme=night] button:not(:disabled){color:#382735;background:#f2b9d1}
+.hybrid-student[data-theme=night] small{color:#d0c3cd}
+.hybrid-theme{width:min(100%,200px)}
+.hybrid-theme select{margin:0}
+.hybrid-student .hybrid-growth{display:grid;grid-template-columns:minmax(0,1fr) minmax(86px,32%);align-items:center;gap:12px;background:var(--hybrid-card)}
+.hybrid-growth h2{font-size:clamp(19px,4vw,25px)}
+.hybrid-growth p{margin:0}
+.hybrid-progress-number{font-size:clamp(28px,6vw,42px);font-variant-numeric:tabular-nums;color:var(--accent)}
+.hybrid-tree{width:100%;max-width:190px;margin:auto}
+.hybrid-bloom{animation:hybrid-bloom .5s ease-out both;transform-box:fill-box;transform-origin:center}
+@keyframes hybrid-bloom{from{opacity:0;transform:scale(.65)}to{opacity:1;transform:scale(1)}}
+.hybrid-student .student-metrics{grid-template-columns:repeat(2,minmax(0,1fr));font-variant-numeric:tabular-nums}
+.hybrid-work-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}
+.hybrid-work-summary div{display:grid;place-items:center;gap:3px;border-radius:14px;background:var(--hybrid-card);border:1px solid var(--surface-border);padding:12px 5px;text-align:center}
+.hybrid-work-summary strong{font-size:27px;font-variant-numeric:tabular-nums}
+.hybrid-work-summary [data-state=graded]{color:#176b50;background:#e4f3e9}
+.hybrid-work-summary [data-state=pending]{color:#805000;background:#fff2d7}
+.hybrid-work-summary [data-state=missing]{color:#a43155;background:#fbe4ed}
+.hybrid-student-nav a{font-weight:600}
+.hybrid-metric{animation:hybrid-in .2s ease-out both}
+@keyframes hybrid-in{from{opacity:.7;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
+@media(prefers-reduced-motion:reduce){.hybrid-bloom,.hybrid-metric{animation:none}}
