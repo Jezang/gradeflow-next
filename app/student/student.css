@@ -96,3 +96,16 @@
     grid-template-columns: repeat(4,minmax(0,1fr));
   }
 }
+
+.student-scores > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-block: 0.5rem;
+}
+
+.student-scores dd {
+  margin: 0;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
