@@ -1,5 +1,5 @@
 import {readFileSync} from 'node:fs';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,randomBytes} from 'node:crypto';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {initializeApp,deleteApp} from 'firebase-admin/app';
@@ -9,6 +9,8 @@ import {doc,getDoc,setDoc} from 'firebase/firestore';
 import {syncPublishedStudentWork} from '../lib/student-auto-sync.ts';
 import {projectionWorkId} from '../lib/student-source-mapper.ts';
 import {exportRecovery,previewRecovery,applyRecovery,rollbackRecovery,validateManifest,convertLegacyRecovery} from '../scripts/recovery-v2.mjs';
+
+import {sealRecoveryArchive,openRecoveryArchive} from '../scripts/recovery-v2-sealed.mjs';
 
 const time = new Timestamp(1700000000,123456000);
 
@@ -51,7 +53,15 @@ async function rehearse(db,prefix,{privacy} = {}) {
   await seed.commit();
   const read = async path => (await ref(path).get()).data();
   try {
-    const manifest = await exportRecovery(db,paths.filter(path => !path.startsWith('profiles/')));
+    const captured = await exportRecovery(db,paths.filter(path => !path.startsWith('profiles/')));
+    const key = randomBytes(32);
+    let manifest;
+    try {
+      const sealed = sealRecoveryArchive(captured,db.projectId,key);
+      manifest = openRecoveryArchive(sealed,db.projectId,key);
+      assert.deepEqual(manifest,captured);
+    } finally {key.fill(0)}
+    // All recovery, conflict and privacy assertions below now use the authenticated decrypted archive.
     assert.doesNotMatch(JSON.stringify(manifest),/synthetic-session|credentialVersion|minAuthTime/);
     assert.equal(validateManifest(manifest,db.projectId).count,paths.length-1);
     const corrupted = structuredClone(manifest);
