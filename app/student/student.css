@@ -158,3 +158,18 @@
 .hybrid-celebrate i{position:absolute;top:0;width:8px;height:12px;border-radius:80% 20% 80% 20%;background:#e5a1be;opacity:0;animation:hybrid-petal 1.1s ease-out both}
 @keyframes hybrid-petal{0%{opacity:0;transform:translateY(-12px) rotate(0)}25%{opacity:.65}100%{opacity:0;transform:translate(24px,130px) rotate(170deg)}}
 @media(prefers-reduced-motion:reduce){.hybrid-celebrate{display:none}}
+
+.hybrid-work-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.hybrid-work-heading h2{margin:0}
+.hybrid-student .hybrid-all{background:var(--hybrid-card);border:1px solid var(--surface-border);color:var(--accent);min-height:44px}
+.hybrid-student .hybrid-all[aria-pressed=true]{border-color:var(--accent);font-weight:700}
+.hybrid-student .hybrid-work-summary button{display:grid;place-items:center;gap:3px;border-radius:14px;border:2px solid transparent;padding:12px 5px;text-align:center;font-size:13px;min-width:0}
+.hybrid-student .hybrid-work-summary button[data-state=graded]{color:#176b50;background:#e4f3e9}
+.hybrid-student .hybrid-work-summary button[data-state=pending]{color:#805000;background:#fff2d7}
+.hybrid-student .hybrid-work-summary button[data-state=missing]{color:#a43155;background:#fbe4ed}
+.hybrid-student .hybrid-work-summary button[aria-pressed=true]{border-color:currentColor}
+.hybrid-work-group{padding:10px 0}
+.hybrid-work-group+.hybrid-work-group{border-top:1px solid var(--surface-border)}
+.hybrid-work-group h3{margin:0 0 4px;font-size:16px}
+.hybrid-work-group p{margin:0;font-size:13px}
+.student-score-work li+li{border-color:var(--surface-border)}
