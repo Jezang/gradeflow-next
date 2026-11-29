@@ -19,7 +19,7 @@ type HallBoard = {rank:number|null;podium:{rank:number;percent:number;own:boolea
 type Hall = {room:HallBoard;overall:HallBoard};
 type Result = {summary: {points: number; possible: number; champions: number}; works: Work[]; standings: Standings | null; hall?:Hall};
 
-async function lookupGrades(code: string, termId?: string, ranks = false, staff?: User, initial = false) {
+async function lookupGrades(code: string, termId?: string, ranks = false, staff?: User, initial = false, ranksOnly = false) {
   const headers: Record<string,string> = {'Content-Type':'application/json'};
   if (staff) {
     const auth = firebaseServices().auth;
@@ -30,7 +30,7 @@ async function lookupGrades(code: string, termId?: string, ranks = false, staff?
     method: 'POST',
     headers,
     cache: 'no-store',
-    body: JSON.stringify({studentNumber: code, termId, ranks, ...(staff&&initial?{initial:true}:{})}),
+    body: JSON.stringify({studentNumber: code, termId, ranks, ...(staff&&initial?{initial:true}:{}), ...(staff&&ranksOnly?{ranksOnly:true}:{})}),
     signal: AbortSignal.timeout(20_000),
   });
   if (response.status === 403 || response.status === 400) throw Error('invalid');
@@ -117,7 +117,10 @@ function ScoreLookup({staff}: {staff?:User}) {
     setBusy(true);
     setError('');
     try {
-      setResult(await lookupGrades(code, nextTerm, ranks,staff));
+      const rankUpdate = !!staff && ranks && nextTerm===term && !!result;
+      const data = await lookupGrades(code,nextTerm,ranks,staff,false,rankUpdate);
+      if(rankUpdate) setResult(current=>current?{...current,standings:data.standings,hall:data.hall}:current);
+      else setResult(data);
       if(nextTerm!==term)setWorkFilter('all');
       setTerm(nextTerm);
     } catch (failure) {
