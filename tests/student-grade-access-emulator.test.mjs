@@ -178,6 +178,11 @@ test('staff trial uses original academic records, rejects unauthorized staff and
   assert.deepEqual(data.summary,{points:0,possible:10,champions:1});
   assert.deepEqual(data.standings,{room:null,overall:null});
   assert.equal(data.works.length,3);
+  const initial = await readStaffStudentResults(db,admin,'007001',undefined,false,true);
+  assert.equal(initial.selectedTerm,termId);
+  assert.ok(initial.terms.some(t=>t.id===termId));
+  assert.deepEqual(initial.initialResult,await readStaffStudentResults(db,admin,'007001',termId));
+  assert.equal(await readStaffStudentResults(db,teacher,'007001',undefined,false,true),null);
   assert.ok(data.works.some(w=>w.score===0));
   assert.ok(data.works.some(w=>w.submitted&&w.score===null));
   assert.ok(data.works.some(w=>!w.submitted));
