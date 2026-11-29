@@ -259,73 +259,13 @@ service cloud.firestore {
     && request.resource.data.name is string && request.resource.data.name.size() <= 100
     && request.resource.data.hours is string && request.resource.data.hours.size() <= 160
     && request.resource.data.line is string && request.resource.data.line.size() <= 500
-    && (request.resource.data.line == '' || request.resource.data.line.matches('^https://(line[.]me/ti/p/|lin[.]ee/)[A-Za-z0-9_~.@%+/-]+
-   allow read: if kind in ['students','rooms','subjects','terms'] && admin();
-   allow create: if kind in ['students','rooms','subjects','terms'] && admin()
-     && id.matches('^[A-Za-z0-9_-]{1,60}$')
-     && request.resource.data.keys().hasOnly(['code','name','active','createdAt'])
-     && request.resource.data.code == id && request.resource.data.name is string
-     && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 160
-     && request.resource.data.active == true && request.resource.data.createdAt == request.time;
-   allow update: if kind in ['students','rooms','subjects','terms'] && admin()
-     && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active','name'])
-     && request.resource.data.active is bool && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 160;
-   allow delete: if false;
-  }
- }
-}
-))
+    && (request.resource.data.line == '' || request.resource.data.line.matches('^https://(line[.]me/ti/p/|lin[.]ee/)[A-Za-z0-9_~.@%+/-]+$'))
     && request.resource.data.email is string && request.resource.data.email.size() <= 160
-    && (request.resource.data.email == '' || request.resource.data.email.matches('^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+[.][A-Za-z]{2,}
-   allow read: if kind in ['students','rooms','subjects','terms'] && admin();
-   allow create: if kind in ['students','rooms','subjects','terms'] && admin()
-     && id.matches('^[A-Za-z0-9_-]{1,60}$')
-     && request.resource.data.keys().hasOnly(['code','name','active','createdAt'])
-     && request.resource.data.code == id && request.resource.data.name is string
-     && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 160
-     && request.resource.data.active == true && request.resource.data.createdAt == request.time;
-   allow update: if kind in ['students','rooms','subjects','terms'] && admin()
-     && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active','name'])
-     && request.resource.data.active is bool && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 160;
-   allow delete: if false;
-  }
- }
-}
-))
+    && (request.resource.data.email == '' || request.resource.data.email.matches('^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+[.][A-Za-z]{2,}$'))
     && request.resource.data.form is string && request.resource.data.form.size() <= 500
-    && (request.resource.data.form == '' || request.resource.data.form.matches('^https://(forms[.]gle/[A-Za-z0-9_-]+|docs[.]google[.]com/forms/d/(e/)?[A-Za-z0-9_-]+/viewform)([?]usp=[A-Za-z0-9_-]+)?
-   allow read: if kind in ['students','rooms','subjects','terms'] && admin();
-   allow create: if kind in ['students','rooms','subjects','terms'] && admin()
-     && id.matches('^[A-Za-z0-9_-]{1,60}$')
-     && request.resource.data.keys().hasOnly(['code','name','active','createdAt'])
-     && request.resource.data.code == id && request.resource.data.name is string
-     && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 160
-     && request.resource.data.active == true && request.resource.data.createdAt == request.time;
-   allow update: if kind in ['students','rooms','subjects','terms'] && admin()
-     && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active','name'])
-     && request.resource.data.active is bool && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 160;
-   allow delete: if false;
-  }
- }
-}
-))
+    && (request.resource.data.form == '' || request.resource.data.form.matches('^https://(forms[.]gle/[A-Za-z0-9_-]+|docs[.]google[.]com/forms/d/(e/)?[A-Za-z0-9_-]+/viewform)([?]usp=[A-Za-z0-9_-]+)?$'))
     && request.resource.data.phone is string
-    && (request.resource.data.phone == '' || request.resource.data.phone.matches('^[+]?[0-9]{7,15}
-   allow read: if kind in ['students','rooms','subjects','terms'] && admin();
-   allow create: if kind in ['students','rooms','subjects','terms'] && admin()
-     && id.matches('^[A-Za-z0-9_-]{1,60}$')
-     && request.resource.data.keys().hasOnly(['code','name','active','createdAt'])
-     && request.resource.data.code == id && request.resource.data.name is string
-     && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 160
-     && request.resource.data.active == true && request.resource.data.createdAt == request.time;
-   allow update: if kind in ['students','rooms','subjects','terms'] && admin()
-     && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active','name'])
-     && request.resource.data.active is bool && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 160;
-   allow delete: if false;
-  }
- }
-}
-));
+    && (request.resource.data.phone == '' || request.resource.data.phone.matches('^[+]?[0-9]{7,15}$'));
    allow delete: if admin();
   }
   match /{kind}/{id} {
