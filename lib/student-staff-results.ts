@@ -11,6 +11,15 @@ export function staffTrialEnabled(env: NodeJS.ProcessEnv) {
     env.STUDENT_PORTAL_SERVER_ENABLED === 'true';
 }
 
+// Separate opt-in: enabling staff lookup never enables the student-account routes.
+export function staffGradeLookupEnabled(env: NodeJS.ProcessEnv) {
+  return staffTrialEnabled(env) || (
+    env.VERCEL === '1' && env.VERCEL_ENV === 'production' &&
+    env.STUDENT_PORTAL_PROJECT_ID === 'gradeflow-next' &&
+    env.STUDENT_STAFF_LOOKUP_PRODUCTION_ENABLED === 'true'
+  );
+}
+
 export async function readStaffStudentResults(db: Firestore, uid: string, studentNumber: string, termId?: string, ranks = false) {
   if (!validStudentProjectionId(uid) || !/^[0-9]{1,32}$/.test(studentNumber) ||
       (termId !== undefined && !validStudentProjectionId(termId))) return null;
