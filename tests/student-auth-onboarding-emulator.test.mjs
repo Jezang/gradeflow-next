@@ -75,3 +75,50 @@ test('Auth and Firestore emulators: first activation, real custom-token sign-in,
  await assert.rejects(getDocFromServer(doc(clientA.db,work(userB.uid))),e=>e.code==='permission-denied');
  await assert.rejects(getDocFromServer(doc(clientB.db,work(userA.uid))),e=>e.code==='permission-denied');
 });
+
+
+import {createHash} from 'node:crypto';
+import {studentCredentialBackend} from '../lib/student-credential-server.ts';
+import {issueStudentCredential} from '../lib/student-credential-service.ts';
+import {readOnboardingStatus} from '../lib/student-onboarding-status.ts';
+
+test('Auth emulator: authorized recovery after incomplete activation preserves UID and scores',async()=>{
+ const sid='auth-recovery-demo';
+ const input=await setup(sid,'00092003');
+ const uid='student-'+createHash('sha256').update(sid).digest('hex');
+ const incompleteAuth={
+  getUser:auth.getUser.bind(auth),createUser:auth.createUser.bind(auth),
+  updateUser:async()=>{throw Error('Synthetic interruption before enabling the emulator identity')},
+ };
+ assert.equal(await activatePendingStudent(incompleteAuth,db,input),'needs-review');
+ assert.equal((await auth.getUser(uid)).disabled,true);
+ assert.equal(await readOnboardingStatus(db,sid),'needs-review');
+ assert.equal((await login(input.studentNumber,input.newPassword)).status,401);
+ const term='studentPortalViews/'+uid+'/terms/demo';
+ const work=term+'/works/quiz';
+ await db.doc(term).set({label:'Synthetic term'});
+ await db.doc(work).set({score:17,maxScore:20});
+ const recovery=studentCredentialBackend(auth,db);
+ const recoveryInput={action:'recover',studentId:sid};
+ const outsider=createClient('recovery-outsider');
+ const outsiderUser=(await signInWithCustomToken(outsider.auth,await auth.createCustomToken('synthetic-outsider'))).user;
+ await assert.rejects(issueStudentCredential(recovery,await outsiderUser.getIdToken(),recoveryInput),/Forbidden/);
+ assert.equal((await auth.getUser(uid)).disabled,true);
+ const admin=createClient('recovery-admin');
+ const adminUid='synthetic-recovery-admin';
+ await auth.createUser({uid:adminUid});
+ await auth.setCustomUserClaims(adminUid,{admin:true});
+ const adminUser=(await signInWithCustomToken(admin.auth,await auth.createCustomToken(adminUid))).user;
+ const issued=await issueStudentCredential(recovery,await adminUser.getIdToken(),recoveryInput);
+ assert.equal(issued.uid,uid);
+ assert.notEqual(issued.password,input.newPassword);
+ assert.equal((await auth.getUser(uid)).disabled,false);
+ assert.equal(await readOnboardingStatus(db,sid),'active');
+ assert.equal((await login(input.studentNumber,input.newPassword)).status,401);
+ assert.equal(await activatePendingStudent(auth,db,input),'denied');
+ const fresh=await login(input.studentNumber,issued.password);
+ assert.equal(fresh.status,200);
+ const student=createClient('recovery-student');
+ assert.equal((await signInWithCustomToken(student.auth,fresh.body.token)).user.uid,uid);
+ assert.equal((await getDocFromServer(doc(student.db,work))).data().score,17);
+});
