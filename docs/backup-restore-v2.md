@@ -40,3 +40,20 @@ unset GRADEFLOW_RECOVERY_KEY_FILE
 - `convert-encrypted PROJECT reviewed-v1.json backup.sealed.json` accepts a reviewed legacy selection. The original input and scope remain sensitive. The preview report is not encrypted by this tool and must remain in protected storage; do not copy document paths or approval details into public logs.
 - `apply-encrypted PROJECT backup.sealed.json PREVIEW_APPROVAL` is still emulator-only. Hosted apply and rollback remain disabled. The encryption layer does not authorize writes or restore Auth accounts, and an authenticated archive does not prove that its original capture scope was complete.
 - Test key retrieval, archive integrity and full synthetic recovery before declaring a recovery point usable. A set of separately captured manifests needs a documented complete scope and a quiesced capture window. No production backup, account restoration, PITR or billing activation is implied by adding this feature.
+
+
+## Read-only account reconciliation rehearsal
+
+`scripts/recovery-account-review.mjs` provides `inspectStudentRecovery(db,auth,manifest,studentId)`, currently exercised by the isolated Auth and Firestore integration suite. Supply an authenticated, independently approved manifest from the same project and an individually reviewed student record. The helper validates the manifest, requires reciprocal archived mappings, checks current roster uniqueness, ownership, binding, staff profile, alias reservation, login verifier ownership and Auth identity/alias/provider/claims. It returns only a status; it never returns a password, token, verifier, private activation proof or identity data. It does not modify Auth or Firestore.
+
+| Status | Interpretation / next step |
+| --- | --- |
+| intact-mapping | Structural checks passed at read time; verify the student through the institution before any separately authorized credential recovery. Not a sign-in test. |
+| verifier-missing | Review missing login verifier; existing recovery may issue a fresh credential after identity proof. |
+| enable-unconfirmed | Identity disabled or activation not confirmed; review before any enable or recovery. |
+| archived-inactive / currently-inactive | Do not reactivate automatically. |
+| mapping-missing | Hold for manually reviewed ownership reconciliation. |
+| identity-missing | Hold for separately reviewed disabled-first identity recovery. |
+| manual-review | Missing archive evidence, invalid record, alias collision, conflicting ownership, privileged identity or other inconsistent state. Do not relink. |
+
+Auth and Firestore are independent services: a read-only observation is not an atomic authorization or proof of current identity, completeness or eligibility for restore. Do not use this helper as a write gate. A future relink operation must recheck all claims and mappings under a separately reviewed recovery protocol and demonstrate that stale sessions remain denied. No production invocation or write entry point is introduced by this change.
