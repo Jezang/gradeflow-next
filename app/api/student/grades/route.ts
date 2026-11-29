@@ -1,4 +1,6 @@
-import {publishedStudentSummary} from '../../../../lib/student-published-results';
+import {publishedStudentSummary, publishedPlace} from '../../../../lib/student-published-results.ts';
+import {studentProgress} from '../../../../lib/student-foundation.ts';
+import type {Summary} from '../../../../lib/ranking.ts';
 import type {StudentWork} from '../../../../lib/student-foundation';
 
 export const runtime = 'nodejs';
@@ -19,6 +21,19 @@ function demoWorks(number: string): StudentWork[] {
     {id:'demo-4', title:'ใบงาน 4', course:'วิชาตัวอย่าง', maxScore:10, score:null, submitted:false, deadline:null, revisionDeadline:null},
   ];
 }
+function demoStandings(number: string) {
+  const row = (id: string, expected: number, submitted: number): Summary =>
+    ({id, name:'', expected, submitted, points:0, maximum:0, graded:0});
+  const ownRow = (id: string, items: StudentWork[]) => {
+    const progress = studentProgress(items);
+    return row(id, progress.total, progress.submitted);
+  };
+  // All cohorts are invented for this preview, not loaded from any database.
+  const room = [ownRow('00001', demoWorks('00001')), ownRow('00002', demoWorks('00002')),
+    ...[4,4,3,2,2,1,0,0].map((count,i) => row('demo-room-' + i,4,count))];
+  const overall = [...room, ...[4,4,4,3,2,1,0,0,0,0].map((count,i) => row('demo-other-' + i,4,count))];
+  return {room:publishedPlace(room,number), overall:publishedPlace(overall,number)};
+}
 export async function POST(request: Request) {
   if (process.env.VERCEL !== '1' || process.env.VERCEL_ENV !== 'preview' ||
       process.env.STUDENT_PORTAL_SERVER_ENABLED !== 'true' ||
@@ -36,7 +51,7 @@ export async function POST(request: Request) {
   const works = demoWorks(body.studentNumber);
   return json({
     summary:publishedStudentSummary(works),
-    standings:body.ranks === true ? {room:null, overall:null} : null,
+    standings:body.ranks === true ? demoStandings(body.studentNumber) : null,
     works:works.map(({id,title,course,score,maxScore,submitted}) => ({id,title,subject:course,score,maxScore,submitted})),
   });
 }
