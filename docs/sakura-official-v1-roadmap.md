@@ -38,6 +38,10 @@ Approved revised roadmap: Phases 1, 2, 4, 5, 6, 7. Phase 3 is deferred pending u
 - Keep Firebase Spark as target; no paid upgrade or production rules/auth/data changes without separate explicit approval. Rollback to known-good production deployment if regression occurs.
 
 ## Current status
-Phase 1 initial code: bounded getAll batching, transaction-local memoization and authenticated Server-Timing headers (no student data). CI, hosted staging benchmark and later phases pending. No production deployment requested by this branch.
+- Phases 1–2 include batched reads, Server-Timing, subject summaries, deadlines, and loading feedback. [Performance evidence and hosted acceptance](sakura-performance-staging.md).
+- Phase 4 adds dated own activity and grades where source history supports them, plus a synthetic podium. [Calculation rules](sakura-champions-calculations.md).
+- Phase 5 adds course-scoped missing and ungraded work totals, search, and a server-backed audit history viewer.
+- Phase 6 adds encrypted backup archives and a synthetic emulator recovery workflow. [Scope and recovery limits](backup-restore-v2.md).
+- Phase 7 still requires hosted admin and teacher acceptance, physical mobile and QR checks, hosted latency and quota measurements, and release approval.
 
 Owner scope revision: defer Phase 3; no Google student login or public real-score lookup in v1.0. Collect feedback before reconsidering.
