@@ -5,23 +5,36 @@ import {collection,doc,onSnapshot,setDoc,updateDoc,serverTimestamp,runTransactio
 import {firebaseServices} from '../../lib/firebase';
 import {authorizedRole,type Role} from '../../lib/access';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import {RELEASE_LABEL,EDITION} from '../../lib/release';
-import Teaching from './teaching';
+
 import StudentLink from './student-link';
-import Scanner from './scanner';
-import Ranking from './ranking';
-import Reports from './reports';
-import SchoolImportExport from './school-import-export';
-import AdvisorPreview from './advisor-preview';
-import AdvisorTracking from './advisor-tracking';
-import Migration from './migration';
-import Backup from './backup';
-import LineSettings from './line';
+
+
+
+
+
+
+
+
+
 import {LINE_ENABLED} from '../../lib/line-policy';
 import './garden.css';
 import {TeacherContactSettings} from '../components/sakura-contact';
 import {SakuraIcon} from './sakura-icons';
 import {SakuraAnimalAvatar} from './sakura-animals';
+// Keep the initial dashboard light; mount feature code only when opened.
+const featureLoading=()=> <section className="panel" role="status">กำลังเปิดเครื่องมือ…</section>;
+const Teaching=dynamic(()=>import('./teaching'),{loading:featureLoading});
+const Scanner=dynamic(()=>import('./scanner'),{loading:featureLoading});
+const Ranking=dynamic(()=>import('./ranking'),{loading:featureLoading});
+const Reports=dynamic(()=>import('./reports'),{loading:featureLoading});
+const SchoolImportExport=dynamic(()=>import('./school-import-export'),{loading:featureLoading});
+const AdvisorPreview=dynamic(()=>import('./advisor-preview'),{loading:featureLoading});
+const AdvisorTracking=dynamic(()=>import('./advisor-tracking'),{loading:featureLoading});
+const Migration=dynamic(()=>import('./migration'),{loading:featureLoading});
+const Backup=dynamic(()=>import('./backup'),{loading:featureLoading});
+const LineSettings=dynamic(()=>import('./line'),{loading:featureLoading});
 type Row={id:string;data:DocumentData};
 const sections={students:'นักเรียน',rooms:'ห้องเรียน',subjects:'รายวิชา',terms:'ภาคเรียน'} as const;
 type Section=keyof typeof sections;
@@ -41,7 +54,7 @@ export default function Workspace(){
  const admin=privileged&&!teacherMode;
  const viewRole:Role=admin?role as Role:'teacher';
  useEffect(()=>{let stop:(()=>void)|undefined;const {auth,db}=firebaseServices();const unsub=onAuthStateChanged(auth,u=>{stop?.();setUser(u);setRole(null);setTeacherMode(false);setView('home');setDisplayName('');setReady(!u);if(u)stop=onSnapshot(doc(db,'profiles',u.uid),{includeMetadataChanges:true},s=>{setRole(s.metadata.fromCache?null:authorizedRole(s.data()));setDisplayName(s.metadata.fromCache?'':String(s.data()?.name||u.displayName||''));setReady(true)},()=>{setRole(null);setReady(true)})});return()=>{unsub();stop?.()}},[]);
- useEffect(()=>{setRows([]);setRowsState('loading');if(!admin)return;return onSnapshot(query(collection(firebaseServices().db,tab),limit(500)),{includeMetadataChanges:true},s=>{setRows(s.metadata.fromCache?[]:s.docs.map(d=>({id:d.id,data:d.data()})));setRowsState(s.metadata.fromCache?'loading':'ready')},()=>{setRows([]);setRowsState('error');setMessage('ไม่สามารถอ่านข้อมูลได้ ตรวจสอบ Rules')})},[admin,tab,user?.uid]);
+ useEffect(()=>{setRows([]);setRowsState('loading');if(!admin||view!=='records')return;return onSnapshot(query(collection(firebaseServices().db,tab),limit(500)),{includeMetadataChanges:true},s=>{setRows(s.metadata.fromCache?[]:s.docs.map(d=>({id:d.id,data:d.data()})));setRowsState(s.metadata.fromCache?'loading':'ready')},()=>{setRows([]);setRowsState('error');setMessage('ไม่สามารถอ่านข้อมูลได้ ตรวจสอบ Rules')})},[admin,tab,user?.uid,view]);
  useEffect(()=>{setRequests([]);if(!admin||role!=='super_admin')return;return onSnapshot(query(collection(firebaseServices().db,'teacherRequests'),limit(100)),s=>setRequests(s.docs.map(d=>({id:d.id,data:d.data()}))),()=>setMessage('ไม่สามารถอ่านคำขอได้'))},[role,admin,user?.uid]);
  async function save(e:FormEvent){e.preventDefault();if(!admin)return;setBusy(true);try{const id=code.trim();if(!/^[A-Za-z0-9_-]{1,60}$/.test(id))throw Error();const {db}=firebaseServices();await runTransaction(db,async tx=>{const ref=doc(db,tab,id);if((await tx.get(ref)).exists())throw Error('duplicate');tx.set(ref,{code:id,name:name.trim(),active:true,createdAt:serverTimestamp()})});setName('');setCode('');setMessage('บันทึกสำเร็จ')}catch{setMessage('บันทึกไม่ได้: ตรวจสอบรหัสซ้ำ รูปแบบรหัส หรือสิทธิ์')}finally{setBusy(false)}}
  async function rename(row:Row){const next=window.prompt('แก้ไขชื่อ',row.data.name);if(!next?.trim())return;try{await updateDoc(doc(firebaseServices().db,tab,row.id),{name:next.trim()});setMessage('แก้ไขแล้ว')}catch{setMessage('แก้ไขไม่สำเร็จ')}}

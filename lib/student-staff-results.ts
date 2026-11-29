@@ -51,14 +51,15 @@ export async function readStaffStudentResults(db: Firestore, uid: string, studen
       const hall = await readStaffHall(db,tx,studentId,termId);
       return {standings:{room:hall.room.rank,overall:hall.overall.rank},hall};
     }
-    const source = adminSourceAdapter(db,{getDocument:ref=>tx.get(ref as DocumentReference),getQuery:query=>tx.get(query as unknown as Query)});
+    const source = adminSourceAdapter(db,{getDocument:ref=>tx.get(ref as DocumentReference),getDocuments:refs=>tx.getAll(...refs as DocumentReference[]),getQuery:query=>tx.get(query as unknown as Query)});
     const result = await readStudentProjectionSource(source,studentId,termId);
     const works = planStudentProjection(studentId,termId,result.rows);
     // Ranking uses the same active roster/work scope as the teacher Hall of Fame.
     const hall = ranks ? await readStaffHall(db,tx,studentId,termId) : null;
     const standings = hall ? {room:hall.room.rank,overall:hall.overall.rank} : null;
-    const resultData = {summary:publishedStudentSummary(works),standings,...(hall?{hall}:{}),works:works.map(({id,title,course,subjectName,score,maxScore,submitted,attendance}) =>
-      ({id,title,subject:subjectName ?? course,score,maxScore,submitted,...(attendance?{attendance}:{})}))};
+    const recordedDates = new Map(result.rows.map(row => [row.id,row.recordedAt]));
+    const resultData = {summary:publishedStudentSummary(works),standings,...(hall?{hall}:{}),works:works.map(({id,title,course,subjectName,score,maxScore,submitted,attendance,deadline,revisionDeadline}) =>
+      ({id,title,subjectId:course,subject:subjectName ?? course,score,maxScore,submitted,deadline,revisionDeadline,recordedAt:recordedDates.get(id),...(attendance?{attendance}:{})}))};
     return termList ? {terms:termList, selectedTerm:termId,initialResult:resultData}:resultData;
   },{readOnly:true});
 }
