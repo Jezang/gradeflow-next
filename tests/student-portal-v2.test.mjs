@@ -121,3 +121,18 @@ test('comparable cohorts return broad bands and small or fully tied cohorts retu
   assert.equal(projectedCourseId('9_assignment_1_test_1'),null);
   assert.equal(projectedCourseId('TEST001'),null);
 });
+
+import {portalShareDetails, portalNews} from '../lib/portal-news.ts';
+
+test('share links are fixed public sign-in URLs, not current page or private record links',()=>{
+  assert.equal(portalShareDetails('teacher').url,'https://gradeflow-next.vercel.app/login/teacher');
+  assert.equal(portalShareDetails('student').url,'https://gradeflow-next.vercel.app/student');
+  for (const role of ['teacher','student']) {
+    const url = new URL(portalShareDetails(role).url);
+    assert.equal(url.search,'');
+    assert.equal(url.hash,'');
+    assert.equal(url.username,'');
+    assert.equal(url.password,'');
+    assert.ok(portalNews[role].length > 0);
+  }
+});
