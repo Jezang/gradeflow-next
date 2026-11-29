@@ -16,6 +16,7 @@ export function TeacherContactSettings(){
  async function save(event:FormEvent<HTMLFormElement>){event.preventDefault();if(busy||state!=='ready')return;
  const next={...value,name:value.name.trim(),hours:value.hours.trim()};
  for(const {key} of contactChannels)next[key]=enabled.includes(key)?value[key].trim():'';
+ if(!enabled.length){next.name='';next.hours=''}
  if(enabled.some(k=>!next[k])||!parseContact(next)){setNotice('ตรวจสอบข้อมูลและลิงก์ให้ถูกต้อง');return}
  if(!window.confirm('บันทึกช่องทางที่เลือกให้ผู้เข้าชมเว็บเห็นได้หรือไม่? ช่องที่ปิดจะถูกล้างจากข้อมูลสาธารณะ'))return;
  setBusy(true);setNotice('');try{await setDoc(ref(),next);setValue(next);setNotice('บันทึกแล้ว')}catch{setNotice('บันทึกไม่ได้ กรุณาตรวจสอบสิทธิ์และ Rules')}finally{setBusy(false)}}
