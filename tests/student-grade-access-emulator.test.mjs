@@ -221,6 +221,17 @@ test('staff Sakura Hall sync uses current active teacher roster, preserves tied 
   const result=await readStaffStudentResults(db,admin,'008888',termId,true);
   assert.deepEqual(result.standings,{room:1,overall:1});
   assert.deepEqual(result.hall,{room:expected,overall:expected});
+  const ranksOnly=await readStaffStudentResults(db,admin,'008888',termId,true,false,true);
+  assert.deepEqual(ranksOnly,{standings:result.standings,hall:result.hall});
+  assert.equal(await readStaffStudentResults(db,'unknown-admin','008888',termId,true,false,true),null);
+  assert.equal(await readStaffStudentResults(db,admin,'008888',termId,false,false,true),null);
+  assert.equal(await readStaffStudentResults(db,admin,'008888',undefined,true,false,true),null);
+  assert.equal(await readStaffStudentResults(db,admin,'008888',termId,true,true,true),null);
+  // Ranking refresh must not need to read the student's historical score projection.
+  await db.doc('studentPortalMemberships/'+studentId+'/terms/'+termId+'/courses/'+courseId).set({windows:'malformed'});
+  assert.deepEqual(await readStaffStudentResults(db,admin,'008888',termId,true,false,true),ranksOnly);
+  await db.doc('studentPortalMemberships/'+studentId+'/terms/'+termId+'/courses/'+courseId).delete();
+
   assert.doesNotMatch(JSON.stringify(result.hall),/hall-sync-peer|private peer/);
   assert.equal((await readStaffStudentResults(db,admin,'008888',termId,false)).hall,undefined);
   assert.equal(await readStaffStudentResults(db,'unknown-admin','008888',termId,true),null);
