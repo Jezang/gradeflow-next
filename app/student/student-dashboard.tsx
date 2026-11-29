@@ -1,18 +1,18 @@
 'use client';
 
-import {useEffect, useState, type ReactNode} from 'react';
-import {studentProgress, type StudentWork} from '../../lib/student-foundation';
+import {useEffect, useState} from 'react';
+import {type StudentWork} from '../../lib/student-foundation';
 
-type Term = {id: string; label: string};
+export type ScoreTerm = {id: string; label: string};
+export type PublishedScore = Pick<StudentWork, 'id' | 'course' | 'subjectName' | 'title' | 'score' | 'maxScore'>;
 type Load<T> = {state: 'loading' | 'error'} | {state: 'ready'; items: T[]};
 
-export function StudentDashboard({readTerms, readWorks, signOut, passwordSettings}: {
-  readTerms: () => Promise<Term[]>;
-  readWorks: (termId: string) => Promise<StudentWork[]>;
+export function StudentDashboard({readTerms, readWorks, signOut}: {
+  readTerms: () => Promise<ScoreTerm[]>;
+  readWorks: (termId: string) => Promise<PublishedScore[]>;
   signOut?: () => Promise<void>;
-  passwordSettings?: ReactNode;
 }) {
-  const [terms, setTerms] = useState<Load<Term>>({state: 'loading'});
+  const [terms, setTerms] = useState<Load<ScoreTerm>>({state: 'loading'});
   const [termAttempt, setTermAttempt] = useState(0);
   const [termId, setTermId] = useState('');
   const [signingOut, setSigningOut] = useState(false);
@@ -66,19 +66,18 @@ export function StudentDashboard({readTerms, readWorks, signOut, passwordSetting
         ) : <p>ยังไม่มีภาคเรียนที่เผยแพร่</p>)}
       </section>
       {!signingOut && termId && <TermResults key={termId} termId={termId} readWorks={readWorks} />}
-      {signOut && <section aria-label="บัญชีนักเรียน">
-        {passwordSettings}
-        {signOutError && <p role="alert">ออกจากระบบไม่สำเร็จ กรุณาลองอีกครั้ง</p>}
+      {signOut && <section aria-label="ปิดหน้าคะแนน">
+        {signOutError && <p role="alert">ปิดหน้าคะแนนไม่สำเร็จ กรุณาลองอีกครั้ง</p>}
         <button type="button" disabled={signingOut} onClick={logout}>
-          {signingOut ? 'กำลังออกจากระบบ…' : 'ออกจากระบบ'}
+          {signingOut ? 'กำลังปิด…' : 'ปิดหน้าคะแนน'}
         </button>
       </section>}
     </>
   );
 }
 
-function TermResults({termId, readWorks}: {termId: string; readWorks: (termId: string) => Promise<StudentWork[]>}) {
-  const [works, setWorks] = useState<Load<StudentWork>>({state: 'loading'});
+function TermResults({termId, readWorks}: {termId: string; readWorks: (termId: string) => Promise<PublishedScore[]>}) {
+  const [works, setWorks] = useState<Load<PublishedScore>>({state: 'loading'});
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -109,10 +108,10 @@ function TermResults({termId, readWorks}: {termId: string; readWorks: (termId: s
   );
 }
 
-function CourseScores({works}: {works: StudentWork[]}) {
-  const courses = new Map<string, {label: string; works: StudentWork[]}>();
+function CourseScores({works}: {works: PublishedScore[]}) {
+  const courses = new Map<string, {label: string; works: PublishedScore[]}>();
   for (const work of works) {
-    if (!work.submitted || work.score === null) continue;
+    if (work.score === null) continue;
     const course = courses.get(work.course) ?? {label: work.course, works: []};
     if (work.subjectName) course.label = work.subjectName;
     course.works.push(work);
@@ -122,7 +121,8 @@ function CourseScores({works}: {works: StudentWork[]}) {
   if (!courses.size) return <p>ยังไม่มีคะแนนที่เผยแพร่ในภาคเรียนนี้</p>;
 
   return [...courses.entries()].sort((a, b) => a[1].label.localeCompare(b[1].label, 'th')).map(([id, course]) => {
-    const {points, possible} = studentProgress(course.works);
+    const points = course.works.reduce((total, work) => total + (work.score ?? 0), 0);
+    const possible = course.works.reduce((total, work) => total + work.maxScore, 0);
     return (
       <article key={id}>
         <h3>{course.label}</h3>
