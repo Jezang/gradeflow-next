@@ -12,14 +12,16 @@ function json(body: object, status = 200) {
 // UX-only prototype: no Firebase access, no real student identifiers or scores.
 // Production must stay closed until a student-level authorization design is approved.
 const term = {id: 'demo-term', label: 'ภาคเรียนตัวอย่าง'};
-const ids = new Set(['00001', '00002']);
+const ids = new Set(['00001', '00002', '00003', '00004']);
 function demoWorks(number: string): StudentWork[] {
-  return [
+  if(number==='00004')return [];
+  const works: StudentWork[] = [
     {id:'demo-1', title:'แบบฝึกหัด 1', course:'วิชาตัวอย่าง', maxScore:20, score:number === '00001' ? 18 : 15, submitted:true, deadline:null, revisionDeadline:null},
     {id:'demo-2', title:'แบบฝึกหัด 2', course:'วิชาตัวอย่าง', maxScore:10, score:0, submitted:true, deadline:null, revisionDeadline:null},
     {id:'demo-3', title:'ใบงาน 3', course:'วิชาตัวอย่าง', maxScore:10, score:null, submitted:true, deadline:null, revisionDeadline:null},
     {id:'demo-4', title:'ใบงาน 4', course:'วิชาตัวอย่าง', maxScore:10, score:null, submitted:false, deadline:null, revisionDeadline:null},
   ];
+  return number==='00003'?works.map(work=>({...work,submitted:true,score:work.score??work.maxScore})):works;
 }
 function demoStandings(number: string) {
   const row = (id: string, expected: number, submitted: number): Summary =>
@@ -29,7 +31,8 @@ function demoStandings(number: string) {
     return row(id, progress.total, progress.submitted);
   };
   // All cohorts are invented for this preview, not loaded from any database.
-  const room = [ownRow('00001', demoWorks('00001')), ownRow('00002', demoWorks('00002')),
+  if(number==='00004')return {room:null,overall:null};
+  const room = [ownRow('00001', demoWorks('00001')), ownRow('00002', demoWorks('00002')),ownRow('00003', demoWorks('00003')),
     ...[4,4,3,2,2,1,0,0].map((count,i) => row('demo-room-' + i,4,count))];
   const overall = [...room, ...[4,4,4,3,2,1,0,0,0,0].map((count,i) => row('demo-other-' + i,4,count))];
   return {room:publishedPlace(room,number), overall:publishedPlace(overall,number)};
