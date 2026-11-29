@@ -32,8 +32,10 @@ function demoStandings(number: string) {
   };
   // All cohorts are invented for this preview, not loaded from any database.
   if(number==='00004')return {room:null,overall:null};
+  // The full-bloom fixture replaces one existing fictional 4/4 cohort member.
+  // Keep the original cohort size and rank distribution unchanged.
   const room = [ownRow('00001', demoWorks('00001')), ownRow('00002', demoWorks('00002')),ownRow('00003', demoWorks('00003')),
-    ...[4,4,3,2,2,1,0,0].map((count,i) => row('demo-room-' + i,4,count))];
+    ...[4,3,2,2,1,0,0].map((count,i) => row('demo-room-' + i,4,count))];
   const overall = [...room, ...[4,4,4,3,2,1,0,0,0,0].map((count,i) => row('demo-other-' + i,4,count))];
   return {room:publishedPlace(room,number), overall:publishedPlace(overall,number)};
 }
