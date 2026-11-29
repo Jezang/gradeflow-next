@@ -2,7 +2,7 @@ import {readFileSync,statSync,writeFileSync} from 'node:fs';
 import {applicationDefault,initializeApp} from 'firebase-admin/app';
 import {getFirestore} from 'firebase-admin/firestore';
 import {
-  MAX_RECOVERY_BYTES,exportRecovery,convertLegacyRecovery,previewRecovery,applyRecovery,rollbackRecovery,
+  MAX_RECOVERY_BYTES,exportRecovery,convertLegacyRecovery,previewRecovery,applyRecovery,rollbackRecovery,auditRecoverySet,
 } from './recovery-v2.mjs';
 import {MAX_SEALED_BYTES,readRecoveryKey,generateRecoveryKey,sealRecoveryArchive,openRecoveryArchive} from './recovery-v2-sealed.mjs';
 
@@ -20,6 +20,16 @@ try {
   if (command === 'generate-key') {
     if (!project || file || arg || extra.length) throw Error('Invalid key invocation');
     generateRecoveryKey(project);
+  } else if (command==='audit-encrypted-set') {
+    if (!/^[a-z][a-z0-9-]{4,62}$/.test(project??'')||!file||!arg||extra.length)throw Error('Invalid set audit invocation');
+    key=readRecoveryKey(process.env.GRADEFLOW_RECOVERY_KEY_FILE);
+    const scope=read(file),files=read(arg,64*1024);
+    if(!Array.isArray(files)||!files.length||files.length>40||
+       new Set(files).size!==files.length||files.some(path=>typeof path!=='string'||!path))throw Error('Invalid archive list');
+    const archives=files.map(path=>openRecoveryArchive(read(path,MAX_SEALED_BYTES),project,key));
+    const summary=auditRecoverySet(project,scope,archives);
+    console.log(JSON.stringify(summary));
+    if(!summary.scopeMatches||summary.incompleteAcademicRows||summary.accountInventoryIssues)process.exitCode=1;
   } else {
     const encrypted=typeof command==='string'&&command.endsWith('-encrypted');
     const action=encrypted?command.slice(0,-10):command;
