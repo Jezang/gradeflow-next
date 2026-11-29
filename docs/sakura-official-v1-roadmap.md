@@ -1,0 +1,41 @@
+# GradeFlow Next 1.0 — Sakura Official Edition
+
+Approved roadmap: all seven phases. Develop on an isolated branch from the verified production commit aa97f43dad1cb4fb4543dd29cd4d4013ba49971c (PR #68). Existing release/v1.0-rc1 is historical and is not overwritten. Production remains unchanged until release acceptance.
+
+## Phase 1 — Performance Engine (in progress)
+- Baseline cold/warm authenticated initial lookup and rank-only requests with synthetic staging data. Record median/p95 end-to-end, server authentication/source timing and Firestore reads for a realistic class; never record student IDs, tokens or scores in telemetry.
+- Goal: 1–2 seconds for typical initial score display, not a guaranteed SLA. Measure on Mac and mobile; keep current no-store and fail-closed authorization.
+- Batch and deduplicate document reads only inside one read-only transaction; keep bounded query sizes and verify equal results. Assess function region against actual database location before changing it.
+- Evaluate precomputed summaries and rank invalidation using existing teacher writes; do not introduce stale grades, billable triggers, shared personal caches or partial rankings. Measure read/write quotas before adoption.
+- Provide loading skeletons and independent rank loading; explicit timeout/error/retry feedback.
+
+## Phase 2 — Student Portal 2.0
+- Preserve Sakura styling, existing student number including leading zeros, semester switch, work filters, grade zero vs missing, attendance and ranking.
+- Add per-subject summaries, due dates, overdue/soon indicators, recent graded work; respect actual deadlines and term membership.
+- Mobile accessibility, keyboard navigation, responsive layout. No invented due dates or scores.
+
+## Phase 3 — School Google sign-in
+- Enable only in staging first, using verified school Google identity and an administrator-verified one-to-one mapping to existing student records. Confirm exact permitted school domains and roster/email mapping with owner before enabling.
+- No new student passwords/PINs; do not bind an account solely by typed student number or email suffix. Reject mismatched/duplicate, inactive and revoked accounts; ensure each student can read only their own results. Existing administrator workflow stays intact.
+- Test rules and backend verification independently, no production data in staging. Keep public score lookup disabled until identity gates pass.
+
+## Phase 4 — Sakura Champions 2.0
+- Reuse teacher Hall of Fame submission-ratio formula, tie handling, active scope and SVG avatars; own rank and podium without exposing peer identities.
+- Weekly achievements, streaks and growth from real available event history; document calculation rules and show unavailable if data insufficient.
+- Ranking refresh independent from initial scores; consider precomputed aggregates only with invalidation, privacy and quota tests.
+
+## Phase 5 — Teacher Dashboard 2.0
+- Missing-work and ungraded-work summaries, fast scoped search, existing student link copy, reliable auto-save/QR workflow.
+- Score change audit history with author/time and least-privilege access, no destructive migrations; regression test existing scanner and gradebook workflows.
+
+## Phase 6 — Security & Backup
+- Role/term/scope checks, revoked sessions, cross-student and duplicate identity denial; no secrets or personal data in logs.
+- Check rules and budget/read-write estimates. Preserve encrypted backups; verify restore with synthetic staging and document recovery limitations. Production data access and secret management remain restricted.
+
+## Phase 7 — Acceptance & release
+- All eight GitHub workflows green on exact release commit, staging preview READY, authenticated end-to-end tests for admin/teacher/student, mobile and desktop, measured performance and quota results.
+- Release only after verified domain/mapping configuration, successful security tests and backup/rollback plan; review production target, feature flags and exact SHA. Version label 1.0.0 only after acceptance.
+- Keep Firebase Spark as target; no paid upgrade or production rules/auth/data changes without separate explicit approval. Rollback to known-good production deployment if regression occurs.
+
+## Current status
+Phase 1 initial code: bounded getAll batching, transaction-local memoization and authenticated Server-Timing headers (no student data). CI, hosted staging benchmark and later phases pending. No production deployment requested by this branch.
