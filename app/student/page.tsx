@@ -7,7 +7,8 @@ import Link from 'next/link';
 import '../student-preview/student-preview.css';
 import './student.css';
 
-const enabled = process.env.NEXT_PUBLIC_STUDENT_PORTAL_ENABLED === 'true';
+const productionStaff = process.env.NEXT_PUBLIC_STAFF_GRADE_LOOKUP_ENABLED === 'true';
+const enabled = productionStaff || process.env.NEXT_PUBLIC_STUDENT_PORTAL_ENABLED === 'true';
 type Term = {id: string; label: string};
 type Work = {id: string; title: string; subject: string; score: number | null; maxScore: number; submitted: boolean; attendance?: 'leave' | 'absent'};
 type Standings = {room: number | null; overall: number | null};
@@ -42,9 +43,9 @@ function errorMessage(error: unknown, staff = false) {
 }
 
 export default function StudentPage() {
-  const [staffMode,setStaffMode] = useState(false);
+  const [staffMode,setStaffMode] = useState(productionStaff);
   const [staff,setStaff] = useState<User|null>(null);
-  const [checking,setChecking] = useState(false);
+  const [checking,setChecking] = useState(productionStaff);
   useEffect(() => {
     if (!staffMode || !enabled) return;
     try {
@@ -55,9 +56,9 @@ export default function StudentPage() {
   return <>
     {staffMode ? (checking ? <main className="student-preview"><p role="status">กำลังตรวจสอบบัญชีผู้ดูแล…</p></main> : staff
       ? <ScoreLookup key={staff.uid} staff={staff} />
-      : <main className="student-preview"><section><h1>ทดลองสำหรับผู้ดูแล</h1><Link href="/login/teacher">เข้าสู่ระบบด้วยบัญชีเจ้าหน้าที่เดิม</Link><p>หลังเข้าสู่ระบบ ให้กลับมาที่หน้าคะแนน</p></section></main>)
+      : <main className="student-preview"><section><h1>{productionStaff?'ตรวจสอบคะแนนนักเรียน — ผู้ดูแล':'ทดลองสำหรับผู้ดูแล'}</h1><Link href="/login/teacher">เข้าสู่ระบบด้วยบัญชีเจ้าหน้าที่เดิม</Link><p>หลังเข้าสู่ระบบ ให้กลับมาที่หน้าคะแนน</p></section></main>)
       : <ScoreLookup />}
-    <div className="student-preview"><button type="button" onClick={()=>{setStaff(null);setChecking(!staffMode);setStaffMode(!staffMode)}}>{staffMode?'กลับไปข้อมูลสมมติ':'ทดลองสำหรับผู้ดูแล'}</button></div>
+    {!productionStaff && <div className="student-preview"><button type="button" onClick={()=>{setStaff(null);setChecking(!staffMode);setStaffMode(!staffMode)}}>{staffMode?'กลับไปข้อมูลสมมติ':'ทดลองสำหรับผู้ดูแล'}</button></div>}
   </>;
 }
 
@@ -116,7 +117,7 @@ function ScoreLookup({staff}: {staff?:User}) {
 
   return (
     <main className="student-preview student-portal">
-      <header><h1>คะแนนของฉัน</h1><p>{staff?'ทดลองอ่านข้อมูลจาก Firebase Staging — ผู้ดูแลเท่านั้น':'หน้าทดลอง — ข้อมูลสมมติเท่านั้น'}</p></header>
+      <header><h1>{staff?'ตรวจสอบคะแนนนักเรียน':'คะแนนของฉัน'}</h1><p>{staff?(productionStaff?'ข้อมูลระบบตรวจงาน — ผู้ดูแลเท่านั้น':'ทดลองอ่านข้อมูลจาก Firebase Staging — ผู้ดูแลเท่านั้น'):'หน้าทดลอง — ข้อมูลสมมติเท่านั้น'}</p></header>
       {!enabled ? (
         <section><h2>ยังไม่เปิดให้บริการ</h2><Link href="/student-preview">ตัวอย่างหน้าคะแนน</Link></section>
       ) : !code ? (
