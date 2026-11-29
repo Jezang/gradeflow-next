@@ -295,3 +295,65 @@ export async function rollbackRecovery(db,approval) {
     return {removed:paths.length,replayed:false};
   });
 }
+
+
+// Coverage of an independently reviewed scope, not proof of database-wide
+// completeness or a single consistent snapshot. Related academic dependencies
+// must be present in each restore unit; external staff profiles are read live.
+export function auditRecoverySet(project,expectedPaths,archives) {
+  if (!PROJECT.test(project) || !Array.isArray(expectedPaths) || !expectedPaths.length ||
+      expectedPaths.length > 12000 || new Set(expectedPaths).size !== expectedPaths.length ||
+      expectedPaths.some(path => !kind(path)) || !Array.isArray(archives) ||
+      !archives.length || archives.length > 40) throw Error('Invalid recovery set');
+  const expected = new Set(expectedPaths);
+  const seen = new Map(), checksums = new Set(), times = new Set();
+  const missingDependencies = new Set(), externalProfiles = new Set();
+  const conflicts = new Set(), accountIssues = new Set();
+  let duplicateRows = 0, legacyUnits = 0;
+  for (const raw of archives) {
+    const manifest = validateManifest(raw,project);
+    if (checksums.has(manifest.checksum)) throw Error('Duplicate recovery unit');
+    checksums.add(manifest.checksum);
+    times.add(manifest.capturedAt);
+    if (manifest.source !== 'firestore') legacyUnits++;
+    const local = new Set(manifest.rows.map(row => row.path));
+    for (const {path,data} of manifest.rows) {
+      if (seen.has(path)) {
+        duplicateRows++;
+        if (!equalBackup(seen.get(path),data)) conflicts.add(path);
+      } else seen.set(path,data);
+      if (kind(path) === 'academic') {
+        for (const dependency of dependencies(path,data)) {
+          if (dependency.startsWith('profiles/')) externalProfiles.add(dependency);
+          else if (!local.has(dependency)) missingDependencies.add(path);
+        }
+      }
+    }
+  }
+  for (const [path,data] of seen) {
+    const [root,id] = path.split('/');
+    if (root === 'studentPortalOwners' || root === 'studentPortalBindings') {
+      const counterpart = root === 'studentPortalOwners' ? 'studentPortalBindings/'+data.uid : 'studentPortalOwners/'+data.studentId;
+      const other = seen.get(counterpart);
+      if (!other || other.uid !== data.uid || other.studentId !== data.studentId ||
+          !seen.has('students/'+data.studentId)) accountIssues.add(path);
+    } else if (root === 'studentPortalViews') {
+      const binding = seen.get('studentPortalBindings/'+id);
+      if (!binding || !seen.has('studentPortalOwners/'+binding.studentId)) accountIssues.add(path);
+      if (path.split('/').length === 6 && !seen.has(path.split('/').slice(0,4).join('/'))) accountIssues.add(path);
+    }
+  }
+  const missing = [...expected].filter(path=>!seen.has(path)).length;
+  const unexpected = [...seen.keys()].filter(path=>!expected.has(path)).length;
+  return {
+    expected:expected.size,covered:expected.size-missing,missing,unexpected,duplicateRows,
+    conflictingRows:conflicts.size,unitsWithLegacySource:legacyUnits,
+    incompleteAcademicRows:missingDependencies.size,accountInventoryIssues:accountIssues.size,
+    externalStaffProfiles:externalProfiles.size,units:archives.length,distinctCaptureTimes:times.size,
+    scopeMatches:missing===0&&unexpected===0&&conflicts.size===0,
+    reviewRequired:missing>0||unexpected>0||conflicts.size>0||missingDependencies.size>0||
+      accountIssues.size>0||legacyUnits>0||times.size!==1||externalProfiles.size>0,
+    // Scope lists and timestamps alone cannot establish a complete or consistent live recovery point.
+    fullRecoveryPointVerified:false,
+  };
+}
