@@ -169,3 +169,107 @@ test('rank returns only a band for the requester and suppresses small published 
   await term(9).delete();
   assert.deepEqual(await readPrivateStudentRank(db,identity,termId,courseId),{band:null});
 });
+
+
+// The Firestore side uses the real loopback emulator; Auth is a synthetic in-memory
+// adapter. These tests do not connect to live Firebase Auth or create real accounts.
+import {createHash} from 'node:crypto';
+import {queueStudentOnboarding} from '../lib/student-onboarding-queue.ts';
+import {issueStudentActivation} from '../lib/student-activation-issue.ts';
+import {activatePendingStudent} from '../lib/student-activation-redeem.ts';
+import {studentAliasKey,verifyStudentPassword} from '../lib/student-password.ts';
+import {studentLoginAlias} from '../lib/student-login-identity.ts';
+
+function syntheticActivationAuth({failEnable=false}={}){
+ const users=new Map();
+ const writes=[];
+ return {users,writes,auth:{
+  getUser:async uid=>{
+   if(!users.has(uid))throw Object.assign(Error('Missing synthetic account'),{code:'auth/user-not-found'});
+   return users.get(uid);
+  },
+  createUser:async data=>{
+   assert.equal(data.disabled,true,'Must not create an enabled identity before proof consumption');
+   assert.equal('password' in data,false,'Do not configure the student number as a Firebase password');
+   assert.equal(users.has(data.uid),false);
+   const user={...data,providerData:[],customClaims:{}};
+   users.set(data.uid,user);
+   writes.push('create-disabled');
+   return user;
+  },
+  updateUser:async(uid,patch)=>{
+   assert.equal(users.has(uid),true);
+   if(failEnable)throw Error('Synthetic Auth enable failure');
+   const user={...users.get(uid),...patch};
+   users.set(uid,user);writes.push('enable');
+   return user;
+  },
+ }};
+}
+async function syntheticPendingStudent(sid,number){
+ await db.doc('portalConfig/student').set({enabled:true});
+ await db.doc('students/'+sid).set({code:number,active:true,name:'Synthetic test learner'});
+ assert.equal(await queueStudentOnboarding(db,sid,'synthetic-admin'),'queued');
+ const proof=await issueStudentActivation(db,sid,'synthetic-admin');
+ const key=studentAliasKey(studentLoginAlias(number));
+ const uid='student-'+createHash('sha256').update(sid).digest('hex');
+ const input={studentNumber:number,initialPassword:number,activationCode:proof.activationCode,newPassword:'Synthetic-new-passphrase'};
+ return {sid,key,uid,input,proof};
+}
+
+test('activation requires the correct private proof, consumes it once, and stores only the new password',async()=>{
+ const {sid,key,uid,input,proof}=await syntheticPendingStudent('activation-valid-demo','00991201');
+ const {auth,users,writes}=syntheticActivationAuth();
+ await assert.rejects(issueStudentActivation(db,sid,'synthetic-admin'),/Unavailable/);
+ assert.equal((await db.doc('studentPortalActivation/'+sid).get()).get('hash').includes(proof.activationCode),false);
+ assert.equal(await activatePendingStudent(auth,db,{...input,activationCode:'!'.repeat(32)}),'denied');
+ assert.equal(await activatePendingStudent(auth,db,{...input,initialPassword:'wrong'}),'denied');
+ assert.equal(await activatePendingStudent(auth,db,{...input,activationCode:input.activationCode.slice(0,-1)+(input.activationCode.endsWith('A')?'B':'A')}),'denied');
+ assert.equal(users.size,0);
+ assert.equal(await activatePendingStudent(auth,db,input),'activated');
+ assert.deepEqual(writes,['create-disabled','enable']);
+ assert.equal(users.get(uid).disabled,false);
+ const verifier=(await db.doc('studentPortalLoginVerifiers/'+key).get()).data();
+ assert.equal(await verifyStudentPassword(input.newPassword,verifier),true);
+ assert.equal(await verifyStudentPassword(input.initialPassword,verifier),false);
+ assert.equal(verifier.uid,uid);
+ const consumed=(await db.doc('studentPortalActivation/'+sid).get()).data();
+ assert.equal(consumed.state,'consumed');
+ assert.equal('hash' in consumed,false);
+ assert.equal('salt' in consumed,false);
+ assert.equal(await activatePendingStudent(auth,db,input),'denied');
+ assert.deepEqual((await db.doc('studentPortalLoginVerifiers/'+key).get()).data(),verifier);
+ await assert.rejects(issueStudentActivation(db,sid,'synthetic-admin'),/Unavailable/);
+});
+
+test('activation replay race permits exactly one committed activation',async()=>{
+ const {sid,key,uid,input}=await syntheticPendingStudent('activation-race-demo','00991202');
+ const {auth,users,writes}=syntheticActivationAuth();
+ const results=await Promise.allSettled([activatePendingStudent(auth,db,input),activatePendingStudent(auth,db,input)]);
+ assert.equal(results.filter(result=>result.status==='fulfilled'&&result.value==='activated').length,1);
+ assert.deepEqual(writes,['create-disabled','enable']);
+ assert.equal(users.get(uid).disabled,false);
+ assert.equal((await db.doc('studentPortalActivation/'+sid).get()).get('state'),'consumed');
+ assert.equal((await db.doc('studentPortalLoginVerifiers/'+key).get()).get('uid'),uid);
+});
+
+test('expired activation proof cannot create an Auth identity',async()=>{
+ const {sid,input,key}=await syntheticPendingStudent('activation-expired-demo','00991203');
+ await db.doc('studentPortalActivation/'+sid).update({expiresAt:Date.now()-1});
+ const {auth,users}=syntheticActivationAuth();
+ assert.equal(await activatePendingStudent(auth,db,input),'denied');
+ assert.equal(users.size,0);
+ assert.equal((await db.doc('studentPortalLoginVerifiers/'+key).get()).exists,false);
+});
+
+test('failed synthetic Auth enable is not reported as activated and replay cannot overwrite credentials',async()=>{
+ const {sid,key,uid,input}=await syntheticPendingStudent('activation-enable-failure-demo','00991204');
+ const {auth,users,writes}=syntheticActivationAuth({failEnable:true});
+ assert.equal(await activatePendingStudent(auth,db,input),'needs-review');
+ assert.equal(users.get(uid).disabled,true);
+ assert.deepEqual(writes,['create-disabled']);
+ const before=(await db.doc('studentPortalLoginVerifiers/'+key).get()).data();
+ assert.equal((await db.doc('studentPortalActivation/'+sid).get()).get('state'),'consumed');
+ assert.equal(await activatePendingStudent(auth,db,input),'denied');
+ assert.deepEqual((await db.doc('studentPortalLoginVerifiers/'+key).get()).data(),before);
+});
