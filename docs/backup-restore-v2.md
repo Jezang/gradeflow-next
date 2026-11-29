@@ -19,3 +19,24 @@ The operator tool captures a selected Firestore document set at one read timesta
 - With an intact Auth identity and reciprocal ownership, verify the student through the institution and use the existing administrator credential recovery to issue a fresh credential through the approved private channel. Confirm the old credential and session fail, the new session sees its own data, and the other student's access remains isolated.
 - If an Auth identity or reciprocal mapping is lost, hold the account for manual review. Compare a separately protected account inventory, provider identities, UID, owner and role records. A vetted Identity Platform/Firebase Auth recovery process would require tightly controlled storage and a separate rehearsal. Keep any Hash/SCrypt configuration and application verifiers in separately authorized encrypted storage if restoring old credentials is a requirement. Importing Firebase Auth users alone does not recover GradeFlow verifiers. For a no-managed-backup option, keep a sanitized, encrypted UID inventory and implement a reviewed disabled-first relink and new-credential issuance flow. That option restores access after identity proof and requires its own tests.
 - A periodic manual Firestore export of approved complete selections can use existing document quota if it fits. Separate batches have separate read timestamps. A consistent multi-batch recovery point requires writers to remain quiesced for the capture. Managed Firestore backups and PITR require billing. See the [Firestore pricing](https://firebase.google.com/docs/firestore/pricing) and [Firebase Auth import/export](https://firebase.google.com/docs/cli/auth) documentation.
+
+
+## Encrypted recovery archive (recommended operator workflow)
+
+The sealed format uses AES-256-GCM with a fresh 96-bit random nonce and a 128-bit authentication tag. The inner project-bound manifest and checksum are validated after authentication. A wrong key, changed ciphertext, malformed envelope or different target project fails closed. No student document content or project ID is stored in cleartext in the sealed envelope. Archive filenames, sizes, scope inputs and preview reports may still disclose information.
+
+On a trusted POSIX operator machine, prepare separate owner-only directories on encrypted storage, outside the Git checkout. Use placeholders below for paths you control. Keep the key in independently protected storage, with a separately safeguarded recovery copy; losing the key makes the archive unrecoverable. Do not upload keys, scope lists, reports or archives to GitHub, Vercel, chat, CI artifacts or public storage.
+
+```sh
+umask 077
+node --experimental-strip-types scripts/recovery-v2-cli.mjs generate-key /private/keys/gradeflow-recovery.key
+export GRADEFLOW_RECOVERY_KEY_FILE=/private/keys/gradeflow-recovery.key
+node --experimental-strip-types scripts/recovery-v2-cli.mjs export-encrypted PROJECT /private/scope.json /private/backup.sealed.json
+node --experimental-strip-types scripts/recovery-v2-cli.mjs preview-encrypted PROJECT /private/backup.sealed.json /private/preview.json
+unset GRADEFLOW_RECOVERY_KEY_FILE
+```
+
+- The encrypted export and conversion commands write an encrypted archive directly, without an intermediate plaintext archive. The key file contains exactly 32 random bytes, must be a regular owner-only file, and is not printed. Existing destination files are never overwritten. Keep the key path separate from backup files. Review key access and rotation with the institutional data custodian.
+- `convert-encrypted PROJECT reviewed-v1.json backup.sealed.json` accepts a reviewed legacy selection. The original input and scope remain sensitive. The preview report is not encrypted by this tool and must remain in protected storage; do not copy document paths or approval details into public logs.
+- `apply-encrypted PROJECT backup.sealed.json PREVIEW_APPROVAL` is still emulator-only. Hosted apply and rollback remain disabled. The encryption layer does not authorize writes or restore Auth accounts, and an authenticated archive does not prove that its original capture scope was complete.
+- Test key retrieval, archive integrity and full synthetic recovery before declaring a recovery point usable. A set of separately captured manifests needs a documented complete scope and a quiesced capture window. No production backup, account restoration, PITR or billing activation is implied by adding this feature.
