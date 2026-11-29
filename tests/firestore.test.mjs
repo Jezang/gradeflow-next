@@ -147,3 +147,59 @@ test('student projection is default-off, own-only, read-only and revocable',asyn
   await assertFails(getDoc(doc(own,...path)));
  }finally{await seed(d=>setDoc(doc(d,'portalConfig','student'),{enabled:false}))}
 });
+
+
+test('onboarding metadata, activation proof and rate limits are server-only for all client roles',async()=>{
+ const sid='onboarding-rules-demo',uid='onboarding-user-demo',key='synthetic-alias-key';
+ const records=[
+  ['studentPortalOnboardingRequests',sid,{studentId:sid,state:'pending'}],
+  ['studentPortalOnboardingAliases',key,{studentId:sid}],
+  ['studentPortalActivation',sid,{studentId:sid,state:'issued',hash:'synthetic-only'}],
+  ['studentPortalActivationLimits','1',{bucket:1,attempts:0}],
+  ['studentPortalLoginVerifiers',key,{studentId:sid,uid}],
+  ['studentPortalCredentialOperations',sid,{operationId:'synthetic'}],
+ ];
+ await env.withSecurityRulesDisabled(async c=>{
+  for(const [kind,id,value] of records)await setDoc(doc(c.firestore(),kind,id),value);
+ });
+ const clients=[
+  env.unauthenticatedContext().firestore(),db('owner'),db('admin'),db('teacher'),
+  env.authenticatedContext('synthetic-claim-admin',{admin:true}).firestore(),
+  env.authenticatedContext(uid,{firebase:{sign_in_provider:'custom'},gradeflowStudentSession:'synthetic'}).firestore(),
+ ];
+ for(const client of clients){
+  for(const [kind,id,value] of records){
+   const ref=doc(client,kind,id);
+   await assertFails(getDoc(ref));
+   await assertFails(getDocs(collection(client,kind)));
+   await assertFails(setDoc(doc(client,kind,id+'-new'),value));
+   await assertFails(updateDoc(ref,{state:'changed'}));
+   await assertFails(deleteDoc(ref));
+  }
+ }
+});
+
+test('pending student cannot access projected scores before server binds the activated identity',async()=>{
+ const sid='pending-rules-student',uid='pending-rules-user',other='pending-rules-other';
+ const path=['studentPortalViews',uid,'terms','demo','works','quiz'];
+ const seed=fn=>env.withSecurityRulesDisabled(c=>fn(c.firestore()));
+ const session=(id,version)=>env.authenticatedContext(id,{firebase:{sign_in_provider:'custom'},gradeflowStudentSession:version}).firestore();
+ await seed(async d=>{
+  await setDoc(doc(d,'portalConfig','student'),{enabled:true});
+  await setDoc(doc(d,'students',sid),{active:true});
+  await setDoc(doc(d,'studentPortalOnboardingRequests',sid),{studentId:sid,state:'pending'});
+  await setDoc(doc(d,...path.slice(0,4)),{label:'Synthetic'});
+  await setDoc(doc(d,...path),{score:19,maxScore:20});
+ });
+ try{
+  await assertFails(getDoc(doc(session(uid,'new-version'),...path)));
+  await seed(async d=>{
+   await setDoc(doc(d,'studentPortalOwners',sid),{studentId:sid,uid});
+   await setDoc(doc(d,'studentPortalBindings',uid),{studentId:sid,uid,active:true,credentialVersion:'new-version'});
+  });
+  await assertFails(getDoc(doc(session(uid,'old-version'),...path)));
+  await assertFails(getDoc(doc(session(other,'new-version'),...path)));
+  await assertSucceeds(getDoc(doc(session(uid,'new-version'),...path)));
+  await assertFails(updateDoc(doc(session(uid,'new-version'),...path),{score:20}));
+ }finally{await seed(d=>setDoc(doc(d,'portalConfig','student'),{enabled:false}))}
+});

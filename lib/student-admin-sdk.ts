@@ -17,6 +17,22 @@ export function studentServerEnabled() {
 export function studentAdminServices() {
   if (!studentServerEnabled()) throw Error('Student server disabled');
 
+  let stage = 'target';
+  try {
+    return initializeStudentAdminServices(next => { stage = next; });
+  } catch (error) {
+    if (process.env.VERCEL_ENV === 'preview') {
+      const message = error instanceof Error ? error.message : '';
+      const reason = message === 'Missing student Firebase credentials' ? 'invalid-or-missing-json'
+        : message === 'Student Firebase credentials must match the configured project' ? 'invalid-service-account-fields'
+        : undefined;
+      console.warn('student-admin initialization unavailable', {stage, ...(reason ? {reason} : {})});
+    }
+    throw error;
+  }
+}
+
+function initializeStudentAdminServices(setStage: (stage: string) => void) {
   const projectId = validateStudentFirebaseTarget(
     firebaseMode, firebaseWebConfig().projectId, process.env.STUDENT_PORTAL_PROJECT_ID,
     process.env.FIREBASE_AUTH_EMULATOR_HOST, process.env.FIRESTORE_EMULATOR_HOST,
@@ -29,7 +45,11 @@ export function studentAdminServices() {
   } else if (process.env.GOOGLE_APPLICATION_CREDENTIALS) {
     account = readFileSync(process.env.GOOGLE_APPLICATION_CREDENTIALS, 'utf8');
   }
-  const credential = cert(readStudentServiceAccount(account, projectId));
+  setStage('service-account-json');
+  const serviceAccount = readStudentServiceAccount(account, projectId);
+  setStage('service-account-certificate');
+  const credential = cert(serviceAccount);
+  setStage('firebase-app');
   const name = 'gradeflow-student-server';
   const app = getApps().find(candidate => candidate.name === name) ?? initializeApp({credential, projectId}, name);
   if (app.options.projectId !== projectId) throw Error('Student Firebase project mismatch');

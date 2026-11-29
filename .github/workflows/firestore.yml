@@ -15,3 +15,9 @@ jobs:
           java-version: '21'
       - run: npm install --no-audit --no-fund
       - run: npx --yes firebase-tools@14 emulators:exec --only firestore --project demo-gradeflow "npm run test:rules"
+      - name: Isolated Auth and Firestore onboarding integration
+        run: npx --yes firebase-tools@14 emulators:exec --only auth,firestore --project demo-gradeflow-auth "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/student-auth-onboarding-emulator.test.mjs"
+      - name: Local password-change HTTP integration
+        run: npx --yes firebase-tools@14 emulators:exec --only auth,firestore --project demo-gradeflow "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/student-password-http-emulator.test.mjs"
+      - name: Shared student grade code integration
+        run: npx --yes firebase-tools@14 emulators:exec --only firestore --project demo-gradeflow "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/student-grade-access-emulator.test.mjs"

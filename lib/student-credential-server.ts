@@ -1,11 +1,11 @@
 import {randomBytes,randomUUID} from 'node:crypto';
 import type {Auth,UserRecord} from 'firebase-admin/auth';
 import type {Firestore} from 'firebase-admin/firestore';
-import {authorizeStudentAdmin} from './student-admin-authorization';
-import {planStudentAccount,type AccountBinding,type AccountOwner} from './student-account-plan';
-import type {StudentCredentialBackend} from './student-credential-service';
-import {hashStudentPassword,studentAliasKey} from './student-password';
-import {studentLoginAlias} from './student-login-identity';
+import {authorizeStudentAdmin} from './student-admin-authorization.ts';
+import {planStudentAccount,type AccountBinding,type AccountOwner} from './student-account-plan.ts';
+import type {StudentCredentialBackend} from './student-credential-service.ts';
+import {hashStudentPassword,studentAliasKey} from './student-password.ts';
+import {studentLoginAlias} from './student-login-identity.ts';
 
 export async function requireStudentIdentity(auth:Auth, db:Firestore, uid:string, alias:string):Promise<UserRecord> {
   const [user,profile]=await Promise.all([auth.getUser(uid),db.doc('profiles/'+uid).get()]);

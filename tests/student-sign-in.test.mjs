@@ -100,3 +100,30 @@ test('credential rotation blocks stale sign-in proof before token creation',asyn
   await assert.rejects(handleStudentSignIn(stale,{studentNumber:'00123',password}),/credential changed/);
   assert.deepEqual(tokens,[]);
 });
+
+
+test('unconfirmed initial Auth enable cannot issue a student token, while confirmed and independent accounts can',async()=>{
+ const {backend,db,tokens}=await setup();
+ const ref='studentPortalOnboardingRequests/sid-0';
+ db.docs.set(ref,{state:'activated',authEnablePending:true,activationCredentialVersion:'0'.repeat(32)});
+ assert.equal((await handleStudentSignIn(backend,{studentNumber:'00123',password})).status,401);
+ assert.deepEqual(tokens,[]);
+ assert.equal((await handleStudentSignIn(backend,{studentNumber:'00456',password})).status,200);
+ db.docs.set(ref,{...db.docs.get(ref),authEnablePending:false});
+ assert.equal((await handleStudentSignIn(backend,{studentNumber:'00123',password})).status,200);
+});
+
+test('activation confirmation is rechecked before token issuance; separately rotated credentials remain usable',async()=>{
+ const {backend,db,tokens}=await setup();
+ const ref='studentPortalOnboardingRequests/sid-0';
+ const stale={...backend,takeAttempt:async key=>{
+  const proof=await backend.takeAttempt(key);
+  db.docs.set(ref,{authEnablePending:true,activationCredentialVersion:'0'.repeat(32)});
+  return proof;
+ }};
+ await assert.rejects(handleStudentSignIn(stale,{studentNumber:'00123',password}),/activation unconfirmed/);
+ assert.deepEqual(tokens,[]);
+ const binding=db.docs.get('studentPortalBindings/uid-0');
+ db.docs.set('studentPortalBindings/uid-0',{...binding,credentialVersion:'a'.repeat(32)});
+ assert.equal((await handleStudentSignIn(backend,{studentNumber:'00123',password})).status,200);
+});

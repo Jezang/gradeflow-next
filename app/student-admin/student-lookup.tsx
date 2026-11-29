@@ -32,6 +32,7 @@ export function StudentLookup({user, select}: {user:User; select:(id:string)=>vo
         const student = await response.json();
         if (studentAdminAuth().currentUser !== user) return;
         setResult(student);
+        if (student.active === true && typeof student.id === 'string') select(student.id);
       }
     } catch {
       setMessage('ค้นหาไม่ได้ กรุณาลองอีกครั้ง');
@@ -46,9 +47,9 @@ export function StudentLookup({user, select}: {user:User; select:(id:string)=>vo
       <label>รหัสประจำตัวนักเรียน
         <input value={code} onChange={event => {setCode(event.target.value);setResult(null);setMessage('');select('')}} inputMode="numeric" pattern="[0-9]{1,32}" maxLength={32} required disabled={busy}/>
       </label>
-      <button disabled={busy}>{busy?'กำลังค้นหา…':'ค้นหา'}</button>
+      <button disabled={busy}>{busy?'กำลังค้นหา…':'ค้นหาและเลือกระเบียน'}</button>
     </form>
     {message && <p role="status">{message}</p>}
-    {result && <p><strong>{result.name}</strong> · {result.active?'กำลังศึกษา':'ไม่ใช้งาน'} · <button type="button" onClick={() => select(result.id)}>ใช้ระเบียนนี้</button></p>}
+    {result && <p><strong>{result.name}</strong> · {result.active?'เลือกระเบียนแล้ว — กดสร้างบัญชีเพื่อสุ่มรหัสผ่าน':'ไม่ใช้งาน'}</p>}
   </section>;
 }
