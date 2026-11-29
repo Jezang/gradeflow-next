@@ -43,14 +43,24 @@ export async function readStaffHall(db:Firestore,tx:Transaction,studentId:string
       if(roster.size>500||works.size>100||reads>4000)return unavailable('limit');
       const students=roster.docs.filter(d=>d.get('active')===true).map(d=>({id:d.id,name:String(d.get('name'))}));
       const work:Course['work']=[];
-      for(const w of works.docs.filter(d=>d.get('active')===true)){
+      const activeWorks=works.docs.filter(d=>d.get('active')===true);
+      for(let i=0;i<activeWorks.length;){
         if(reads>=4000)return unavailable('limit');
-        const subs=await tx.get(w.ref.collection('submissions').limit(Math.min(501,4001-reads)));
-        reads+=subs.size;
-        if(subs.size>500||reads>4000)return unavailable('limit');
-        const max=Number(w.get('maxScore'));
-        if(!Number.isFinite(max)||max<=0)throw Error('Invalid maximum score');
-        work.push({id:w.id,maxScore:max,submissions:subs.docs.map(d=>({id:d.id,submitted:d.get('submitted')===true,score:typeof d.get('score')==='number'?d.get('score'):null}))});
+        // Reserve the maximum possible reads before issuing parallel queries.
+        // Near the cap, fall back to one query with the original remaining limit.
+        const count=Math.min(4,activeWorks.length-i,Math.max(1,Math.floor((4001-reads)/501)));
+        const batch=activeWorks.slice(i,i+count);
+        const cap=Math.min(501,4001-reads);
+        const snapshots=await Promise.all(batch.map(w=>tx.get(w.ref.collection('submissions').limit(cap))));
+        reads+=snapshots.reduce((sum,s)=>sum+s.size,0);
+        if(reads>4000||snapshots.some(s=>s.size>500))return unavailable('limit');
+        for(const [index,w] of batch.entries()){
+          const subs=snapshots[index];
+          const max=Number(w.get('maxScore'));
+          if(!Number.isFinite(max)||max<=0)throw Error('Invalid maximum score');
+          work.push({id:w.id,maxScore:max,submissions:subs.docs.map(d=>({id:d.id,submitted:d.get('submitted')===true,score:typeof d.get('score')==='number'?d.get('score'):null}))});
+        }
+        i+=batch.length;
       }
       cache.set(c.id,{id:c.id,roomId:String(c.get('roomId')),students,work});
     }

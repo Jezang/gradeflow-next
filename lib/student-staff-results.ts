@@ -21,9 +21,10 @@ export function staffGradeLookupEnabled(env: NodeJS.ProcessEnv) {
   );
 }
 
-export async function readStaffStudentResults(db: Firestore, uid: string, studentNumber: string, termId?: string, ranks = false, initial = false) {
+export async function readStaffStudentResults(db: Firestore, uid: string, studentNumber: string, termId?: string, ranks = false, initial = false, ranksOnly = false) {
   if (!validStudentProjectionId(uid) || !/^[0-9]{1,32}$/.test(studentNumber) ||
-      (termId !== undefined && !validStudentProjectionId(termId))) return null;
+      (termId !== undefined && !validStudentProjectionId(termId)) ||
+      (ranksOnly && (!ranks || initial || termId === undefined))) return null;
   return db.runTransaction(async tx => {
     const [profile, config] = await tx.getAll(db.doc('profiles/' + uid),db.doc('portalConfig/student'));
     if (profile.get('active') !== true || !['super_admin','admin'].includes(profile.get('role')) ||
@@ -46,6 +47,10 @@ export async function readStaffStudentResults(db: Firestore, uid: string, studen
     }
     const term = await tx.get(db.doc('terms/' + termId));
     if (!term.exists) return null;
+    if (ranksOnly) {
+      const hall = await readStaffHall(db,tx,studentId,termId);
+      return {standings:{room:hall.room.rank,overall:hall.overall.rank},hall};
+    }
     const source = adminSourceAdapter(db,{getDocument:ref=>tx.get(ref as DocumentReference),getQuery:query=>tx.get(query as unknown as Query)});
     const result = await readStudentProjectionSource(source,studentId,termId);
     const works = planStudentProjection(studentId,termId,result.rows);
