@@ -13,7 +13,7 @@ export function validChannel(key:Channel,value:string) {
  switch(key){
  case 'line':return /^https:\/\/(line\.me\/ti\/p\/|lin\.ee\/)[A-Za-z0-9_~.@%+/-]+$/.test(value);
  case 'form':return /^https:\/\/(forms\.gle\/[A-Za-z0-9_-]+|docs\.google\.com\/forms\/d\/(e\/)?[A-Za-z0-9_-]+\/viewform)(\?usp=[A-Za-z0-9_-]+)?$/.test(value);
- case 'email':return value.length<=160&&/^[A-Za-z0-9._+%-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(value);
+ case 'email':return value.length<=160&&/^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(value);
  case 'phone':return /^\+?[0-9]{7,15}$/.test(value);
  }
 }
