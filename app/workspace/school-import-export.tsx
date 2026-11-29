@@ -2,6 +2,7 @@
 import {useRef,useState} from 'react';
 import {collection,doc,getDocsFromServer,runTransaction,serverTimestamp} from 'firebase/firestore';
 import {firebaseServices} from '../../lib/firebase';
+import {onboardingQueueUiEnabled,queueRosterAccounts,summarizeRosterQueue} from '../../lib/student-onboarding-client';
 import {csv,parseCsv} from '../../lib/reports';
 import {IMPORT_LIMIT,schoolLabels,template,validateSchoolRows,previewSchoolRows,studentImportAccountPreview,sameRecord,exportSchoolRows,type SchoolKind,type SchoolRecord,type PreviewRow} from '../../lib/school-import-export';
 function download(blob:Blob,name:string){const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
@@ -23,6 +24,15 @@ const actions={new:'เพิ่มใหม่',rename:'เปลี่ยน�
 export default function SchoolImportExport({kind}:{kind:SchoolKind}){
  const [busy,setBusy]=useState(false),[status,setStatus]=useState(''),[errors,setErrors]=useState<string[]>([]),[preview,setPreview]=useState<PreviewRow[]>([]),[confirmed,setConfirmed]=useState(false);
  const lock=useRef(false);
+ const [queueReview,setQueueReview]=useState<string[]>([]);
+ async function prepareAccounts(ids:string[]){
+  const {auth}=firebaseServices();const actor=auth.currentUser;
+  if(!actor)return ' · ยังไม่ยืนยันบัญชี '+ids.length+' รายการ';
+  const result=summarizeRosterQueue(await queueRosterAccounts(ids,actor,()=>auth.currentUser===actor));
+  if(auth.currentUser!==actor)return ' · เซสชันเปลี่ยน กรุณาตรวจสอบสถานะบัญชี';
+  setQueueReview(result.review);
+  return ' · คิวรอเปิดบัญชี '+result.pending+' · บัญชีเดิม '+result.existing+' · ต้องตรวจสอบ '+result.review.length;
+ }
  const accountPreview=studentImportAccountPreview(kind,preview);
  async function work(fn:()=>Promise<void>){if(lock.current)return;lock.current=true;setBusy(true);try{await fn()}catch(e){setStatus(e instanceof Error?e.message:'ดำเนินการไม่สำเร็จ')}finally{lock.current=false;setBusy(false)}}
  async function read(file:File){await work(async()=>{
@@ -41,7 +51,7 @@ export default function SchoolImportExport({kind}:{kind:SchoolKind}){
  })}
  async function apply(){if(!confirmed||errors.length||!preview.length||preview.some(r=>r.action==='blocked'))return;
   await work(async()=>{
-   setConfirmed(false);const {db}=firebaseServices();
+   setConfirmed(false);const {db,auth}=firebaseServices();const actor=auth.currentUser;
    try{
     await runTransaction(db,async tx=>{
      const refs=preview.map(r=>doc(db,kind,r.code));
@@ -49,7 +59,14 @@ export default function SchoolImportExport({kind}:{kind:SchoolKind}){
      snapshots.forEach((s,i)=>{const actual=s.exists()?record(s.id,s.data()):undefined;if(!sameRecord(preview[i].before,actual))throw Error('ข้อมูลเปลี่ยนระหว่างตรวจสอบ กรุณาเลือกไฟล์ใหม่');});
      preview.forEach((r,i)=>{if(r.action==='new')tx.set(refs[i],{code:r.code,name:r.name,active:true,createdAt:serverTimestamp()});else if(r.action==='rename')tx.update(refs[i],{name:r.name});});
     });
-    setStatus('บันทึกสำเร็จ '+preview.filter(r=>r.action==='new'||r.action==='rename').length+' รายการ');setPreview([]);
+    const saved='บันทึกทะเบียนสำเร็จ '+preview.filter(r=>r.action==='new'||r.action==='rename').length+' รายการ';
+    setStatus(saved);setPreview([]);
+    if(onboardingQueueUiEnabled&&kind==='students'&&accountPreview.eligible.length){
+     if(actor&&auth.currentUser===actor){
+      setStatus(saved+' · กำลังเตรียมคิวบัญชี');
+      setStatus(saved+await prepareAccounts(accountPreview.eligible));
+     }else setStatus(saved+' · เซสชันเปลี่ยน กรุณาตรวจสอบการเตรียมบัญชี');
+    }
    }catch(e){setPreview([]);throw e}
   });
  }
@@ -59,9 +76,9 @@ export default function SchoolImportExport({kind}:{kind:SchoolKind}){
  {(['xlsx','csv'] as const).map(format=><button key={'export-'+format} disabled={busy} onClick={()=>void work(async()=>{const data=await existing(kind);await saveFile(exportSchoolRows(data),kind+'-export',format);setStatus('ส่งออก '+data.length+' รายการ')})}>Export {format.toUpperCase()}</button>)}</div>
  <p>แนะนำ Excel เพื่อรักษารหัสที่มีเลขศูนย์นำหน้า CSV อาจถูกโปรแกรมตารางคำนวณแปลงรหัสหรือข้อความพิเศษได้</p>
  <label>Import {schoolLabels[kind]}<input type="file" accept=".xlsx,.csv" disabled={busy} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void read(file)}}/></label>
- <p role="status">{status}</p>{errors.map((error,i)=><p role="alert" key={i}>{error}</p>)}
+ <p role="status">{status}</p>{kind==='students'&&onboardingQueueUiEnabled&&queueReview.length>0&&<button type="button" disabled={busy} onClick={()=>void work(async()=>{setStatus('ตรวจคิวอีกครั้ง'+await prepareAccounts(queueReview))})}>ลองเตรียมคิวบัญชีที่ยังไม่ยืนยันอีกครั้ง ({queueReview.length})</button>}{errors.map((error,i)=><p role="alert" key={i}>{error}</p>)}
  {preview.length>0&&<><p>เพิ่มใหม่ {preview.filter(r=>r.action==='new').length} · เปลี่ยนชื่อ {preview.filter(r=>r.action==='rename').length} · ไม่เปลี่ยน {preview.filter(r=>r.action==='same').length} · ติดเงื่อนไข {preview.filter(r=>r.action==='blocked').length}</p>
- {kind==='students'&&<p role="status">ตรวจความพร้อมบัญชีนักเรียน: รหัสตัวเลขใหม่ {accountPreview.eligible.length} รายการ · รหัสที่ต้องตรวจสอบ {accountPreview.unsupported.length} รายการ · ขั้นตอนนี้ยังไม่สร้างบัญชีเข้าสู่ระบบ</p>}
+ {kind==='students'&&<p role="status">ตรวจความพร้อมบัญชีนักเรียน: รหัสตัวเลขใหม่ {accountPreview.eligible.length} รายการ · รหัสที่ต้องตรวจสอบ {accountPreview.unsupported.length} รายการ · {onboardingQueueUiEnabled?'ระบบจะส่งรหัสที่เข้าเกณฑ์เข้าคิวหลังบันทึกทะเบียน (ยังเข้าสู่ระบบไม่ได้)':'ขั้นตอนนี้ยังไม่สร้างบัญชีเข้าสู่ระบบ'}</p>}
  <div style={{maxHeight:320,overflow:'auto'}}><table><thead><tr><th>รหัส</th><th>ชื่อเดิม</th><th>ชื่อในไฟล์</th><th>ผลตรวจ</th></tr></thead><tbody>{preview.map(r=><tr key={r.code}><td>{r.code}</td><td>{r.before?.name??'—'}</td><td>{r.name}</td><td>{actions[r.action]}</td></tr>)}</tbody></table></div>
  <label><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/> ตรวจสอบรหัสและชื่อแล้ว ยืนยันการเพิ่ม/แก้ชื่อในข้อมูลกลาง</label>
  <div className="filters"><button type="button" disabled={busy} onClick={()=>{setPreview([]);setConfirmed(false)}}>ยกเลิก</button><button type="button" className="primary" disabled={busy||!confirmed||preview.some(r=>r.action==='blocked')} onClick={()=>void apply()}>ยืนยัน Import</button></div></>}
