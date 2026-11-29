@@ -150,3 +150,11 @@
 .hybrid-metric{animation:hybrid-in .2s ease-out both}
 @keyframes hybrid-in{from{opacity:.7;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
 @media(prefers-reduced-motion:reduce){.hybrid-bloom,.hybrid-metric{animation:none}}
+
+.hybrid-student .hybrid-growth{position:relative;overflow:hidden}
+.hybrid-companion{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px}
+.hybrid-companion .sakura-animal{width:36px;height:40px;flex-shrink:0}
+.hybrid-celebrate{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.hybrid-celebrate i{position:absolute;top:0;width:8px;height:12px;border-radius:80% 20% 80% 20%;background:#e5a1be;opacity:0;animation:hybrid-petal 1.1s ease-out both}
+@keyframes hybrid-petal{0%{opacity:0;transform:translateY(-12px) rotate(0)}25%{opacity:.65}100%{opacity:0;transform:translate(24px,130px) rotate(170deg)}}
+@media(prefers-reduced-motion:reduce){.hybrid-celebrate{display:none}}
