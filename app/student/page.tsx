@@ -16,7 +16,7 @@ async function lookupGrades(code: string, termId?: string, ranks = false) {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
     cache: 'no-store',
-    body: JSON.stringify({code, termId, ranks}),
+    body: JSON.stringify({studentNumber: code, termId, ranks}),
     signal: AbortSignal.timeout(20_000),
   });
   if (response.status === 403 || response.status === 400) throw Error('invalid');
@@ -26,7 +26,7 @@ async function lookupGrades(code: string, termId?: string, ranks = false) {
 }
 
 function errorMessage(error: unknown) {
-  if (error instanceof Error && error.message === 'invalid') return 'รหัสดูคะแนนไม่ถูกต้องหรือใช้ไม่ได้แล้ว';
+  if (error instanceof Error && error.message === 'invalid') return 'ไม่พบเลขประจำตัวนักเรียนตัวอย่าง';
   if (error instanceof Error && error.message === 'limited') return 'ลองหลายครั้งเกินไป กรุณารอสักครู่แล้วลองใหม่';
   return 'โหลดข้อมูลไม่ได้ กรุณาลองอีกครั้ง';
 }
@@ -86,17 +86,18 @@ export default function StudentPage() {
 
   return (
     <main className="student-preview student-portal">
-      <header><h1>คะแนนของฉัน</h1></header>
+      <header><h1>คะแนนของฉัน</h1><p>หน้าทดลอง — ข้อมูลสมมติเท่านั้น</p></header>
       {!enabled ? (
         <section><h2>ยังไม่เปิดให้บริการ</h2><Link href="/student-preview">ตัวอย่างหน้าคะแนน</Link></section>
       ) : !code ? (
         <section>
           <form className="student-portal-form" onSubmit={submit}>
-            <label>รหัสดูคะแนน 20 หลักที่ได้รับจากโรงเรียน
-              <input type="password" name="gradeCode" inputMode="numeric" pattern="[0-9]{20}"
-                autoComplete="off" required maxLength={20} disabled={busy} value={input}
+            <label>เลขประจำตัวนักเรียน
+              <input type="text" name="studentNumber" inputMode="numeric" pattern="[0-9]{1,32}"
+                autoComplete="off" required maxLength={32} disabled={busy} value={input}
                 onChange={event => setInput(event.target.value)} />
             </label>
+            <p>ทดลองด้วยเลข 00001 หรือ 00002 (ไม่ใช่ข้อมูลจริง)</p>
             <button type="submit" disabled={busy}>{busy ? 'กำลังโหลด…' : 'ดูคะแนน'}</button>
           </form>
         </section>
