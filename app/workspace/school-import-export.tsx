@@ -3,7 +3,7 @@ import {useRef,useState} from 'react';
 import {collection,doc,getDocsFromServer,runTransaction,serverTimestamp} from 'firebase/firestore';
 import {firebaseServices} from '../../lib/firebase';
 import {csv,parseCsv} from '../../lib/reports';
-import {IMPORT_LIMIT,schoolLabels,template,validateSchoolRows,previewSchoolRows,sameRecord,exportSchoolRows,type SchoolKind,type SchoolRecord,type PreviewRow} from '../../lib/school-import-export';
+import {IMPORT_LIMIT,schoolLabels,template,validateSchoolRows,previewSchoolRows,studentImportAccountPreview,sameRecord,exportSchoolRows,type SchoolKind,type SchoolRecord,type PreviewRow} from '../../lib/school-import-export';
 function download(blob:Blob,name:string){const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 async function saveFile(rows:unknown[][],name:string,format:'csv'|'xlsx'){
  if(format==='csv'){download(new Blob([csv(rows)],{type:'text/csv;charset=utf-8'}),name+'.csv');return;}
@@ -23,6 +23,7 @@ const actions={new:'เพิ่มใหม่',rename:'เปลี่ยน�
 export default function SchoolImportExport({kind}:{kind:SchoolKind}){
  const [busy,setBusy]=useState(false),[status,setStatus]=useState(''),[errors,setErrors]=useState<string[]>([]),[preview,setPreview]=useState<PreviewRow[]>([]),[confirmed,setConfirmed]=useState(false);
  const lock=useRef(false);
+ const accountPreview=studentImportAccountPreview(kind,preview);
  async function work(fn:()=>Promise<void>){if(lock.current)return;lock.current=true;setBusy(true);try{await fn()}catch(e){setStatus(e instanceof Error?e.message:'ดำเนินการไม่สำเร็จ')}finally{lock.current=false;setBusy(false)}}
  async function read(file:File){await work(async()=>{
   setPreview([]);setErrors([]);setConfirmed(false);setStatus('กำลังตรวจสอบไฟล์');
@@ -60,6 +61,7 @@ export default function SchoolImportExport({kind}:{kind:SchoolKind}){
  <label>Import {schoolLabels[kind]}<input type="file" accept=".xlsx,.csv" disabled={busy} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void read(file)}}/></label>
  <p role="status">{status}</p>{errors.map((error,i)=><p role="alert" key={i}>{error}</p>)}
  {preview.length>0&&<><p>เพิ่มใหม่ {preview.filter(r=>r.action==='new').length} · เปลี่ยนชื่อ {preview.filter(r=>r.action==='rename').length} · ไม่เปลี่ยน {preview.filter(r=>r.action==='same').length} · ติดเงื่อนไข {preview.filter(r=>r.action==='blocked').length}</p>
+ {kind==='students'&&<p role="status">ตรวจความพร้อมบัญชีนักเรียน: รหัสตัวเลขใหม่ {accountPreview.eligible.length} รายการ · รหัสที่ต้องตรวจสอบ {accountPreview.unsupported.length} รายการ · ขั้นตอนนี้ยังไม่สร้างบัญชีเข้าสู่ระบบ</p>}
  <div style={{maxHeight:320,overflow:'auto'}}><table><thead><tr><th>รหัส</th><th>ชื่อเดิม</th><th>ชื่อในไฟล์</th><th>ผลตรวจ</th></tr></thead><tbody>{preview.map(r=><tr key={r.code}><td>{r.code}</td><td>{r.before?.name??'—'}</td><td>{r.name}</td><td>{actions[r.action]}</td></tr>)}</tbody></table></div>
  <label><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/> ตรวจสอบรหัสและชื่อแล้ว ยืนยันการเพิ่ม/แก้ชื่อในข้อมูลกลาง</label>
  <div className="filters"><button type="button" disabled={busy} onClick={()=>{setPreview([]);setConfirmed(false)}}>ยกเลิก</button><button type="button" className="primary" disabled={busy||!confirmed||preview.some(r=>r.action==='blocked')} onClick={()=>void apply()}>ยืนยัน Import</button></div></>}
