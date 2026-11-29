@@ -64,3 +64,22 @@ test('onboarding rejects duplicate aliases, conflicting identities and ambiguous
   assert.throws(()=>planStudentOnboarding([{...row,studentId:'demo-2'}],[account]),/identity conflict/);
   assert.throws(()=>planStudentOnboarding([row],[account,{...account,state:'pending'}]),/Ambiguous existing/);
 });
+
+import {studentImportAccountPreview} from '../lib/school-import-export.ts';
+
+test('student import preview identifies new numeric IDs only, preserving leading zeros', () => {
+ const rows=[
+  {code:'00123',name:'Demo A',action:'new'},
+  {code:'TEST01',name:'Demo B',action:'new'},
+  {code:'00456',name:'Demo C',action:'same',before:{code:'00456',name:'Demo C',active:true}},
+  {code:'00789',name:'Demo D',action:'rename',before:{code:'00789',name:'Old',active:true}},
+ ];
+ assert.deepEqual(studentImportAccountPreview('students',rows),{eligible:['00123'],unsupported:['TEST01']});
+ assert.deepEqual(studentImportAccountPreview('rooms',rows),{eligible:[],unsupported:[]});
+});
+
+test('blocked and inactive student imports are not candidates for automatic onboarding', () => {
+ const rows=[{code:'00123',name:'Demo A',action:'new'},{code:'00456',name:'Demo B',active:false,action:'blocked'}];
+ assert.deepEqual(studentImportAccountPreview('students',rows),{eligible:[],unsupported:[]});
+ assert.deepEqual(studentImportAccountPreview('students',[{code:'00123',name:'Demo A',active:false,action:'new'}]),{eligible:[],unsupported:[]});
+});
