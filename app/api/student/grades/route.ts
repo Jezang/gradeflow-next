@@ -1,7 +1,5 @@
-import {studentAdminServices, studentServerEnabled} from '../../../../lib/student-admin-sdk';
-import {authorizeStudentAdmin} from '../../../../lib/student-admin-authorization';
-import {manageGradeCode, readGradesWithCode, validGradeCode} from '../../../../lib/student-grade-access';
-import {validStudentProjectionId} from '../../../../lib/student-projection-document';
+import {publishedStudentSummary} from '../../../../lib/student-published-results';
+import type {StudentWork} from '../../../../lib/student-foundation';
 
 export const runtime = 'nodejs';
 
@@ -9,40 +7,36 @@ function json(body: object, status = 200) {
   return Response.json(body, {status, headers: {'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'}});
 }
 
-function digestKey() {
-  const key = process.env.STUDENT_GRADE_CODE_HMAC_KEY;
-  if (!key || !/^[a-fA-F0-9]{64}$/.test(key)) throw Error('Grade access unavailable');
-  return Buffer.from(key, 'hex');
+// UX-only prototype: no Firebase access, no real student identifiers or scores.
+// Production must stay closed until a student-level authorization design is approved.
+const term = {id: 'demo-term', label: 'ภาคเรียนตัวอย่าง'};
+const ids = new Set(['00001', '00002']);
+function demoWorks(number: string): StudentWork[] {
+  return [
+    {id:'demo-1', title:'แบบฝึกหัด 1', course:'วิชาตัวอย่าง', maxScore:20, score:number === '00001' ? 18 : 15, submitted:true, deadline:null, revisionDeadline:null},
+    {id:'demo-2', title:'แบบฝึกหัด 2', course:'วิชาตัวอย่าง', maxScore:10, score:0, submitted:true, deadline:null, revisionDeadline:null},
+    {id:'demo-3', title:'ใบงาน 3', course:'วิชาตัวอย่าง', maxScore:10, score:null, submitted:true, deadline:null, revisionDeadline:null},
+    {id:'demo-4', title:'ใบงาน 4', course:'วิชาตัวอย่าง', maxScore:10, score:null, submitted:false, deadline:null, revisionDeadline:null},
+  ];
 }
-
 export async function POST(request: Request) {
-  if (!studentServerEnabled()) return json({error: 'Unavailable'}, 503);
+  if (process.env.VERCEL !== '1' || process.env.VERCEL_ENV !== 'preview' ||
+      process.env.STUDENT_PORTAL_SERVER_ENABLED !== 'true' ||
+      process.env.STUDENT_PORTAL_PROJECT_ID !== 'radeflow-next-staging') {
+    return json({error:'Unavailable'}, 503);
+  }
   const body = await request.json().catch(() => null);
-  if (!validGradeCode(body?.code) ||
-      (body.termId !== undefined && !validStudentProjectionId(body.termId)) || (body.ranks !== undefined && typeof body.ranks !== 'boolean')) return json({error: 'Invalid code'}, 400);
-  try {
-    const result = await readGradesWithCode(studentAdminServices().db, body.code, digestKey(), body.termId, body.ranks === true);
-    if (result === 'limited') return json({error: 'Too many attempts'}, 429);
-    return result ? json(result) : json({error: 'Invalid code'}, 403);
-  } catch {
-    return json({error: 'Unavailable'}, 503);
+  if (typeof body?.studentNumber !== 'string' || !/^[0-9]{1,32}$/.test(body.studentNumber) ||
+      (body.termId !== undefined && body.termId !== term.id) ||
+      (body.ranks !== undefined && typeof body.ranks !== 'boolean')) {
+    return json({error:'Invalid request'}, 400);
   }
-}
-
-export async function PUT(request: Request) {
-  if (!studentServerEnabled()) return json({error: 'Unavailable'}, 503);
-  const token = request.headers.get('authorization')?.match(/^Bearer ([^\s]+)$/i)?.[1];
-  if (!token) return json({error: 'Forbidden'}, 403);
-  const body = await request.json().catch(() => null);
-  if (!validStudentProjectionId(body?.studentId) || (body.action !== 'issue' && body.action !== 'revoke')) {
-    return json({error: 'Invalid request'}, 400);
-  }
-  try {
-    const {auth, db} = studentAdminServices();
-    if (!await authorizeStudentAdmin(auth, token)) return json({error: 'Forbidden'}, 403);
-    const result = await manageGradeCode(db, body.studentId, body.action === 'issue', digestKey());
-    return json(result ?? {revoked: true});
-  } catch {
-    return json({error: 'Unavailable'}, 503);
-  }
+  if (!ids.has(body.studentNumber)) return json({error:'Not found'}, 403);
+  if (body.termId === undefined) return json({terms:[term]});
+  const works = demoWorks(body.studentNumber);
+  return json({
+    summary:publishedStudentSummary(works),
+    standings:body.ranks === true ? {room:null, overall:null} : null,
+    works:works.map(({id,title,course,score,maxScore,submitted}) => ({id,title,subject:course,score,maxScore,submitted})),
+  });
 }
