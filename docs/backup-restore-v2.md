@@ -70,3 +70,17 @@ node --experimental-strip-types scripts/recovery-v2-cli.mjs audit-encrypted-set 
 This command does not connect to Firebase. It validates each sealed archive, rejects repeated units and foreign projects, reports aggregate counts of missing/unexpected paths, overlapping/conflicting records, missing per-unit academic dependencies, reciprocal account/projection inventory gaps, external staff profile references, legacy units and distinct capture timestamps. It exits nonzero on structural mismatch, but an exit code of zero does **not** establish readiness. Review the aggregate result and independently check every external profile, writer quiescence, source scope, account state, dependency and recovery rehearsal. A shared timestamp at millisecond precision is not proof of a common database snapshot. An exact scope match cannot prove that the expected scope itself includes all live data; the tool always reports fullRecoveryPointVerified=false. No individual paths or credentials are printed. No hosted writes or Auth restoration are authorized by this audit.
 
 The synthetic disabled-first Auth loss rehearsal tests fixture-only recovery using existing administrator credential issuance, preserving UID and score while denying stale credentials and cross-account access. It is not an operator relink implementation. Real identity and mapping loss still require a separately authorized, reviewed recovery protocol.
+
+
+## Discover candidate scope without reading document fields
+
+On a trusted operator machine with least-privilege read access, use the new bounded, read-only command to list candidate document paths for known academic, account-mapping and published-projection collections. First confirm the exact project, the read quota and the institution's authorization. For hosted reads the project must also match the explicit local environment variable:
+
+```sh
+umask 077
+GRADEFLOW_RECOVERY_SCOPE_PROJECT=PROJECT node --experimental-strip-types scripts/recovery-v2-cli.mjs discover-scope PROJECT /private/candidate-scope.json
+```
+
+The output file is created once with owner-only permissions; it contains document IDs and must stay on protected storage. Do not post it in chat or GitHub. Only aggregate counts are printed. The command selects document paths rather than fields, includes orphan descendants of known collection groups, and aborts if more than 12,000 documents are scanned. Firestore read operations still count against quota; the cap is not a billing guarantee. An excluded-root count indicates that other collections exist; it does not classify their importance or count all documents in them. Unrecognized nested collection names are not enumerated. Staff profiles, portal configuration, advisor assignments, Auth identities, verifiers and onboarding state require separate review and recovery controls. No credentials are read by this discovery command.
+
+This is a candidate scope, not a verified full recovery point. Independently review the schema and excluded collections, group the required academic dependencies into complete units, coordinate a quiesced capture window, then export and audit encrypted units as described above. The discovery transaction is not the export transaction. Its results do not prove consistency of subsequent captures. Do not start production capture without a reviewed scope, adequate quota, secure storage and independent key custody. No production read or write is implied by this code.
