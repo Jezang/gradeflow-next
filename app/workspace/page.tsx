@@ -3,6 +3,7 @@ import {useEffect,useState,type FormEvent} from 'react';
 import {onAuthStateChanged,signOut,type User} from 'firebase/auth';
 import {collection,doc,onSnapshot,setDoc,updateDoc,serverTimestamp,runTransaction,query,limit,type DocumentData} from 'firebase/firestore';
 import {firebaseServices} from '../../lib/firebase';
+import {onboardingQueueUiEnabled,queueRosterAccounts,summarizeRosterQueue} from '../../lib/student-onboarding-client';
 import {authorizedRole,type Role} from '../../lib/access';
 import Link from 'next/link';
 import {RELEASE_LABEL,EDITION} from '../../lib/release';
@@ -35,7 +36,29 @@ export default function Workspace(){
  useEffect(()=>{let stop:(()=>void)|undefined;const {auth,db}=firebaseServices();const unsub=onAuthStateChanged(auth,u=>{stop?.();setUser(u);setRole(null);setTeacherMode(false);setView('home');setDisplayName('');setReady(!u);if(u)stop=onSnapshot(doc(db,'profiles',u.uid),{includeMetadataChanges:true},s=>{setRole(s.metadata.fromCache?null:authorizedRole(s.data()));setDisplayName(s.metadata.fromCache?'':String(s.data()?.name||u.displayName||''));setReady(true)},()=>{setRole(null);setReady(true)})});return()=>{unsub();stop?.()}},[]);
  useEffect(()=>{setRows([]);setRowsState('loading');if(!admin)return;return onSnapshot(query(collection(firebaseServices().db,tab),limit(500)),{includeMetadataChanges:true},s=>{setRows(s.metadata.fromCache?[]:s.docs.map(d=>({id:d.id,data:d.data()})));setRowsState(s.metadata.fromCache?'loading':'ready')},()=>{setRows([]);setRowsState('error');setMessage('ไม่สามารถอ่านข้อมูลได้ ตรวจสอบ Rules')})},[admin,tab,user?.uid]);
  useEffect(()=>{setRequests([]);if(!admin||role!=='super_admin')return;return onSnapshot(query(collection(firebaseServices().db,'teacherRequests'),limit(100)),s=>setRequests(s.docs.map(d=>({id:d.id,data:d.data()}))),()=>setMessage('ไม่สามารถอ่านคำขอได้'))},[role,admin,user?.uid]);
- async function save(e:FormEvent){e.preventDefault();if(!admin)return;setBusy(true);try{const id=code.trim();if(!/^[A-Za-z0-9_-]{1,60}$/.test(id))throw Error();const {db}=firebaseServices();await runTransaction(db,async tx=>{const ref=doc(db,tab,id);if((await tx.get(ref)).exists())throw Error('duplicate');tx.set(ref,{code:id,name:name.trim(),active:true,createdAt:serverTimestamp()})});setName('');setCode('');setMessage('บันทึกสำเร็จ')}catch{setMessage('บันทึกไม่ได้: ตรวจสอบรหัสซ้ำ รูปแบบรหัส หรือสิทธิ์')}finally{setBusy(false)}}
+ async function save(e:FormEvent){
+  e.preventDefault();if(!admin||busy)return;
+  setBusy(true);
+  const id=code.trim(),kind=tab;
+  const {db,auth}=firebaseServices(),actor=auth.currentUser;
+  try{
+   if(!/^[A-Za-z0-9_-]{1,60}$/.test(id))throw Error();
+   await runTransaction(db,async tx=>{const ref=doc(db,kind,id);if((await tx.get(ref)).exists())throw Error('duplicate');tx.set(ref,{code:id,name:name.trim(),active:true,createdAt:serverTimestamp()})});
+  }catch{setMessage('บันทึกไม่ได้: ตรวจสอบรหัสซ้ำ รูปแบบรหัส หรือสิทธิ์');setBusy(false);return}
+  setName('');setCode('');setMessage('บันทึกทะเบียนสำเร็จ');
+  try{
+   if(onboardingQueueUiEnabled&&kind==='students'){
+    if(!/^[0-9]{1,32}$/.test(id)||!actor||auth.currentUser!==actor){
+     setMessage('บันทึกทะเบียนสำเร็จ · ยังไม่ยืนยันคิวบัญชี กรุณาตรวจสอบรหัสหรือเซสชัน');
+    }else{
+     setMessage('บันทึกทะเบียนสำเร็จ · กำลังเตรียมคิวบัญชี');
+     const result=summarizeRosterQueue(await queueRosterAccounts([id],actor,()=>auth.currentUser===actor));
+     if(auth.currentUser===actor)setMessage('บันทึกทะเบียนสำเร็จ · '+(result.pending?'รอเปิดบัญชี':result.existing?'มีบัญชีเดิมแล้ว':'ยังไม่ยืนยันคิวบัญชี กรุณาตรวจสอบกับผู้ดูแล'));
+    }
+   }
+  }catch{setMessage('บันทึกทะเบียนสำเร็จ · ยังไม่ยืนยันคิวบัญชี')}
+  finally{setBusy(false)}
+ }
  async function rename(row:Row){const next=window.prompt('แก้ไขชื่อ',row.data.name);if(!next?.trim())return;try{await updateDoc(doc(firebaseServices().db,tab,row.id),{name:next.trim()});setMessage('แก้ไขแล้ว')}catch{setMessage('แก้ไขไม่สำเร็จ')}}
  async function toggle(row:Row){try{await updateDoc(doc(firebaseServices().db,tab,row.id),{active:row.data.active!==true});setMessage('อัปเดตสถานะแล้ว')}catch{setMessage('อัปเดตไม่สำเร็จ')}}
  async function decide(id:string,approve:boolean){setBusy(true);try{const {db}=firebaseServices();await runTransaction(db,async tx=>{const req=doc(db,'teacherRequests',id),profile=doc(db,'profiles',id);const s=await tx.get(req),p=await tx.get(profile);if(!s.exists()||s.data().status!=='pending'||p.exists())throw Error();if(approve)tx.set(profile,{role:'teacher',active:true,name:s.data().name,email:s.data().email});tx.update(req,{status:approve?'approved':'rejected',reviewedAt:serverTimestamp()})});setMessage(approve?'อนุมัติครูแล้ว':'ปฏิเสธคำขอแล้ว')}catch{setMessage('ดำเนินการไม่สำเร็จ กรุณาตรวจสอบสิทธิ์และสถานะคำขอ')}finally{setBusy(false)}}

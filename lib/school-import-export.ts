@@ -38,3 +38,17 @@ export function sameRecord(a:SchoolRecord|undefined,b:SchoolRecord|undefined){
 export function exportSchoolRows(rows:SchoolRecord[]):unknown[][]{
  return [['code','name','active'],...([...rows].sort((a,b)=>a.code.localeCompare(b.code)).map(r=>[r.code,r.name,String(r.active)]))];
 }
+
+
+/** Preview only: these rows are eligible for the future authenticated onboarding service.
+ * Importing school data must never imply that a login account has been created. */
+export function studentImportAccountPreview(kind:SchoolKind, rows:readonly PreviewRow[]){
+ const result={eligible:[] as string[],unsupported:[] as string[]};
+ if(kind!=='students'||rows.some(row=>row.action==='blocked'))return result;
+ for(const row of rows){
+  if(row.action!=='new'||row.before||row.active===false)continue;
+  if(/^[0-9]{1,32}$/.test(row.code))result.eligible.push(row.code);
+  else result.unsupported.push(row.code);
+ }
+ return result;
+}

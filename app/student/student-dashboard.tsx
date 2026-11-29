@@ -1,6 +1,6 @@
 'use client';
 
-import {useEffect, useState} from 'react';
+import {useEffect, useState, type ReactNode} from 'react';
 import {studentProgress, studentWorkState, type StudentWork} from '../../lib/student-foundation';
 import {projectedCourseId} from '../../lib/student-private-rank';
 import {readStudentRank} from '../../lib/student-portal-client';
@@ -34,12 +34,13 @@ const badgeLabels: Record<string, string> = {
 };
 const dateFormat = new Intl.DateTimeFormat('th-TH', {dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Bangkok'});
 
-export function StudentDashboard({readTerms, readWorks, signOut, theme, setTheme}: {
+export function StudentDashboard({readTerms, readWorks, signOut, theme, setTheme, passwordSettings}: {
   readTerms: () => Promise<Term[]>;
   readWorks: (termId: string) => Promise<StudentWork[]>;
   signOut: () => Promise<void>;
   theme: Theme;
   setTheme: (theme: Theme) => void;
+  passwordSettings?: ReactNode;
 }) {
   const [terms, setTerms] = useState<Load<Term>>({state: 'loading'});
   const [termAttempt, setTermAttempt] = useState(0);
@@ -104,6 +105,7 @@ export function StudentDashboard({readTerms, readWorks, signOut, theme, setTheme
             <option value="mint">Mint</option>
           </select>
         </label>
+        {passwordSettings}
         {signOutError && <p role="alert">ออกจากระบบไม่สำเร็จ กรุณาลองอีกครั้ง</p>}
         <button type="button" disabled={signingOut} onClick={logout}>
           {signingOut ? 'กำลังออกจากระบบ…' : 'ออกจากระบบ'}
