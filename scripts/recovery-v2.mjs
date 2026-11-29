@@ -27,6 +27,8 @@ const kind = path => {
   return null;
 };
 
+export const recoveryPathKind = kind;
+
 function wire(value, decode = false, depth = 0) {
   if (depth > 20) throw Error('Data exceeds nesting limit');
   if (value === null || typeof value === 'string' || typeof value === 'boolean' ||
