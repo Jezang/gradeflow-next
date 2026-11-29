@@ -83,3 +83,59 @@ test('blocked and inactive student imports are not candidates for automatic onbo
  assert.deepEqual(studentImportAccountPreview('students',rows),{eligible:[],unsupported:[]});
  assert.deepEqual(studentImportAccountPreview('students',[{code:'00123',name:'Demo A',active:false,action:'new'}]),{eligible:[],unsupported:[]});
 });
+
+import {queueStudentOnboarding} from '../lib/student-onboarding-queue.ts';
+import {studentAliasKey} from '../lib/student-password.ts';
+
+function onboardingDb(extra={}) {
+ const data=new Map(Object.entries({
+  'portalConfig/student':{enabled:true},
+  'students/demo-1':{code:'00123',active:true},
+  ...extra,
+ }));
+ const writes=[];
+ const doc=path=>({path});
+ const snap=ref=>({id:ref.path.split('/').at(-1),exists:data.has(ref.path),get:key=>data.get(ref.path)?.[key]});
+ const db={
+  doc,
+  collection:path=>({where:(_field,_operator,code)=>({limit:()=>({query:true,path,code})})}),
+  runTransaction:async run=>run({
+   getAll:async(...refs)=>refs.map(snap),
+   get:async ref=>{
+    if(!ref.query)return snap(ref);
+    const docs=[...data.keys()].filter(key=>key.startsWith(ref.path+'/')&&data.get(key)?.code===ref.code).slice(0,2).map(key=>snap(doc(key)));
+    return {size:docs.length,docs};
+   },
+   create:(ref,value)=>{assert.equal(data.has(ref.path),false);data.set(ref.path,value);writes.push(ref.path)},
+  }),
+ };
+ return {db,data,writes};
+}
+
+test('onboarding queue creates pending metadata only and retries idempotently',async()=>{
+ const {db,data,writes}=onboardingDb();
+ assert.equal(await queueStudentOnboarding(db,'demo-1','demo-admin'),'queued');
+ assert.equal(await queueStudentOnboarding(db,'demo-1','demo-admin'),'already-queued');
+ const request=data.get('studentPortalOnboardingRequests/demo-1');
+ assert.equal(request.state,'pending');
+ assert.equal(request.studentId,'demo-1');
+ assert.deepEqual(Object.keys(request).sort(),['aliasKey','requestedAt','requestedBy','state','studentId'].sort());
+ assert.equal(writes.length,2);
+ assert.ok(writes.every(path=>path.startsWith('studentPortalOnboarding')));
+});
+
+test('onboarding queue leaves existing credentials untouched and rejects ambiguous or disabled rows',async()=>{
+ const key=studentAliasKey('student-00123@students.gradeflow.invalid');
+ const cases=[
+  [{['studentPortalLoginVerifiers/'+key]:{studentId:'demo-1',uid:'demo-user'},'studentPortalOwners/demo-1':{studentId:'demo-1',uid:'demo-user'}},'existing-account'],
+  [{'students/demo-2':{code:'00123',active:true}},'needs-review'],
+  [{'portalConfig/student':{enabled:false}},'needs-review'],
+  [{'students/demo-1':{code:'00123',active:false}},'needs-review'],
+  [{['studentPortalOnboardingAliases/'+key]:{studentId:'demo-2'}},'needs-review'],
+ ];
+ for(const [extra,expected] of cases){
+  const {db,writes}=onboardingDb(extra);
+  assert.equal(await queueStudentOnboarding(db,'demo-1','demo-admin'),expected);
+  assert.deepEqual(writes,[]);
+ }
+});
