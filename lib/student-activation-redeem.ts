@@ -1,11 +1,11 @@
 import {createHash,randomBytes} from 'node:crypto';
 import type {Auth} from 'firebase-admin/auth';
 import type {Firestore} from 'firebase-admin/firestore';
-import {parseStudentActivation,verifyStudentActivation,type ActivationVerifier} from './student-activation';
-import {studentLoginAlias} from './student-login-identity';
-import {studentAliasKey,hashStudentPassword} from './student-password';
-import {requireStudentIdentity,withStudentCredentialOperation} from './student-credential-server';
-import {studentSignInAttemptCount,studentSignInWindowMs,studentSignInAttemptsPerAccount,studentSignInAttemptsPerShard,studentSignInShardCount} from './student-sign-in';
+import {parseStudentActivation,verifyStudentActivation,type ActivationVerifier} from './student-activation.ts';
+import {studentLoginAlias} from './student-login-identity.ts';
+import {studentAliasKey,hashStudentPassword} from './student-password.ts';
+import {requireStudentIdentity,withStudentCredentialOperation} from './student-credential-server.ts';
+import {studentSignInAttemptCount,studentSignInWindowMs,studentSignInAttemptsPerAccount,studentSignInAttemptsPerShard,studentSignInShardCount} from './student-sign-in.ts';
 
 type Attempt=ActivationVerifier&{studentId:string};
 type Result='activated'|'denied'|'limited'|'needs-review';
