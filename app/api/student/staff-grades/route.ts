@@ -14,12 +14,14 @@ export async function POST(request:Request) {
   if (typeof body?.studentNumber !== 'string' || !/^[0-9]{1,32}$/.test(body.studentNumber) ||
       (body.termId !== undefined && !validStudentProjectionId(body.termId)) ||
       (body.ranks !== undefined && typeof body.ranks !== 'boolean') ||
-      (body.initial !== undefined && typeof body.initial !== 'boolean') || (body.initial === true && body.termId !== undefined)) return json({error:'Invalid request'},400);
+      (body.initial !== undefined && typeof body.initial !== 'boolean') || (body.initial === true && body.termId !== undefined) ||
+      (body.ranksOnly !== undefined && typeof body.ranksOnly !== 'boolean') ||
+      (body.ranksOnly === true && (body.ranks !== true || body.initial === true || body.termId === undefined))) return json({error:'Invalid request'},400);
   try {
     const {auth,db} = staffGradeAdminServices();
     const identity = await auth.verifyIdToken(token,true).catch(()=>null);
     if (!identity) return json({error:'Forbidden'},403);
-    const result = await readStaffStudentResults(db,identity.uid,body.studentNumber,body.termId,body.ranks===true,body.initial===true);
+    const result = await readStaffStudentResults(db,identity.uid,body.studentNumber,body.termId,body.ranks===true,body.initial===true,body.ranksOnly===true);
     return result ? json(result) : json({error:'Forbidden or not found'},403);
   } catch {return json({error:'Unavailable'},503);}
 }
