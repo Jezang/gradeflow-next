@@ -275,3 +275,30 @@ test('failed synthetic Auth enable is not reported as activated and replay canno
  assert.equal(await activatePendingStudent(auth,db,input),'denied');
  assert.deepEqual((await db.doc('studentPortalLoginVerifiers/'+key).get()).data(),before);
 });
+
+
+import {readOnboardingStatus} from '../lib/student-onboarding-status.ts';
+
+test('admin onboarding status distinguishes queued, issued, expired and inactive records',async()=>{
+ const sid='onboarding-status-demo',number='00991205';
+ await db.doc('portalConfig/student').set({enabled:true});
+ await db.doc('students/'+sid).set({code:number,active:true,name:'Synthetic status learner'});
+ assert.equal(await readOnboardingStatus(db,sid),'not-queued');
+ assert.equal(await queueStudentOnboarding(db,sid,'synthetic-admin'),'queued');
+ assert.equal(await readOnboardingStatus(db,sid),'pending');
+ await issueStudentActivation(db,sid,'synthetic-admin');
+ assert.equal(await readOnboardingStatus(db,sid),'code-issued');
+ await db.doc('studentPortalActivation/'+sid).update({expiresAt:Date.now()-1});
+ assert.equal(await readOnboardingStatus(db,sid),'code-expired');
+ await db.doc('students/'+sid).update({active:false});
+ assert.equal(await readOnboardingStatus(db,sid),'inactive');
+});
+
+test('admin onboarding status identifies unconfirmed Auth enable without changing credentials',async()=>{
+ const {sid,key,input}=await syntheticPendingStudent('onboarding-status-failure','00991206');
+ const {auth}=syntheticActivationAuth({failEnable:true});
+ assert.equal(await activatePendingStudent(auth,db,input),'needs-review');
+ const before=(await db.doc('studentPortalLoginVerifiers/'+key).get()).data();
+ assert.equal(await readOnboardingStatus(db,sid),'needs-review');
+ assert.deepEqual((await db.doc('studentPortalLoginVerifiers/'+key).get()).data(),before);
+});
