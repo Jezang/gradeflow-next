@@ -122,3 +122,127 @@ test('Auth emulator: authorized recovery after incomplete activation preserves U
  assert.equal((await signInWithCustomToken(student.auth,fresh.body.token)).user.uid,uid);
  assert.equal((await getDocFromServer(doc(student.db,work))).data().score,17);
 });
+
+
+import {randomBytes} from 'node:crypto';
+import {exportRecovery} from '../scripts/recovery-v2.mjs';
+import {sealRecoveryArchive,openRecoveryArchive} from '../scripts/recovery-v2-sealed.mjs';
+import {inspectStudentRecovery} from '../scripts/recovery-account-review.mjs';
+import {studentLoginAlias} from '../lib/student-login-identity.ts';
+import {studentAliasKey} from '../lib/student-password.ts';
+
+test('encrypted account inventory diagnoses missing identity, missing mapping and conflicts without mutation',async()=>{
+ const sid='auth-inventory-review-demo';
+ const input=await setup(sid,'00092004');
+ assert.equal(await activatePendingStudent(auth,db,input),'activated');
+ const uid='student-'+createHash('sha256').update(sid).digest('hex');
+ const owner=db.doc('studentPortalOwners/'+sid),binding=db.doc('studentPortalBindings/'+uid);
+ const verifier=db.doc('studentPortalLoginVerifiers/'+studentAliasKey(studentLoginAlias(input.studentNumber)));
+ const archive=await exportRecovery(db,[owner.path,binding.path]);
+ const key=randomBytes(32);
+ let manifest;
+ try{manifest=openRecoveryArchive(sealRecoveryArchive(archive,db.projectId,key),db.projectId,key)}finally{key.fill(0)}
+ const check=async status=>assert.deepEqual(await inspectStudentRecovery(db,auth,manifest,sid),{status});
+ const originalOwner=(await owner.get()).data(),originalBinding=(await binding.get()).data();
+ const originalVerifier=(await verifier.get()).data();
+ await check('intact-mapping');
+ await auth.updateUser(uid,{disabled:true});
+ await check('enable-unconfirmed');
+ assert.equal((await auth.getUser(uid)).disabled,true);
+ await auth.updateUser(uid,{disabled:false});
+ await binding.update({active:false});
+ await check('currently-inactive');
+ assert.equal((await binding.get()).get('active'),false);
+ await binding.set(originalBinding);
+ await verifier.delete();
+ await check('verifier-missing');
+ assert.equal((await verifier.get()).exists,false);
+ await verifier.set(originalVerifier);
+ await owner.delete();
+ await check('mapping-missing');
+ assert.equal((await owner.get()).exists,false);
+ await owner.set({uid:'other-fictional-uid',studentId:sid});
+ await check('manual-review');
+ assert.equal((await owner.get()).get('uid'),'other-fictional-uid');
+ await owner.set(originalOwner);
+ await auth.setCustomUserClaims(uid,{admin:true});
+ await check('manual-review');
+ assert.equal((await auth.getUser(uid)).customClaims.admin,true);
+ await auth.setCustomUserClaims(uid,null);
+ await auth.deleteUser(uid);
+ await check('identity-missing');
+ await assert.rejects(auth.getUser(uid),e=>e.code==='auth/user-not-found');
+ assert.deepEqual((await owner.get()).data(),originalOwner);
+ assert.deepEqual((await binding.get()).data(),originalBinding);
+ assert.deepEqual((await verifier.get()).data(),originalVerifier);
+ await auth.createUser({uid:'inventory-alias-collision',email:studentLoginAlias(input.studentNumber),disabled:true});
+ await check('manual-review');
+ assert.equal((await auth.getUser('inventory-alias-collision')).disabled,true);
+});
+
+
+// Rehearsal only: the operator actions below are synthetic fixtures, not a
+// supported relink API or permission to recover a hosted identity.
+test('disabled-first identity loss rehearsal preserves scores and denies stale credentials and sessions',async()=>{
+ const sid='auth-identity-loss-demo',otherSid='auth-identity-loss-other';
+ const a=await setup(sid,'00092005'),b=await setup(otherSid,'00092006');
+ assert.equal(await activatePendingStudent(auth,db,a),'activated');
+ assert.equal(await activatePendingStudent(auth,db,b),'activated');
+ const uid='student-'+createHash('sha256').update(sid).digest('hex');
+ const otherUid='student-'+createHash('sha256').update(otherSid).digest('hex');
+ const owner=db.doc('studentPortalOwners/'+sid),binding=db.doc('studentPortalBindings/'+uid);
+ const verifier=db.doc('studentPortalLoginVerifiers/'+studentAliasKey(studentLoginAlias(a.studentNumber)));
+ const oldClient=createClient('identity-loss-old'),otherClient=createClient('identity-loss-other');
+ const oldLogin=await login(a.studentNumber,a.newPassword),otherLogin=await login(b.studentNumber,b.newPassword);
+ assert.equal(oldLogin.status,200);assert.equal(otherLogin.status,200);
+ await signInWithCustomToken(oldClient.auth,oldLogin.body.token);
+ await signInWithCustomToken(otherClient.auth,otherLogin.body.token);
+ const work=id=>'studentPortalViews/'+id+'/terms/demo/works/quiz';
+ for(const [id,score] of [[uid,0],[otherUid,17]]){
+  await db.doc('studentPortalViews/'+id+'/terms/demo').set({label:'Synthetic term'});
+  await db.doc(work(id)).set({score,maxScore:20});
+ }
+ assert.equal((await getDocFromServer(doc(oldClient.db,work(uid)))).data().score,0);
+ const originalBinding=(await binding.get()).data();
+ const archive=await exportRecovery(db,[owner.path,binding.path]);
+ const key=randomBytes(32);
+ let manifest;
+ try{manifest=openRecoveryArchive(sealRecoveryArchive(archive,projectId,key),projectId,key)}finally{key.fill(0)}
+ await auth.deleteUser(uid);
+ assert.deepEqual(await inspectStudentRecovery(db,auth,manifest,sid),{status:'identity-missing'});
+ // In a quiesced recovery window, invalidate old sessions and remove the old
+ // verifier before rebuilding even a disabled identity. Do not preserve passwords.
+ const freeze=db.batch();
+ freeze.update(binding,{active:false,credentialVersion:randomBytes(16).toString('hex')});
+ freeze.delete(verifier);
+ await freeze.commit();
+ await assert.rejects(getDocFromServer(doc(oldClient.db,work(uid))),e=>e.code==='permission-denied'||e.code==='unauthenticated');
+ assert.equal((await login(a.studentNumber,a.newPassword)).status,401);
+ await auth.createUser({uid,email:studentLoginAlias(a.studentNumber),disabled:true});
+ assert.equal((await auth.getUser(uid)).disabled,true);
+ assert.deepEqual(await inspectStudentRecovery(db,auth,manifest,sid),{status:'currently-inactive'});
+ assert.equal((await getDocFromServer(doc(otherClient.db,work(otherUid)))).data().score,17);
+ // A test-only transition emulates separate identity/ownership approval. With
+ // no verifier and a fresh version, the normal sign-in path remains closed.
+ await binding.update({active:true,credentialVersion:randomBytes(16).toString('hex')});
+ assert.equal((await login(a.studentNumber,a.newPassword)).status,401);
+ await assert.rejects(getDocFromServer(doc(oldClient.db,work(uid))),e=>e.code==='permission-denied'||e.code==='unauthenticated');
+ const admin=createClient('identity-loss-admin');
+ const adminUid='synthetic-identity-loss-admin';
+ await auth.createUser({uid:adminUid});
+ await auth.setCustomUserClaims(adminUid,{admin:true});
+ const adminUser=(await signInWithCustomToken(admin.auth,await auth.createCustomToken(adminUid))).user;
+ const issued=await issueStudentCredential(studentCredentialBackend(auth,db),await adminUser.getIdToken(),{action:'recover',studentId:sid});
+ assert.equal(issued.uid,uid);
+ assert.notEqual((await binding.get()).get('credentialVersion'),originalBinding.credentialVersion);
+ assert.equal((await login(a.studentNumber,a.newPassword)).status,401);
+ const freshLogin=await login(a.studentNumber,issued.password);
+ assert.equal(freshLogin.status,200);
+ const fresh=createClient('identity-loss-fresh');
+ await signInWithCustomToken(fresh.auth,freshLogin.body.token);
+ assert.equal((await getDocFromServer(doc(fresh.db,work(uid)))).data().score,0);
+ assert.equal((await getDocFromServer(doc(otherClient.db,work(otherUid)))).data().score,17);
+ await assert.rejects(getDocFromServer(doc(fresh.db,work(otherUid))),e=>e.code==='permission-denied');
+ await assert.rejects(getDocFromServer(doc(otherClient.db,work(uid))),e=>e.code==='permission-denied');
+ await assert.rejects(getDocFromServer(doc(oldClient.db,work(uid))),e=>e.code==='permission-denied'||e.code==='unauthenticated');
+});
