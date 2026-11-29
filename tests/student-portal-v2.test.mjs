@@ -121,3 +121,18 @@ test('comparable cohorts return broad bands and small or fully tied cohorts retu
   assert.equal(projectedCourseId('9_assignment_1_test_1'),null);
   assert.equal(projectedCourseId('TEST001'),null);
 });
+
+test('Sakura Hybrid demo: partial progress, full bloom, empty term and production denial',async()=>{
+ const {POST}=await import('../app/api/student/grades/route.ts');
+ const keys=['VERCEL','VERCEL_ENV','STUDENT_PORTAL_SERVER_ENABLED','STUDENT_PORTAL_PROJECT_ID'];
+ const original=Object.fromEntries(keys.map(key=>[key,process.env[key]]));
+ const request=(studentNumber,ranks=false)=>new Request('http://localhost/api/student/grades',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({studentNumber,termId:'demo-term',ranks})});
+ try{
+  Object.assign(process.env,{VERCEL:'1',VERCEL_ENV:'preview',STUDENT_PORTAL_SERVER_ENABLED:'true',STUDENT_PORTAL_PROJECT_ID:'radeflow-next-staging'});
+  const partial=await POST(request('00001'));assert.equal(partial.status,200);const a=await partial.json();assert.equal(a.works.filter(w=>w.submitted).length,3);assert.ok(a.works.some(w=>w.score===0&&w.submitted));
+  const full=await POST(request('00003',true));assert.equal(full.status,200);const b=await full.json();assert.equal(b.works.length,4);assert.ok(b.works.every(w=>w.submitted&&w.score!==null));assert.equal(b.summary.champions,3);
+  const empty=await POST(request('00004',true));assert.equal(empty.status,200);const e=await empty.json();assert.deepEqual(e.works,[]);assert.deepEqual(e.standings,{room:null,overall:null});assert.equal(e.summary.champions,0);
+  assert.equal((await POST(request('123456'))).status,403);
+  process.env.VERCEL_ENV='production';assert.equal((await POST(request('00003'))).status,503);
+ }finally{for(const key of keys){if(original[key]===undefined)delete process.env[key];else process.env[key]=original[key]}}
+});

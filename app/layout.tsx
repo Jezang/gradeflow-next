@@ -1,4 +1,6 @@
 import type { Metadata } from 'next';
 import './globals.css';
-export const metadata: Metadata = {title:'GradeFlow Next | Sakura Edition',description:'ระบบตรวจงาน BY T.Je สำหรับครู · Release Candidate'};
-export default function Layout({children}:{children:React.ReactNode}){return <html lang="th"><body>{children}</body></html>}
+import { Anuphan } from 'next/font/google';
+const anuphan = Anuphan({subsets:['thai','latin'],display:'swap'});
+export const metadata: Metadata = {title:'GradeFlow Next | Sakura Hybrid',description:'ระบบตรวจงาน BY T.Je สำหรับครูและนักเรียน'};
+export default function Layout({children}:{children:React.ReactNode}){return <html lang="th"><body className={anuphan.className}>{children}</body></html>}

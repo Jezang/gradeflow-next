@@ -10,6 +10,7 @@ const glyphs: Record<string, ReactNode> = {
  ranking:<><path d="M8 3h8v7a4 4 0 0 1-8 0ZM8 5H4v2a4 4 0 0 0 4 4m8-6h4v2a4 4 0 0 1-4 4m-4 3v5m-4 2h8"/></>,
  reports:<><path d="M6 3h9l4 4v14H6Z"/><path d="M14 3v5h5M9 12h7m-7 4h7"/></>,
  settings:<><circle cx="12" cy="12" r="3"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4M5 5l3 3m8 8 3 3M19 5l-3 3m-8 8-3 3"/><circle cx="12" cy="12" r="8"/></>,
+ contact:<><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></>,
  requests:<><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></>,
  backup:<><path d="M4 4h14l3 3v13H3V4Zm3 0v7h10V4M7 20v-5h10v5"/></>,
  migration:<><path d="M3 7h18m-5-5 5 5-5 5M21 17H3m5-5-5 5 5 5"/></>,
