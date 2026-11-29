@@ -173,3 +173,26 @@ test('post-save queue distinguishes already pending and existing accounts',async
   async()=>Response.json({results:[{studentId:'00456',status:'existing-account'},{studentId:'00123',status:'already-queued'}]}));
  assert.deepEqual(summarizeRosterQueue(result),{pending:1,existing:1,review:[]});
 });
+
+import {makeStudentActivation,parseStudentActivation,verifyStudentActivation,activationLifetimeMs} from '../lib/student-activation.ts';
+
+test('initial student-number password is accepted only with separate activation proof and distinct new password',()=>{
+ const input={studentNumber:'00123',initialPassword:'00123',activationCode:'a'.repeat(32),newPassword:'Demo-new-passphrase'};
+ assert.deepEqual(parseStudentActivation(input),{studentNumber:'00123',activationCode:input.activationCode,newPassword:input.newPassword});
+ for(const change of [{initialPassword:'123'},{activationCode:''},{newPassword:'00123'},{newPassword:'short'},{newPassword:input.activationCode},{extra:true}])
+  assert.equal(parseStudentActivation({...input,...change}),null);
+ assert.equal(parseStudentActivation(null),null);
+});
+
+test('private activation proof is random, stored as a verifier and expires',async()=>{
+ const now=1000;
+ const first=await makeStudentActivation(now),second=await makeStudentActivation(now);
+ assert.match(first.code,/^[A-Za-z0-9_-]{32}$/);
+ assert.notEqual(first.code,second.code);
+ assert.equal(first.record.expiresAt,now+activationLifetimeMs);
+ assert.equal(JSON.stringify(first.record).includes(first.code),false);
+ assert.equal(await verifyStudentActivation(first.code,first.record,now),true);
+ assert.equal(await verifyStudentActivation(second.code,first.record,now),false);
+ assert.equal(await verifyStudentActivation(first.code,first.record,first.record.expiresAt),false);
+ assert.equal(await verifyStudentActivation(first.code,undefined,now),false);
+});
