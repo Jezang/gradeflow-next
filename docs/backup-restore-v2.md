@@ -57,3 +57,16 @@ unset GRADEFLOW_RECOVERY_KEY_FILE
 | manual-review | Missing archive evidence, invalid record, alias collision, conflicting ownership, privileged identity or other inconsistent state. Do not relink. |
 
 Auth and Firestore are independent services: a read-only observation is not an atomic authorization or proof of current identity, completeness or eligibility for restore. Do not use this helper as a write gate. A future relink operation must recheck all claims and mappings under a separately reviewed recovery protocol and demonstrate that stale sessions remain denied. No production invocation or write entry point is introduced by this change.
+
+
+## Offline recovery-set audit
+
+The operator can compare a privately reviewed list of expected document paths with up to 40 authenticated encrypted recovery units (maximum 400 rows per unit, 12,000 distinct expected paths). The scope and file list are JSON arrays of strings kept in protected storage. Use the same independently safeguarded recovery key for these units:
+
+```sh
+node --experimental-strip-types scripts/recovery-v2-cli.mjs audit-encrypted-set PROJECT /private/expected-scope.json /private/archive-list.json
+```
+
+This command does not connect to Firebase. It validates each sealed archive, rejects repeated units and foreign projects, reports aggregate counts of missing/unexpected paths, overlapping/conflicting records, missing per-unit academic dependencies, reciprocal account/projection inventory gaps, external staff profile references, legacy units and distinct capture timestamps. It exits nonzero on structural mismatch, but an exit code of zero does **not** establish readiness. Review the aggregate result and independently check every external profile, writer quiescence, source scope, account state, dependency and recovery rehearsal. A shared timestamp at millisecond precision is not proof of a common database snapshot. An exact scope match cannot prove that the expected scope itself includes all live data; the tool always reports fullRecoveryPointVerified=false. No individual paths or credentials are printed. No hosted writes or Auth restoration are authorized by this audit.
+
+The synthetic disabled-first Auth loss rehearsal tests fixture-only recovery using existing administrator credential issuance, preserving UID and score while denying stale credentials and cross-account access. It is not an operator relink implementation. Real identity and mapping loss still require a separately authorized, reviewed recovery protocol.
