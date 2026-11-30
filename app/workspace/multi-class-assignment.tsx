@@ -58,7 +58,7 @@ export default function MultiClassAssignment({uid,admin,anchor,rows,ready,blocke
   e.preventDefault();if(lock.current||disabled)return;
   try{
    const draft=assignmentDraft(title,score),selected=validateAssignmentSelection(chosen,targets),deadline=parseBangkokDate(due);
-   const id=doc(collection(firebaseServices().db,'teachingAssignments',selected[0].id,'work')).id;
+   const id='multi_'+doc(collection(firebaseServices().db,'teachingAssignments',selected[0].id,'work')).id;
    const next={id,draft,due:deadline,targets:selected};
    if(!window.confirm('สร้างงาน '+draft.title+' ให้ '+selected.length+' ห้องเรียน ในรายวิชาและภาคเรียนนี้?'))return;
    setPlan(next);setResults([]);void execute(next,selected);
