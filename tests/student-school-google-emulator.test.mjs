@@ -6,14 +6,20 @@ import {schoolGoogleEnabled,schoolStudentNumber,verifiedSchoolNumber,readSchoolG
 assert.match(process.env.FIRESTORE_EMULATOR_HOST??'',/^(127\.0\.0\.1|localhost):\d+$/);
 const app=initializeApp({projectId:'demo-gradeflow'},'school-google');const db=getFirestore(app);after(()=>deleteApp(app));
 test('school email and actual verified Google identity required',()=>{
- const t={uid:'uid-a',email:'00001@spw.ac.th',email_verified:true,firebase:{sign_in_provider:'google.com',identities:{'google.com':['google-a']}}};
- const u={uid:'uid-a',email:'00001@spw.ac.th',emailVerified:true,disabled:false,providerData:[{providerId:'google.com',uid:'google-a',email:'00001@spw.ac.th'}]};
+ const t={uid:'uid-a',email:'68000001@spw.ac.th',email_verified:true,firebase:{sign_in_provider:'google.com',identities:{'google.com':['google-a']}}};
+ const u={uid:'uid-a',email:'68000001@spw.ac.th',emailVerified:true,disabled:false,providerData:[{providerId:'google.com',uid:'google-a',email:'68000001@spw.ac.th'}]};
  assert.equal(verifiedSchoolNumber(t,u),'00001');
+ assert.equal(schoolStudentNumber('68012345@spw.ac.th'),'12345');
+ assert.equal(schoolStudentNumber('00001@spw.ac.th'),'00001');
+ assert.equal(schoolStudentNumber('6800001@spw.ac.th'),null);
+ assert.equal(schoolStudentNumber('123456789@spw.ac.th'),null);
+ assert.equal(verifiedSchoolNumber(t,{...u,email:'69000001@spw.ac.th'}),null);
+ assert.equal(verifiedSchoolNumber(t,{...u,providerData:[{...u.providerData[0],email:'69000001@spw.ac.th'}]}),null);
  assert.equal(schoolStudentNumber('123@spw.ac.th.attacker.com'),null);assert.equal(schoolStudentNumber('teacher@spw.ac.th'),null);
  assert.equal(verifiedSchoolNumber({...t,email_verified:false},u),null);
  assert.equal(verifiedSchoolNumber({...t,firebase:{...t.firebase,sign_in_provider:'password'}},u),null);
  assert.equal(verifiedSchoolNumber(t,{...u,disabled:true}),null);
- assert.equal(verifiedSchoolNumber(t,{...u,email:'00002@spw.ac.th'}),null);
+ assert.equal(verifiedSchoolNumber(t,{...u,email:'68000002@spw.ac.th'}),null);
  assert.equal(verifiedSchoolNumber(t,{...u,providerData:[{...u.providerData[0],uid:'other'}]}),null);
  const env={VERCEL:'1',VERCEL_ENV:'production',STUDENT_PORTAL_PROJECT_ID:'gradeflow-next',STUDENT_STAFF_LOOKUP_PRODUCTION_ENABLED:'true',STUDENT_VIEWING_WINDOW_PRODUCTION_ENABLED:'true'};
  assert.equal(schoolGoogleEnabled(env),false);assert.equal(schoolGoogleEnabled({...env,STUDENT_SCHOOL_GOOGLE_PRODUCTION_ENABLED:'true'}),true);
@@ -23,7 +29,7 @@ test('actual Firestore source scores: unique active student, isolated results, w
  const batch=db.batch();for(const [path,data] of Object.entries({'portalConfig/student':{enabled:true},'portalConfig/studentScoreWindow':{opensAt:opens,closesAt:closes},'students/google-a':{code:'00001',active:true},'students/google-b':{code:'00002',active:true},'students/google-disabled':{code:'00003',active:false},['terms/'+term]:{name:'Synthetic term'},'subjects/google-subject':{name:'Synthetic subject'},[base]:{active:true,termId:term,subjectId:'google-subject'},[base+'/roster/google-a']:{active:true,studentId:'google-a'},[base+'/roster/google-b']:{active:true,studentId:'google-b'},[base+'/work/quiz']:{active:true,title:'Quiz',maxScore:20,deadline:new Date(closes)},[base+'/work/quiz/submissions/google-a']:{studentId:'google-a',submitted:true,score:0},[base+'/work/quiz/submissions/google-b']:{studentId:'google-b',submitted:true,score:19},[base+'/work/pending']:{active:true,title:'Pending',maxScore:10},[base+'/work/pending/submissions/google-a']:{studentId:'google-a',submitted:true,score:null},[base+'/work/archived']:{active:false,title:'Archived',maxScore:10}}))batch.set(db.doc(path),data);
  await batch.commit();const at=()=>opens+100;
  assert.equal(await readSchoolGoogleResults(db,'00001',term,false,()=>start),null);
- const a=await readSchoolGoogleResults(db,'00001',undefined,false,at),b=await readSchoolGoogleResults(db,'00002',term,false,at);
+ const a=await readSchoolGoogleResults(db,schoolStudentNumber('68000001@spw.ac.th'),undefined,false,at),b=await readSchoolGoogleResults(db,schoolStudentNumber('68000002@spw.ac.th'),term,false,at);
  assert.equal(a.selectedTerm,term);assert.equal(a.initialResult.works.length,2);assert.equal(a.initialResult.works.find(w=>w.title==='Quiz').score,0);assert.equal(a.initialResult.works.find(w=>w.title==='Pending').score,null);assert.equal(b.works.find(w=>w.title==='Quiz').score,19);assert.doesNotMatch(JSON.stringify(a),/google-b/);
  assert.deepEqual(await readSchoolGoogleResults(db,'00001',undefined,true,at),{expiresAt:closes});
  assert.equal(await readSchoolGoogleResults(db,'00003',term,false,at),null);assert.equal(await readSchoolGoogleResults(db,'00001',term,false,()=>closes),null);
