@@ -164,3 +164,28 @@ test('public teacher contact is explicitly scoped, validated and admin-only writ
  await assertSucceeds(setDoc(doc(admin,...path),{...data,line:'',phone:'+66812345678'}));
  await assertSucceeds(deleteDoc(doc(admin,...path)));
 });
+
+test('multi-class work IDs are isolated by course and retain existing scores and permission checks',async()=>{
+ const teacher=db('teacher'),admin=db('admin'),ids=['bulk-test-1','bulk-test-2','bulk-test-other','bulk-test-inactive'];
+ await env.withSecurityRulesDisabled(async ctx=>{
+  const d=ctx.firestore();
+  for(const [index,id] of ids.entries()){
+   await setDoc(doc(d,'teachingAssignments',id),{teacherUid:index===2?'candidate':'teacher',roomId:'bulk-room-'+index,subjectId:'ENG',termId:'T1',active:index!==3});
+   await setDoc(doc(d,'teachingAssignments',id,'roster','S1'),{studentId:'S1',name:'Example only',active:true});
+  }
+ });
+ const work=(d,id)=>doc(d,'teachingAssignments',id,'work','shared-bulk-id');
+ const payload={title:'Bulk worksheet',maxScore:10,createdBy:'teacher',createdAt:serverTimestamp(),active:true};
+ await assertSucceeds(setDoc(work(teacher,ids[0]),payload));
+ await assertSucceeds(setDoc(work(teacher,ids[1]),payload));
+ await assertFails(setDoc(work(teacher,ids[2]),payload));
+ await assertFails(setDoc(work(teacher,ids[3]),payload));
+ const deadline=Timestamp.fromMillis(Date.UTC(2026,11,4,9));
+ for(const id of ids.slice(0,2))await assertSucceeds(updateDoc(work(teacher,id),{deadline,revisionDeadline:null,deadlineUpdatedBy:'teacher',deadlineUpdatedAt:serverTimestamp()}));
+ const sub=(d,id)=>doc(work(d,id),'submissions','S1');
+ await assertSucceeds(setDoc(sub(teacher,ids[0]),{studentId:'S1',submitted:true,score:0,updatedBy:'teacher',updatedAt:serverTimestamp()}));
+ await assertFails(setDoc(work(teacher,ids[0]),payload));
+ const one=await assertSucceeds(getDoc(sub(admin,ids[0]))),two=await assertSucceeds(getDoc(sub(admin,ids[1])));
+ assert.equal(one.data().score,0);assert.equal(two.exists(),false);
+ const other=await assertSucceeds(getDoc(work(admin,ids[2])));assert.equal(other.exists(),false);
+});
