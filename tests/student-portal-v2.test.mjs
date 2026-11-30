@@ -187,3 +187,17 @@ test('multi-class creation is limited to active unambiguous rooms for one subjec
  assert.equal(matchesCreatedAssignment({...draft,active:false,createdBy:'teacher'},draft,'teacher'),false);
  assert.equal(matchesCreatedAssignment({...draft,active:true,createdBy:'other'},draft,'teacher'),false);
 });
+
+test('group deadline editing never matches legacy or unrelated work and rechecks course scope',async()=>{
+ const {isMultiAssignmentId,sameAssignmentGroup,sameCourseScope}=await import('../lib/multi-class-assignment.ts');
+ const id='multi_AbCdEf0123456789GhIj',work={title:'Worksheet',maxScore:10,active:true,createdBy:'teacher'};
+ assert.equal(isMultiAssignmentId(id),true);
+ for(const wrong of ['legacy_a123','W1','multi_short'])assert.equal(sameAssignmentGroup(wrong,work,work),false);
+ assert.equal(sameAssignmentGroup(id,work,{...work,deadline:123}),true);
+ for(const patch of [{createdBy:'other'},{title:'Other'},{maxScore:20},{active:false}])assert.equal(sameAssignmentGroup(id,work,{...work,...patch}),false);
+ const data={active:true,subjectId:'ENG',termId:'T1',teacherUid:'teacher',roomId:'R1'},target={id:'course',data};
+ assert.equal(sameCourseScope(data,target,'teacher',false),true);
+ assert.equal(sameCourseScope(data,target,'other',false),false);
+ assert.equal(sameCourseScope(data,target,'admin',true),true);
+ for(const patch of [{active:false},{termId:'T2'},{roomId:'R2'},{subjectId:'OTHER'},{teacherUid:'other'}])assert.equal(sameCourseScope({...data,...patch},target,'teacher',false),false);
+});
