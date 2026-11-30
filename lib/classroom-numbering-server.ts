@@ -12,7 +12,7 @@ async function archivedNumbers(db:Firestore,tx:Transaction,courseId:string,roste
   const rows=await tx.get(archive.ref.collection('students').limit(501));
   if(rows.size>500||rows.size!==archive.get('studentCount'))continue;
   const byId=new Map(rows.docs.map(d=>[d.id,d]));
-  const numbers=active.map(d=>{const row=byId.get(d.id),raw=row?.get('no');return {id:d.id,no:row?.get('name')===d.get('name')&&typeof raw==='string'&&/^\\d{1,3}$/.test(raw.trim())?Number(raw):NaN}});
+  const numbers=active.map(d=>{const row=byId.get(d.id),raw=row?.get('no');return {id:d.id,no:row?.get('name')===d.get('name')&&typeof raw==='string'&&/^\d{1,3}$/.test(raw.trim())?Number(raw):NaN}});
   const valid=parseClassroomNumbers(numbers);
   if(valid)candidates.push(valid);
  }
