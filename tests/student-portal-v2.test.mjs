@@ -194,10 +194,20 @@ test('group deadline editing never matches legacy or unrelated work and rechecks
  assert.equal(isMultiAssignmentId(id),true);
  for(const wrong of ['legacy_a123','W1','multi_short'])assert.equal(sameAssignmentGroup(wrong,work,work),false);
  assert.equal(sameAssignmentGroup(id,work,{...work,deadline:123}),true);
- for(const patch of [{createdBy:'other'},{title:'Other'},{maxScore:20},{active:false}])assert.equal(sameAssignmentGroup(id,work,{...work,...patch}),false);
+ for(const patch of [{createdBy:'other'},{active:false},{legacyId:'x'},{importPending:true}])assert.equal(sameAssignmentGroup(id,work,{...work,...patch}),false);
+ assert.equal(sameAssignmentGroup(id,work,{...work,title:'Other',maxScore:20}),true);
  const data={active:true,subjectId:'ENG',termId:'T1',teacherUid:'teacher',roomId:'R1'},target={id:'course',data};
  assert.equal(sameCourseScope(data,target,'teacher',false),true);
  assert.equal(sameCourseScope(data,target,'other',false),false);
  assert.equal(sameCourseScope(data,target,'admin',true),true);
  for(const patch of [{active:false},{termId:'T2'},{roomId:'R2'},{subjectId:'OTHER'},{teacherUid:'other'}])assert.equal(sameCourseScope({...data,...patch},target,'teacher',false),false);
+});
+
+test('group metadata changes preserve existing scores by refusing any reduction',async()=>{
+ const {planMultiAssignmentMetadata}=await import('../lib/multi-class-assignment.ts');
+ const baseline=[{title:'Worksheet',maxScore:10},{title:'Worksheet',maxScore:20}];
+ assert.deepEqual(planMultiAssignmentMetadata('New title','20',baseline),{title:'New title',maxScore:20});
+ assert.deepEqual(planMultiAssignmentMetadata('New title','30',baseline),{title:'New title',maxScore:30});
+ for(const score of ['19','0','1001',''])assert.throws(()=>planMultiAssignmentMetadata('New title',score,baseline));
+ assert.throws(()=>planMultiAssignmentMetadata('New title','30',[]));
 });
