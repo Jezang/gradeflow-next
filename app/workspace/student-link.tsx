@@ -24,7 +24,7 @@ export default function StudentLink(){
    <button type="button" className="primary" onClick={copy}>คัดลอกลิงก์นักเรียน</button>
    <a href={studentUrl} target="_blank" rel="noopener noreferrer">เปิดหน้าดูคะแนน ↗</a>
   </div>
-  {process.env.NEXT_PUBLIC_STUDENT_PERSONAL_LINK_ENABLED==='true'&&<p><Link href="/staff/student-scores">สร้างลิงก์ดูคะแนนส่วนตัว (ผู้ดูแล)</Link></p>}
+  {process.env.NEXT_PUBLIC_STUDENT_PERSONAL_LINK_ENABLED==='true'&&<p><Link href="/staff/student-scores">สร้างลิงก์รายคน / ทั้งห้อง (ผู้ดูแล)</Link></p>}
   <small role="status" aria-live="polite">{status}</small>
  </section>;
 }

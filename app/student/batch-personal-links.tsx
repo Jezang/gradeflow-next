@@ -1,0 +1,21 @@
+'use client';
+import {useEffect,useRef,useState} from 'react';
+import type {User} from 'firebase/auth';
+import {firebaseServices} from '../../lib/firebase';
+type Course={id:string;room:string;term:string;subject:string};
+type Item={studentNumber:string;token:string};
+export default function BatchPersonalLinks({staff}:{staff:User}){
+ const [courses,setCourses]=useState<Course[]>([]),[course,setCourse]=useState(''),[rows,setRows]=useState<Item[]>([]),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[open,setOpen]=useState(false);
+ const lock=useRef(false);
+ async function request(method:'GET'|'POST',signal?:AbortSignal){
+  const auth=firebaseServices().auth;if(auth.currentUser?.uid!==staff.uid)throw Error();
+  const bearer=await staff.getIdToken();if(auth.currentUser?.uid!==staff.uid)throw Error();
+  const r=await fetch('/api/student/personal-links-batch',{method,headers:{Authorization:'Bearer '+bearer,'Content-Type':'application/json'},body:method==='POST'?JSON.stringify({courseId:course}):undefined,cache:'no-store',signal});
+  if(!r.ok||auth.currentUser?.uid!==staff.uid)throw Error();return r.json();
+ }
+ useEffect(()=>{if(!open)return;const c=new AbortController();setMessage('กำลังโหลดรายวิชา…');request('GET',c.signal).then(data=>{if(!c.signal.aborted){setCourses(data.courses);setMessage('')}}).catch(()=>{if(!c.signal.aborted)setMessage('อ่านรายวิชาไม่ได้ ตรวจสอบสิทธิ์ผู้ดูแล')});return()=>c.abort()},[open,staff.uid]);
+ const link=(item:Item)=>window.location.origin+'/student/link#'+item.token;
+ async function issue(){if(lock.current||!course||!window.confirm('สร้างลิงก์สำหรับรายชื่อที่เปิดใช้งานในรายวิชานี้ทั้งหมด? ลิงก์เดิมของนักเรียนเหล่านี้จะถูกยกเลิก โปรดส่งลิงก์ใหม่เป็นรายคน'))return;lock.current=true;setBusy(true);setRows([]);try{const result=await request('POST');if(!Array.isArray(result.links)||!result.links.every((r:Item)=>/^\d{1,32}$/.test(r.studentNumber)&&/^[a-f0-9]{64}$/.test(r.token)))throw Error();setRows(result.links);setMessage('สร้าง '+result.links.length+' ลิงก์แล้ว ส่งให้นักเรียนแต่ละคนเป็นการส่วนตัวเท่านั้น')}catch{setMessage('สร้างไม่ได้ ตรวจสอบว่าช่วงเวลาเปิดถูกตั้งไว้ รายชื่อนักเรียนพร้อม และมีไม่เกิน 100 คนต่อรายวิชา')}finally{lock.current=false;setBusy(false)}}
+ async function exportLinks(){try{const {Workbook}=await import('exceljs');const wb=new Workbook(),sh=wb.addWorksheet('Private links');sh.addRow(['รหัสนักเรียน','ลิงก์ส่วนตัว']);for(const row of rows)sh.addRow([row.studentNumber,link(row)]);sh.getColumn(1).numFmt='@';sh.getColumn(1).width=20;sh.getColumn(2).width=90;const bytes=new Uint8Array(await wb.xlsx.writeBuffer());const url=URL.createObjectURL(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));const a=document.createElement('a');a.href=url;a.download='private-student-links.xlsx';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);setMessage('ไฟล์นี้เป็นข้อมูลลับสำหรับผู้ดูแล ห้ามส่งทั้งไฟล์ให้นักเรียน')}catch{setMessage('ส่งออกไม่ได้ ให้คัดลอกทีละลิงก์')}}
+ return <section><h2>สร้างลิงก์นักเรียนทั้งห้อง</h2><p>ไม่ต้องตั้งบัญชีหรือรหัสผ่านใหม่ เลือกรายวิชาและห้องหนึ่งครั้งแล้วสร้างลิงก์สำหรับรายชื่อในรายวิชานั้น</p>{!open?<button type="button" onClick={()=>setOpen(true)}>เปิดเครื่องมือสร้างลิงก์ทั้งห้อง</button>:<><label>ภาคเรียน / ห้อง / วิชา<select value={course} disabled={busy} onChange={e=>{setCourse(e.target.value);setRows([]);setMessage('')}}><option value="">เลือกรายวิชา</option>{courses.map(c=><option key={c.id} value={c.id}>{c.term} · {c.room} · {c.subject}</option>)}</select></label><button disabled={busy||!course} type="button" onClick={()=>void issue()}>{busy?'กำลังสร้าง…':'สร้างลิงก์ทั้งห้อง'}</button>{rows.length>0&&<><p>ส่งลิงก์แต่ละคนในแชทส่วนตัวเท่านั้น ผู้ที่มีลิงก์เปิดคะแนนได้</p><button type="button" onClick={()=>void exportLinks()}>ส่งออก Excel (เฉพาะผู้ดูแล)</button><button type="button" onClick={()=>setRows([])}>ซ่อนลิงก์ทั้งหมด</button>{rows.map(row=><div key={row.studentNumber}><label>รหัส {row.studentNumber}<input readOnly value={link(row)} onFocus={e=>e.currentTarget.select()}/></label><button type="button" onClick={()=>void navigator.clipboard.writeText(link(row)).then(()=>setMessage('คัดลอกลิงก์ '+row.studentNumber+' แล้ว')).catch(()=>setMessage('คัดลอกจากช่องลิงก์'))}>คัดลอก</button></div>)}</>}</>}<p role="status">{message}</p></section>
+}

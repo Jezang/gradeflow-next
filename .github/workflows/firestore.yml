@@ -21,3 +21,5 @@ jobs:
         run: npx --yes firebase-tools@14 emulators:exec --only firestore --project demo-gradeflow "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/student-archive-work-emulator.test.mjs"
       - name: Passwordless personal score link integration
         run: npx --yes firebase-tools@14 emulators:exec --only firestore --project demo-gradeflow "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/student-personal-link-emulator.test.mjs"
+      - name: Classroom personal link batch integration
+        run: npx --yes firebase-tools@14 emulators:exec --only firestore --project demo-gradeflow "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/student-personal-link-batch-emulator.test.mjs"
