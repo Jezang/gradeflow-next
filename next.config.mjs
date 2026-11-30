@@ -11,6 +11,8 @@ const studentPortalAllowed = mode === 'preview' || mode === 'emulator' ||
 export default {
   env: {
     NEXT_PUBLIC_GRADEFLOW_FIREBASE_MODE: mode,
+    NEXT_PUBLIC_GROUPED_WORK_ARCHIVE_ENABLED: studentPortalAllowed &&
+      process.env.GROUPED_WORK_ARCHIVE_ENABLED === 'true' ? 'true' : 'false',
     NEXT_PUBLIC_STAFF_GRADE_LOOKUP_ENABLED: mode === 'production' &&
       process.env.STUDENT_STAFF_LOOKUP_PRODUCTION_ENABLED === 'true' ? 'true' : 'false',
     NEXT_PUBLIC_STUDENT_PORTAL_ENABLED: studentPortalAllowed &&
