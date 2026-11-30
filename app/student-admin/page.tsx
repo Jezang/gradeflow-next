@@ -11,6 +11,7 @@ import MembershipEditor from './membership-editor';
 import EnrollmentEditor from './enrollment-editor';
 import BulkAccounts from './bulk-accounts';
 import GradeCodePanel from './grade-code-panel';
+import ViewingWindowPanel from './viewing-window-panel';
 
 type Access =
   | { state: 'loading' | 'signed-out' | 'forbidden' | 'error' }
@@ -195,6 +196,7 @@ function ManagementForms({ user, admin }: { user: User; admin: boolean }) {
 
   return (
     <>
+      {admin && process.env.NEXT_PUBLIC_STUDENT_VIEWING_WINDOW_ENABLED==='true' && <ViewingWindowPanel user={user}/>}
       {admin && <StudentLookup user={user} select={setSelectedStudent} />}
       {admin && process.env.NEXT_PUBLIC_STUDENT_GRADE_CODE_ENABLED === 'true' &&
         <GradeCodePanel key={'grade-code:'+selectedStudent} user={user} studentId={selectedStudent} />}

@@ -4,6 +4,7 @@ import {useEffect, useState, type FormEvent} from 'react';
 import {onIdTokenChanged, type User} from 'firebase/auth';
 import {firebaseServices} from '../../lib/firebase';
 import Link from 'next/link';
+import ViewingWindowNotice from './viewing-window-notice';
 import '../student-preview/student-preview.css';
 import './student.css';
 import {SakuraGrowth} from '../components/sakura-growth';
@@ -165,6 +166,7 @@ function ScoreLookup({staff, privateScore = false}: {staff?:User; privateScore?:
   return (
     <main className="student-preview student-portal hybrid-student" data-theme={theme}>
       <header><h1>{staff?'ตรวจสอบคะแนนนักเรียน':'คะแนนของฉัน'}</h1><p>{staff?(productionStaff?'ข้อมูลระบบตรวจงาน — ผู้ดูแลเท่านั้น':'ทดลองอ่านข้อมูลจาก Firebase Staging — ผู้ดูแลเท่านั้น'):privateScore?'ใช้รหัสส่วนตัวที่ได้รับจากครู':'หน้าทดลอง — ข้อมูลสมมติเท่านั้น'}</p><label className="hybrid-theme">ธีม<select aria-label="เลือกธีม" value={theme} onChange={e=>changeTheme(e.target.value)}><option value="sakura">Sakura Light</option><option value="mint">Matcha Calm</option><option value="night">Sakura Night</option></select></label></header>
+      {!staff&&process.env.NEXT_PUBLIC_STUDENT_VIEWING_WINDOW_ENABLED==='true'&&<ViewingWindowNotice/>}
       {!(staff ? staffEnabled : demoEnabled) && !privateScore ? (
         <section><h2>ยังไม่เปิดให้บริการ</h2><Link href="/student-preview">ตัวอย่างหน้าคะแนน</Link></section>
       ) : !code ? (

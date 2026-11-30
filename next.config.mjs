@@ -16,6 +16,7 @@ export default {
       ? 'true' : 'false',
     // Deferred: keep timed private grade codes out of this release, including preview.
     NEXT_PUBLIC_STUDENT_GRADE_CODE_ENABLED: 'false',
+    NEXT_PUBLIC_STUDENT_VIEWING_WINDOW_ENABLED: mode === 'preview' ? 'true' : 'false',
     NEXT_PUBLIC_GROUPED_WORK_ARCHIVE_ENABLED: studentPortalAllowed &&
       process.env.GROUPED_WORK_ARCHIVE_ENABLED === 'true' ? 'true' : 'false',
     NEXT_PUBLIC_STAFF_GRADE_LOOKUP_ENABLED: mode === 'production' &&
