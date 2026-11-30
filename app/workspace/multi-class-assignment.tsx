@@ -65,14 +65,14 @@ export default function MultiClassAssignment({uid,admin,anchor,rows,ready,blocke
   }catch(e){setMessage(e instanceof Error?e.message:'สร้างงานไม่ได้')}
  }
  const remaining=plan?.targets.filter(t=>!results.some(r=>r.id===t.id&&r.state==='saved'))??[];
- return <details className="panel checking-tools"><summary>＋ สร้างงานใหม่ (หลายห้อง)</summary>
+ return <details className="panel checking-tools multi-class-panel"><summary>＋ สร้างงานใหม่ (หลายห้อง)</summary>
   <p>รายวิชา {String(anchor.data.subjectId)} · ภาคเรียน {String(anchor.data.termId)} · เลือกห้องในชุดการสอนของครูคนเดียวกัน</p>
   {!ready&&<p role="status">กำลังตรวจสอบชุดการสอนจากเซิร์ฟเวอร์ หรือรายการเกินขีดจำกัด</p>}
-  <form className="filters" onSubmit={submit}>
+  <form className="filters multi-class-form" onSubmit={submit}>
    <label>ชื่องาน<input required maxLength={160} value={title} disabled={disabled} onChange={e=>setTitle(e.target.value)}/></label>
    <label>คะแนนเต็ม<input required type="number" min=".01" max="1000" step="any" value={score} disabled={disabled} onChange={e=>setScore(e.target.value)}/></label>
    <label>กำหนดส่ง (เวลาไทย)<input type="datetime-local" value={due} disabled={disabled} onChange={e=>setDue(e.target.value)}/></label>
-   <fieldset disabled={disabled}><legend>เลือกห้องเรียน ({chosen.length}/{targets.length})</legend>
+   <fieldset className="multi-class-rooms" disabled={disabled}><legend>เลือกห้องเรียน ({chosen.length}/{targets.length})</legend>
     <button type="button" disabled={disabled||targets.length>MAX_ASSIGNMENT_ROOMS} onClick={()=>setChosen(chosen.length===targets.length?[]:targets.map(t=>t.id))}>{chosen.length===targets.length?'ยกเลิกทั้งหมด':'เลือกทั้งหมด'}</button>
     {targets.length>MAX_ASSIGNMENT_ROOMS&&<p>เลือกไม่เกิน {MAX_ASSIGNMENT_ROOMS} ห้องต่อครั้ง</p>}
     {targets.map(t=><label key={t.id}><input type="checkbox" checked={chosen.includes(t.id)} disabled={!chosen.includes(t.id)&&chosen.length>=MAX_ASSIGNMENT_ROOMS} onChange={e=>setChosen(old=>e.target.checked?[...old,t.id]:old.filter(id=>id!==t.id))}/> ห้อง {String(t.data.roomId)}</label>)}
