@@ -1,12 +1,12 @@
 import {staffGradeAdminServices} from '../../../../lib/student-admin-sdk';
-import {staffTrialEnabled} from '../../../../lib/student-staff-results';
+import {personalScoreLinksEnabled} from '../../../../lib/student-personal-link-policy';
 import {changePersonalLink,readPersonalLink,validPersonalLink} from '../../../../lib/student-personal-link';
 import {authorizeStudentAdmin} from '../../../../lib/student-admin-authorization';
 import {validStudentProjectionId} from '../../../../lib/student-projection-document';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 const json=(body:object,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});
-const enabled=()=>staffTrialEnabled(process.env)&&process.env.NEXT_PUBLIC_STUDENT_VIEWING_WINDOW_ENABLED==='true';
+const enabled=()=>personalScoreLinksEnabled(process.env)&&process.env.NEXT_PUBLIC_STUDENT_PERSONAL_LINK_ENABLED==='true';
 async function body(request:Request):Promise<Record<string,unknown>|null>{
  const stream=request.body?.getReader();if(!stream)return null;
  const decoder=new TextDecoder('utf-8',{fatal:true});let text='',bytes=0;
@@ -21,6 +21,6 @@ export async function PUT(request:Request){
 }
 export async function POST(request:Request){
  if(!enabled())return json({error:'Unavailable'},503);
- const input=await body(request);if(!validPersonalLink(input?.token)||(input.termId!==undefined&&!validStudentProjectionId(input.termId)))return json({error:'Invalid request'},400);
- try{const {db}=staffGradeAdminServices();const result=await readPersonalLink(db,input.token,input.termId);return result?json(result):json({error:'Unavailable'},403)}catch{return json({error:'Unavailable'},503)}
+ const input=await body(request);if(!validPersonalLink(input?.token)||(input.termId!==undefined&&!validStudentProjectionId(input.termId))||(input.statusOnly!==undefined&&typeof input.statusOnly!=='boolean')||(input.statusOnly===true&&input.termId!==undefined))return json({error:'Invalid request'},400);
+ try{const {db}=staffGradeAdminServices();const result=await readPersonalLink(db,input.token,input.termId,Date.now,input.statusOnly===true);return result?json(result):json({error:'Unavailable'},403)}catch{return json({error:'Unavailable'},503)}
 }

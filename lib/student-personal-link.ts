@@ -22,20 +22,23 @@ export async function changePersonalLink(db:Firestore,uid:string,number:string,a
  return db.runTransaction(async tx=>{
   const [profile,config,window]=await tx.getAll(db.doc('profiles/'+uid),db.doc(configPath),db.doc(viewingWindowPath));
   if(!adminProfile(profile)||config.get('enabled')!==true)return null;
-  const schedule=viewingWindowStatus(window.data(),clock()),version=windowVersion(window.get('version'));
-  if(action==='issue'&&(!version||schedule.state!=='open'||schedule.closesAt===null))return null;
+  const schedule=viewingWindowStatus(window.data(),clock());
+  const storedVersion=windowVersion(window.get('version'));const version=storedVersion??randomBytes(16).toString('hex');
+  if(action==='issue'&&(schedule.state==='closed'||schedule.closesAt===null))return null;
   const matches=await tx.get(db.collection('students').where('code','==',number).limit(2));
   if(matches.size!==1||matches.docs[0].get('active')!==true||!validStudentProjectionId(matches.docs[0].id))return null;
   const sid=matches.docs[0].id,index=db.doc(indexPath+sid),old=await tx.get(index),previous=old.get('hash');
   if(validPersonalLink(previous))tx.delete(db.doc(grantPath+previous));
   if(action==='revoke'){tx.delete(index);return {revoked:true};}
-  if(!version||schedule.closesAt===null)throw Error('Invalid schedule');
+  if(schedule.closesAt===null)throw Error('Invalid schedule');
+  // Upgrade old schedule documents inside the same authorized transaction.
+  if(!storedVersion)tx.set(db.doc(viewingWindowPath),{version},{merge:true});
   tx.create(db.doc(grantPath+digest),{studentId:sid,version,expiresAt:schedule.closesAt});
   tx.set(index,{hash:digest});
   return {token,expiresAt:schedule.closesAt};
  });
 }
-export async function readPersonalLink(db:Firestore,token:string,termId?:string,clock=Date.now){
+export async function readPersonalLink(db:Firestore,token:string,termId?:string,clock=Date.now,statusOnly=false){
  if(!validPersonalLink(token)||(termId!==undefined&&!validStudentProjectionId(termId)))return null;
  const digest=hash(token);
  return db.runTransaction(async tx=>{
@@ -45,6 +48,7 @@ export async function readPersonalLink(db:Firestore,token:string,termId?:string,
   const [student,index]=await tx.getAll(db.doc('students/'+sid),db.doc(indexPath+sid));
   if(student.get('active')!==true||index.get('hash')!==digest)return null;
   const expiry=Math.min(expiresAt,schedule.closesAt);
+  if(statusOnly)return clock()<expiry?{expiresAt:expiry}:null;
   if(termId===undefined){
    const terms=await tx.get(db.collection('terms').limit(101));
    if(terms.size>100)throw Error('Too many terms');

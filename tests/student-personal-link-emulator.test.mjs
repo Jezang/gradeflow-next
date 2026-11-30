@@ -1,0 +1,30 @@
+import {after,test} from 'node:test';
+import assert from 'node:assert/strict';
+import {deleteApp,initializeApp} from 'firebase-admin/app';
+import {getFirestore} from 'firebase-admin/firestore';
+import {changePersonalLink,readPersonalLink} from '../lib/student-personal-link.ts';
+import {personalScoreLinksEnabled} from '../lib/student-personal-link-policy.ts';
+assert.match(process.env.FIRESTORE_EMULATOR_HOST??'',/^(127\.0\.0\.1|localhost):\d+$/);
+const app=initializeApp({projectId:'demo-gradeflow'},'personal-link-integration');
+const db=getFirestore(app);after(()=>deleteApp(app));
+test('production release flag is independent from student account activation',()=>{
+ const env={VERCEL:'1',VERCEL_ENV:'production',STUDENT_PORTAL_PROJECT_ID:'gradeflow-next',STUDENT_STAFF_LOOKUP_PRODUCTION_ENABLED:'true',STUDENT_VIEWING_WINDOW_PRODUCTION_ENABLED:'true',STUDENT_PORTAL_SERVER_ENABLED:'false'};
+ assert.equal(personalScoreLinksEnabled(env),false);assert.equal(personalScoreLinksEnabled({...env,STUDENT_PERSONAL_LINK_PRODUCTION_ENABLED:'true'}),true);assert.equal(personalScoreLinksEnabled({...env,STUDENT_PERSONAL_LINK_PRODUCTION_ENABLED:'true',STUDENT_PORTAL_PROJECT_ID:'wrong'}),false);
+});
+test('real Firestore emulator: distinct students, zero and ungraded scores, due date, archived exclusion, scheduled opening, rotation and closure',async()=>{
+ const start=Date.now(),opens=start+10000,closes=start+60000,term='personal-term',course='personal-course',base='teachingAssignments/'+course;
+ const batch=db.batch();
+ for(const [path,data] of Object.entries({'portalConfig/student':{enabled:true},'portalConfig/studentScoreWindow':{opensAt:opens,closesAt:closes},'profiles/personal-admin':{active:true,role:'admin'},'profiles/personal-teacher':{active:true,role:'teacher'},'students/personal-a':{code:'00001',active:true},'students/personal-b':{code:'00002',active:true},['terms/'+term]:{name:'Synthetic term'},'subjects/personal-subject':{name:'Synthetic subject'},[base]:{active:true,termId:term,subjectId:'personal-subject'},[base+'/roster/personal-a']:{active:true,studentId:'personal-a'},[base+'/roster/personal-b']:{active:true,studentId:'personal-b'},[base+'/work/quiz']:{active:true,title:'Quiz',maxScore:20,deadline:new Date(closes)},[base+'/work/quiz/submissions/personal-a']:{studentId:'personal-a',submitted:true,score:0},[base+'/work/quiz/submissions/personal-b']:{studentId:'personal-b',submitted:true,score:19},[base+'/work/pending']:{active:true,title:'Pending',maxScore:10},[base+'/work/pending/submissions/personal-a']:{studentId:'personal-a',submitted:true,score:null},[base+'/work/archived']:{active:false,title:'Archived',maxScore:10}}))batch.set(db.doc(path),data);
+ await batch.commit();
+ assert.equal(await changePersonalLink(db,'personal-teacher','00001','issue',()=>start),null);
+ const a=await changePersonalLink(db,'personal-admin','00001','issue',()=>start),b=await changePersonalLink(db,'personal-admin','00002','issue',()=>start);assert.ok(a.token&&b.token);
+ assert.equal(await readPersonalLink(db,a.token,term,()=>start),null);
+ const at=()=>opens+1000;
+ const one=await readPersonalLink(db,a.token,term,at),two=await readPersonalLink(db,b.token,term,at);
+ assert.equal(one.works.length,2);assert.equal(one.works.find(w=>w.title==='Quiz').score,0);assert.equal(one.works.find(w=>w.title==='Quiz').deadline,closes);assert.equal(one.works.find(w=>w.title==='Pending').score,null);
+ assert.equal(two.works.find(w=>w.title==='Quiz').score,19);assert.equal(two.works.find(w=>w.title==='Pending').submitted,false);assert.doesNotMatch(JSON.stringify(one),/personal-b/);
+ assert.deepEqual(await readPersonalLink(db,a.token,undefined,at,true),{expiresAt:closes});
+ assert.equal(await readPersonalLink(db,a.token,term,()=>closes),null);
+ await changePersonalLink(db,'personal-admin','00001','revoke',at);assert.equal(await readPersonalLink(db,a.token,term,at),null);
+ await db.doc('portalConfig/studentScoreWindow').update({version:'f'.repeat(32)});assert.equal(await readPersonalLink(db,b.token,term,at),null);
+});
