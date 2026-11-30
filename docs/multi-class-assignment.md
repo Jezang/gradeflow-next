@@ -10,3 +10,11 @@
 ## Archive impact preview and mobile
 The grouped editor now supports read-only impact review for up to ten explicitly selected rooms at a time, using bounded server-side submission counts (maximum 500 submission records per room). Counts are informational and can change; no student identifiers or grades are shown or written. Actual archive/restore remains disabled: active-work-only synchronization currently cannot withdraw archived projections, and the current active-roster scan cannot guarantee removal of historical/transfer projections. Do not expose archive or restore writes until those cases are addressed and tested. The responsive form uses two-column room selection on typical phones, accessible touch targets, and single-column fields to reduce scrolling and horizontal overflow.
 Regression: the preceding metadata rule insertion contained an unintended replacement-string expansion at the regex end anchor. The rule file was reconstructed from the prior passing snapshot with the exact intended addition; re-run the entire Rules suite before publishing it to staging.
+
+## Production activation for grouped name and maximum-score edits
+
+Production builds enable these edits only with `MULTI_CLASS_METADATA_PRODUCTION_ENABLED=true`. Preview and emulator builds enable them for testing.
+
+Before setting the Production flag, export the deployed Firestore rules and apply only the grouped metadata rule added between commits `4154fa2` and `b9f10d4`. Verify that the candidate diff against the export contains only that rule. Test the candidate on the emulator and in isolated staging, then publish that reviewed candidate to the production Firebase project. The repository's full `firestore.rules` includes Student Portal and public contact changes and is outside the scope of this rollout.
+
+After verifying the published rules, set the flag for Vercel Production and deploy from main. Verify a rename and a maximum-score increase for one explicitly selected fictional room, including that the other room and existing scores are preserved. If needed, remove the flag and redeploy from main to turn off the editor.
