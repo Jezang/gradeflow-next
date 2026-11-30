@@ -6,6 +6,7 @@ import {adminSourceAdapter} from './student-admin-source-adapter.ts';
 import {readStudentProjectionSource} from './student-projection-source.ts';
 import {planStudentProjection} from './student-projection-plan.ts';
 import {publishedStudentSummary} from './student-published-results.ts';
+import {readStaffHall} from './student-staff-hall.ts';
 export function schoolGoogleEnabled(env:NodeJS.ProcessEnv){
  return staffTrialEnabled(env)||(staffGradeLookupEnabled(env)&&env.VERCEL_ENV==='production'&&env.STUDENT_VIEWING_WINDOW_PRODUCTION_ENABLED==='true'&&env.STUDENT_SCHOOL_GOOGLE_PRODUCTION_ENABLED==='true');
 }
@@ -24,8 +25,8 @@ export function verifiedSchoolNumber(token:VerifiedGoogleToken,user:CurrentGoogl
  if(!number||!validStudentProjectionId(token.uid)||user.uid!==token.uid||token.email_verified!==true||token.firebase?.sign_in_provider!=='google.com'||user.disabled!==false||user.emailVerified!==true||schoolEmail(user.email)!==email||!Array.isArray(identities)||!user.providerData?.some(p=>p.providerId==='google.com'&&identities.includes(p.uid)&&schoolEmail(p.email)===email))return null;
  return number;
 }
-export async function readSchoolGoogleResults(db:Firestore,number:string,termId?:string,statusOnly=false,clock=Date.now){
- if(!/^[0-9]{5}$/.test(number)||(termId!==undefined&&!validStudentProjectionId(termId))||(statusOnly&&termId!==undefined))return null;
+export async function readSchoolGoogleResults(db:Firestore,number:string,termId?:string,statusOnly=false,clock=Date.now,ranksOnly=false){
+ if(!/^[0-9]{5}$/.test(number)||(termId!==undefined&&!validStudentProjectionId(termId))||(statusOnly&&termId!==undefined)||(ranksOnly&&(statusOnly||termId===undefined)))return null;
  return db.runTransaction(async tx=>{
   const [config,window]=await tx.getAll(db.doc('portalConfig/student'),db.doc(viewingWindowPath));
   const schedule=viewingWindowStatus(window.data(),clock());
@@ -43,6 +44,7 @@ export async function readSchoolGoogleResults(db:Firestore,number:string,termId?
    if(!termId)return clock()<expiresAt?{terms,selectedTerm:'',initialResult:null,expiresAt}:null;
   }
   const term=await tx.get(db.doc('terms/'+termId));if(!term.exists)return null;
+  if(ranksOnly){const hall=await readStaffHall(db,tx,studentId,termId);return clock()<expiresAt?{hall,expiresAt}:null;}
   const source=adminSourceAdapter(db,{getDocument:ref=>tx.get(ref as DocumentReference),getDocuments:refs=>tx.getAll(...refs as DocumentReference[]),getQuery:query=>tx.get(query as unknown as Query)});
   const result=await readStudentProjectionSource(source,studentId,termId),works=planStudentProjection(studentId,termId,result.rows);
   if(clock()>=expiresAt)return null;
