@@ -1,6 +1,6 @@
 'use client';
 import {useRef,useState,type FormEvent} from 'react';
-import {doc,getDocFromServer,runTransaction,serverTimestamp,Timestamp} from 'firebase/firestore';
+import {collection,doc,getCountFromServer,getDocFromServer,limit,query,runTransaction,serverTimestamp,Timestamp,where} from 'firebase/firestore';
 import {firebaseServices} from '../../lib/firebase';
 import {assignmentTargets,MAX_ASSIGNMENT_ROOMS,sameAssignmentGroup,sameCourseScope,planMultiAssignmentMetadata,type CourseRow} from '../../lib/multi-class-assignment';
 import {bangkokInput,timestampMillis,validateDeadlines} from '../../lib/work-tracking';
@@ -9,13 +9,14 @@ type Item={target:CourseRow;due:number|null;revision:number|null;title:string;ma
 export default function MultiClassDeadline({uid,admin,anchor,rows,work,ready,blocked,setParentBusy}:{uid:string;admin:boolean;anchor:CourseRow;rows:CourseRow[];work:{id:string;data:Record<string,unknown>};ready:boolean;blocked:boolean;setParentBusy:(value:boolean)=>void}){
  const [items,setItems]=useState<Item[]>([]),[chosen,setChosen]=useState<string[]>([]),[due,setDue]=useState(bangkokInput(timestampMillis(work.data.deadline))),[revision,setRevision]=useState(bangkokInput(timestampMillis(work.data.revisionDeadline))),[busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false),[message,setMessage]=useState(''),[results,setResults]=useState<{id:string;room:string;message:string}[]>([]);
  const [newTitle,setNewTitle]=useState(String(work.data.title)),[newMax,setNewMax]=useState(String(work.data.maxScore));
+ const [archivePreview,setArchivePreview]=useState<{id:string;room:string;total:number|null;submitted:number|null}[]>([]),[previewBusy,setPreviewBusy]=useState(false);
  const lock=useRef(false);
  const targets=assignmentTargets(rows,anchor,uid,admin);
- const disabled=blocked||busy||!ready;
+ const disabled=blocked||busy||previewBusy||!ready;
  const dateLabel=(n:number|null)=>n===null?'ไม่กำหนด':new Date(n).toLocaleString('th-TH',{timeZone:'Asia/Bangkok'});
  async function load(){
   if(lock.current||disabled||targets.length>MAX_ASSIGNMENT_ROOMS)return;
-  lock.current=true;setBusy(true);setParentBusy(true);setLoaded(false);setItems([]);setChosen([]);setResults([]);setMessage('กำลังตรวจสอบงานที่เชื่อมโยง…');
+  lock.current=true;setBusy(true);setParentBusy(true);setLoaded(false);setItems([]);setChosen([]);setResults([]);setArchivePreview([]);setMessage('กำลังตรวจสอบงานที่เชื่อมโยง…');
   try{
    const {db}=firebaseServices();const found:Item[]=[];let failures=0;
    for(let i=0;i<targets.length;i+=3){
@@ -60,6 +61,33 @@ export default function MultiClassDeadline({uid,admin,anchor,rows,work,ready,blo
    setMessage('บันทึกสำเร็จ '+count+'/'+selected.length+' ห้อง'+(failed?' · โหลดรายการใหม่ก่อนลองอีกครั้ง':'')+(syncFailed?' · ซิงก์ไม่สำเร็จ '+syncFailed+' ห้อง':''));
   }catch{setMessage('เกิดข้อผิดพลาด กรุณาโหลดผลล่าสุดก่อนลองใหม่')}finally{setLoaded(false);lock.current=false;setBusy(false);setParentBusy(false)}
  }
+ async function previewArchive(){
+  if(lock.current||disabled||!loaded||!chosen.length||chosen.length>10)return;
+  const selected=items.filter(x=>chosen.includes(x.target.id));
+  if(selected.length!==chosen.length||selected.some(x=>!targets.some(t=>t.id===x.target.id))){setMessage('ชุดการสอนเปลี่ยนแล้ว กรุณาโหลดใหม่');return}
+  lock.current=true;setPreviewBusy(true);setParentBusy(true);setArchivePreview([]);setMessage('กำลังนับรายการจากเซิร์ฟเวอร์…');
+  try{
+   const {db}=firebaseServices();
+   const results:typeof archivePreview=[];
+   for(let i=0;i<selected.length;i+=3){
+    results.push(...await Promise.all(selected.slice(i,i+3).map(async item=>{
+     const id=item.target.id,room=String(item.target.data.roomId);
+     try{
+      const base=doc(db,'teachingAssignments',id),ref=doc(base,'work',work.id);
+      const [course,current]=await Promise.all([getDocFromServer(base),getDocFromServer(ref)]);
+      const data=current.data();
+      if(!course.exists()||!sameCourseScope(course.data(),item.target,uid,admin)||!data||!sameAssignmentGroup(work.id,work.data,data)||course.metadata.hasPendingWrites||current.metadata.hasPendingWrites)throw Error();
+      const subs=collection(ref,'submissions');
+      const [total,submitted]=await Promise.all([getCountFromServer(query(subs,limit(501))),getCountFromServer(query(subs,where('submitted','==',true),limit(501)))]);
+      const a=total.data().count,b=submitted.data().count;
+      if(a>500||b>a)throw Error();
+      return {id,room,total:a,submitted:b};
+     }catch{return {id,room,total:null,submitted:null}}
+    })));
+   }
+   setArchivePreview(results);setMessage('ตรวจสอบแล้ว '+results.filter(x=>x.total!==null).length+'/'+selected.length+' ห้อง · เป็นข้อมูล ณ เวลาตรวจสอบ ไม่ได้เก็บถาวร');
+  }catch{setMessage('ตรวจสอบผลกระทบไม่สำเร็จ')}finally{lock.current=false;setPreviewBusy(false);setParentBusy(false)}
+ }
  async function saveMetadata(){
   if(lock.current||disabled||!loaded||!chosen.length)return;
   const selected=items.filter(x=>chosen.includes(x.target.id));
@@ -91,13 +119,13 @@ export default function MultiClassDeadline({uid,admin,anchor,rows,work,ready,blo
    setMessage('บันทึกชื่อและคะแนนเต็มสำเร็จ '+count+'/'+selected.length+' ห้อง'+(count!==selected.length?' · ตรวจสอบ Rules และโหลดใหม่ก่อนลองอีกครั้ง':'')+(syncFailed?' · ซิงก์ไม่สำเร็จ '+syncFailed+' ห้อง':''));
   }catch{setMessage('เกิดข้อผิดพลาด กรุณาโหลดผลล่าสุดก่อนลองใหม่')}finally{setLoaded(false);lock.current=false;setBusy(false);setParentBusy(false)}
  }
- return <details className="panel checking-tools"><summary>จัดการงานหลายห้อง · ชื่อ คะแนนเต็ม และกำหนดส่ง</summary>
+ return <details className="panel checking-tools multi-class-panel"><summary>จัดการงานหลายห้อง · ชื่อ คะแนนเต็ม และกำหนดส่ง</summary>
   <p>งาน {String(work.data.title)} · เฉพาะงานที่สร้างพร้อมกันในชุดการสอนเดียวกัน · ไม่แก้ไขคะแนนรายบุคคล</p>
   <button type="button" disabled={disabled||targets.length>MAX_ASSIGNMENT_ROOMS} onClick={()=>void load()}>ตรวจสอบห้องที่มีงานนี้</button>
   {targets.length>MAX_ASSIGNMENT_ROOMS&&<p>รายการห้องมากเกินขีดจำกัด กรุณาแก้ไขทีละห้อง</p>}
-  {loaded&&<form className="filters" onSubmit={save}><fieldset disabled={disabled}><legend>เลือกห้องที่ต้องการแก้ไข ({chosen.length}/{items.length})</legend>
-   <button type="button" onClick={()=>setChosen(chosen.length===items.length?[]:items.map(x=>x.target.id))}>{chosen.length===items.length?'ยกเลิกทั้งหมด':'เลือกทั้งหมด'}</button>
-   {items.map(item=><label key={item.target.id}><input type="checkbox" checked={chosen.includes(item.target.id)} onChange={e=>setChosen(old=>e.target.checked?[...old,item.target.id]:old.filter(id=>id!==item.target.id))}/> ห้อง {String(item.target.data.roomId)} · {item.title} ({item.maxScore} คะแนน) · ส่ง {dateLabel(item.due)} · แก้ {dateLabel(item.revision)}</label>)}
+  {loaded&&<form className="filters multi-class-form" onSubmit={save}><fieldset className="multi-class-rooms" disabled={disabled}><legend>เลือกห้องที่ต้องการแก้ไข ({chosen.length}/{items.length})</legend>
+   <button type="button" onClick={()=>{setArchivePreview([]);setChosen(chosen.length===items.length?[]:items.map(x=>x.target.id))}}>{chosen.length===items.length?'ยกเลิกทั้งหมด':'เลือกทั้งหมด'}</button>
+   {items.map(item=><label key={item.target.id}><input type="checkbox" checked={chosen.includes(item.target.id)} onChange={e=>{setArchivePreview([]);setChosen(old=>e.target.checked?[...old,item.target.id]:old.filter(id=>id!==item.target.id))}}/> ห้อง {String(item.target.data.roomId)} · {item.title} ({item.maxScore} คะแนน) · ส่ง {dateLabel(item.due)} · แก้ {dateLabel(item.revision)}</label>)}
    </fieldset>
    <label>กำหนดส่งใหม่ (เวลาไทย)<input type="datetime-local" value={due} disabled={disabled} onChange={e=>setDue(e.target.value)}/></label>
    <label>หมดเขตแก้งานใหม่ (เวลาไทย)<input type="datetime-local" value={revision} disabled={disabled} onChange={e=>setRevision(e.target.value)}/></label>
@@ -108,6 +136,12 @@ export default function MultiClassDeadline({uid,admin,anchor,rows,work,ready,blo
    <label>คะแนนเต็มใหม่<input type="number" min=".01" max="1000" step="any" value={newMax} disabled={disabled} onChange={e=>setNewMax(e.target.value)}/></label>
    <small>เพิ่มคะแนนเต็มได้เท่านั้น · คะแนนที่บันทึกไว้จะไม่เปลี่ยน แต่สัดส่วนคะแนนอาจเปลี่ยน</small>
    <button type="button" disabled={disabled||chosen.length===0} onClick={()=>void saveMetadata()}>บันทึกชื่อและคะแนนเต็ม {chosen.length} ห้อง</button>
+   <hr/><strong>ตรวจสอบก่อนเก็บถาวร</strong>
+   <small>ดูจำนวนรายการและงานที่ส่งแล้วในแต่ละห้อง · ไม่แก้ข้อมูล ไม่ลบคะแนน</small>
+   <button type="button" disabled={disabled||chosen.length===0||chosen.length>10} onClick={()=>void previewArchive()}>ตรวจสอบผลกระทบ {chosen.length} ห้อง</button>
+   {chosen.length>10&&<small>เลือกไม่เกิน 10 ห้องต่อครั้งสำหรับตรวจสอบผลกระทบ</small>}
+   {archivePreview.length>0&&<ul className="multi-class-results" aria-label="ผลตรวจสอบก่อนเก็บถาวร">{archivePreview.map(x=><li key={x.id}>ห้อง {x.room} · {x.total===null||x.submitted===null?'ตรวจสอบไม่ได้หรือข้อมูลเกินขีดจำกัด':x.submitted+' ส่งแล้ว / '+x.total+' รายการ'}</li>)}</ul>}
+   <small>ยังไม่เปิดใช้การเก็บถาวรหรือกู้คืนจริง จนกว่าการซิงก์ผลนักเรียนจะผ่านการตรวจสอบ</small>
   </form>}
   <p role="status">{message}</p>{results.length>0&&<ul>{results.map(r=><li key={r.id}>ห้อง {r.room} · {r.message}</li>)}</ul>}
  </details>
