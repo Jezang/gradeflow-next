@@ -52,7 +52,7 @@ function errorMessage(error: unknown, staff = false) {
   return 'โหลดข้อมูลไม่ได้ กรุณาลองอีกครั้ง';
 }
 
-export default function ScoreLookupPage({audience}:{audience:'student'|'staff'|'demo'}) {
+export default function ScoreLookupPage({audience}:{audience:'student'|'staff'|'demo'|'verified'}) {
   const staffMode=audience==='staff';
   const [staff,setStaff] = useState<User|null>(null);
   const [checking,setChecking] = useState(staffMode&&staffEnabled);
@@ -62,8 +62,8 @@ export default function ScoreLookupPage({audience}:{audience:'student'|'staff'|'
       return onIdTokenChanged(firebaseServices().auth,user=>{setStaff(user);setChecking(false)},()=>{setStaff(null);setChecking(false)});
     } catch {setStaff(null);setChecking(false);}
   },[staffMode]);
-  if (!staffMode) return demoEnabled ? (audience==='demo'?<ScoreLookup/>:<VerifiedScoreLookup/>) :
-    <main className="student-preview student-portal hybrid-student" data-theme="sakura"><header><h1>🌸 คะแนนของฉัน</h1><p>Sakura Student Portal · โรงเรียนสามพรานวิทยา</p></header><section><h2>ตรวจสอบคะแนนและการส่งงาน</h2><p>กำลังเตรียมเปิดบริการตรวจคะแนนสำหรับนักเรียนโดยเฉพาะ ไม่ต้องใช้บัญชีครู</p><p>ขณะนี้ยังไม่เปิดการดูคะแนนจริงด้วยเลขประจำตัวนักเรียนเพียงอย่างเดียว</p><Link href="/student-preview">ดูตัวอย่างหน้าคะแนน (ข้อมูลสมมติ)</Link></section><TeacherContact/><Link href="/">กลับหน้าหลัก</Link></main>;
+  if (!staffMode) return demoEnabled && audience==='verified' ? <VerifiedScoreLookup/> : demoEnabled ? <ScoreLookup/> :
+    <main className="student-preview student-portal hybrid-student" data-theme="sakura"><header><h1>🌸 คะแนนของฉัน</h1><p>Sakura Student Portal · โรงเรียนสามพรานวิทยา</p></header><section><h2>ตรวจสอบคะแนนและการส่งงาน</h2><p>ตรวจสอบช่วงเวลาเผยแพร่ได้โดยไม่ต้องเข้าสู่ระบบ</p><p>คะแนนรายบุคคลยังไม่เปิดให้ดูจากเลขนักเรียนอย่างเดียว โปรดติดต่อคุณครูสำหรับผลคะแนนจริง</p><Link href="/student-preview">ดูตัวอย่างหน้าคะแนน (ข้อมูลสมมติ)</Link></section>{process.env.NEXT_PUBLIC_STUDENT_VIEWING_WINDOW_ENABLED==='true'&&<ViewingWindowNotice/>}<TeacherContact/><Link href="/">กลับหน้าหลัก</Link></main>;
   if (!staffEnabled) return <main className="student-preview"><section><h1>ตรวจสอบคะแนนนักเรียน — เจ้าหน้าที่</h1><p>ยังไม่เปิดบริการสำหรับเจ้าหน้าที่</p><Link href="/workspace">กลับพื้นที่ทำงาน</Link></section></main>;
   return checking ? <main className="student-preview"><LoadingPreview label="กำลังตรวจสอบบัญชีผู้ดูแล…"/></main> : staff
     ? <ScoreLookup key={staff.uid} staff={staff}/>
