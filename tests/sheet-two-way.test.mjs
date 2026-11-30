@@ -33,3 +33,29 @@ test('synthetic four-row gradebook preserves subtotal and grade formula columns'
  const headers=[['ที่','ชื่อ','','กลางภาค','','','รวมและตัดเกรด'],['','','','บทที่ 6','','','เกรด'],['','','','หนังสือ','ใบงาน','รวม',''],['','','',3,2,5,100]];
  assert.deepEqual(sheetScoreColumns(headers,[6,7]).map(x=>x.column),[4,5]);
 });
+
+
+import {pilotBinding,parsePilotSheet} from '../lib/sheet-live-preview.ts';
+const pilot={courseId:'synthetic-course',spreadsheetId:'synthetic_sheet_id',sheetId:12,lastRow:6,columnCount:8};
+const value=x=>x===null?{}:{userEnteredValue:typeof x==='number'?{numberValue:x}:{stringValue:x}};
+const row=(...v)=>({values:v.map(value)});
+const data={spreadsheetId:pilot.spreadsheetId,sheets:[{properties:{sheetId:12,title:'Synthetic',sheetType:'GRID',gridProperties:{rowCount:100,columnCount:8}},merges:[{sheetId:12,startRowIndex:4,endRowIndex:6,startColumnIndex:1,endColumnIndex:3}],protectedRanges:[{range:{sheetId:12,startRowIndex:4,endRowIndex:6,startColumnIndex:6,endColumnIndex:7}}],data:[{rowData:[row('ที่','ชื่อ',null,'คะแนน'),row(null,null,null,'บท 6',null,'รวม','สอบ','งาน'),row(null,null,null,'หนังสือ','ใบงาน'),row(null,null,null,3,2,5,20,2),row(1,'Synthetic A',null,0,2,null,10,1),row(2,'Synthetic B',null,3,null,null,11,null)]}]}]};
+data.sheets[0].data[0].rowData[4].values[5]={userEnteredValue:{formulaValue:'=D5+E5'},effectiveValue:{numberValue:2}};
+data.sheets[0].data[0].rowData[5].values[7]={effectiveValue:{numberValue:2}};
+test('pilot binding is exact, bounded and rejects arbitrary course or malformed sheet',()=>{
+ assert.deepEqual(pilotBinding(JSON.stringify(pilot),'synthetic-course'),pilot);
+ for(const p of [{...pilot,lastRow:505},{...pilot,sheetId:-1},{...pilot,spreadsheetId:'https://example.com'},{...pilot,other:true}])assert.equal(pilotBinding(JSON.stringify(p),'synthetic-course'),null);
+ assert.equal(pilotBinding(JSON.stringify(pilot),'another-course'),null);
+});
+test('live preview protects formulas, spills, merges and protected columns without losing zero',()=>{
+ const result=parsePilotSheet(data,pilot);
+ assert.deepEqual(result.columns.map(c=>c.column),[4,5]);assert.equal(result.rows[0].cells[3].value,0);assert.equal(result.rows[0].cells[5].formula,true);
+ assert.equal(result.warnings.length,2);assert.equal(result.rows[0].studentId,undefined);
+});
+test('live preview fails closed on changed sheet scope or appended roster',()=>{
+ const bad=structuredClone(data);bad.sheets[0].data[0].rowData.push(row(3,'Synthetic C'));
+ assert.throws(()=>parsePilotSheet(bad,pilot),/extended/);
+ assert.throws(()=>parsePilotSheet(data,{...pilot,columnCount:9}));
+ assert.throws(()=>parsePilotSheet(data,{...pilot,sheetId:99}));
+});
+test('cleared baseline is always a review even when both sides blank',()=>assert.equal(decideTwoWay({...cell,baseline:3,web:null,sheet:null}).state,'clearReview'));
