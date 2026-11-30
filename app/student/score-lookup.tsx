@@ -1,8 +1,8 @@
 'use client';
 
 import {useEffect, useState, useRef, type FormEvent} from 'react';
-import {onIdTokenChanged, type User} from 'firebase/auth';
-import {firebaseServices} from '../../lib/firebase';
+import {onIdTokenChanged,GoogleAuthProvider,signInWithPopup,browserPopupRedirectResolver,signOut,type User} from 'firebase/auth';
+import {firebaseServices,studentAuth} from '../../lib/firebase';
 import Link from 'next/link';
 import ViewingWindowNotice from './viewing-window-notice';
 import PersonalLinkPanel from './personal-link-panel';
@@ -64,12 +64,58 @@ export default function ScoreLookupPage({audience}:{audience:'student'|'staff'|'
       return onIdTokenChanged(firebaseServices().auth,user=>{setStaff(user);setChecking(false)},()=>{setStaff(null);setChecking(false)});
     } catch {setStaff(null);setChecking(false);}
   },[staffMode]);
+  if(audience==='student'&&process.env.NEXT_PUBLIC_STUDENT_SCHOOL_GOOGLE_ENABLED==='true')return <SchoolGoogleLookup/>;
   if (!staffMode) return personalLinksEnabled && audience==='link' ? <PersonalLinkLookup/> : demoEnabled && audience==='verified' ? <VerifiedScoreLookup/> : demoEnabled ? <ScoreLookup/> :
     <main className="student-preview student-portal hybrid-student student-landing" data-theme="sakura"><header><h1>🌸 คะแนนของฉัน</h1><p>Sakura Student Portal · โรงเรียนสามพรานวิทยา</p></header>{process.env.NEXT_PUBLIC_STUDENT_VIEWING_WINDOW_ENABLED==='true'&&<ViewingWindowNotice/>}<section><h2>ตรวจคะแนนและการส่งงาน</h2><p>{personalLinksEnabled?'เปิดลิงก์คะแนนส่วนตัวที่คุณครูส่งให้ ไม่ต้องล็อกอินหรือกรอกรหัสผ่าน':'การดูคะแนนรายบุคคลยังไม่เปิดให้บริการ กรุณาติดต่อคุณครู'}</p><Link className="student-landing-link" href="/student-preview">ตัวอย่างหน้าคะแนน</Link></section><TeacherContact/><Link className="student-landing-back" href="/">กลับหน้าหลัก</Link></main>;
   if (!staffEnabled) return <main className="student-preview"><section><h1>ตรวจสอบคะแนนนักเรียน — เจ้าหน้าที่</h1><p>ยังไม่เปิดบริการสำหรับเจ้าหน้าที่</p><Link href="/workspace">กลับพื้นที่ทำงาน</Link></section></main>;
   return checking ? <main className="student-preview"><LoadingPreview label="กำลังตรวจสอบบัญชีผู้ดูแล…"/></main> : staff
     ? <ScoreLookup key={staff.uid} staff={staff}/>
     : <main className="student-preview"><section><h1>ตรวจสอบคะแนนนักเรียน — เจ้าหน้าที่</h1><Link href="/login/teacher">เข้าสู่ระบบด้วยบัญชีเจ้าหน้าที่เดิม</Link><p>หลังเข้าสู่ระบบ ให้กลับมาที่หน้านี้</p><Link href="/student">หน้าสำหรับนักเรียน</Link></section><TeacherContact/></main>;
+}
+
+function SchoolGoogleLookup(){
+ const [user,setUser]=useState<User|null>(null),[checking,setChecking]=useState(true),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
+ useEffect(()=>{try{return onIdTokenChanged(studentAuth(),u=>{setUser(u);setChecking(false)},()=>{setUser(null);setChecking(false);setMessage('ตรวจสอบบัญชีไม่ได้ กรุณาลองอีกครั้ง')})}catch{setChecking(false);setMessage('ระบบเข้าสู่ระบบยังไม่พร้อม')}},[]);
+ async function login(){if(busy)return;setBusy(true);setMessage('');try{
+  const provider=new GoogleAuthProvider();provider.setCustomParameters({hd:'spw.ac.th',prompt:'select_account'});
+  const auth=studentAuth();const credential=await signInWithPopup(auth,provider,browserPopupRedirectResolver);
+  if(!credential.user.emailVerified||!/^\d{1,32}@spw\.ac\.th$/i.test(credential.user.email??'')){await signOut(auth);setMessage('กรุณาเลือกบัญชีนักเรียน เลขประจำตัว@spw.ac.th')}
+ }catch(e){const code=(e as {code?:string}).code;setMessage(code==='auth/operation-not-allowed'?'ระบบ Google Sign-In ยังไม่เปิดใน Firebase กรุณาแจ้งคุณครู':code==='auth/unauthorized-domain'?'เว็บไซต์นี้ยังไม่ได้รับอนุญาตใน Firebase กรุณาแจ้งคุณครู':code==='auth/popup-blocked'?'อนุญาตหน้าต่างเข้าสู่ระบบ Google หรือเปิดเว็บในเบราว์เซอร์โดยตรง':'เข้าสู่ระบบ Google ไม่สำเร็จ กรุณาลองอีกครั้ง')}finally{setBusy(false)}}
+ async function logout(){setMessage('');try{await signOut(studentAuth())}catch{setMessage('ออกจากระบบไม่ได้ กรุณาปิดหน้านี้')}}
+ const eligible=user?.emailVerified===true&&/^\d{1,32}@spw\.ac\.th$/i.test(user.email??'');
+ return <main className="student-preview student-portal hybrid-student" data-theme="sakura"><header><h1>🌸 คะแนนของฉัน</h1><p>Sakura Student Portal · โรงเรียนสามพรานวิทยา</p></header><ViewingWindowNotice/>
+ {checking?<LoadingPreview label="กำลังตรวจสอบบัญชี…"/>:eligible&&user?<><section><h2>บัญชีนักเรียน</h2><p>{user.email}</p><button type="button" onClick={()=>void logout()}>ออกจากระบบ</button></section><SchoolGoogleResults key={user.uid} user={user}/></>:<section><h2>เข้าสู่ระบบนักเรียน</h2><p>ใช้บัญชี Gmail ของโรงเรียน เลขประจำตัว@spw.ac.th ไม่ต้องสร้างบัญชีใหม่</p><button type="button" disabled={busy} onClick={()=>void login()}>{busy?'กำลังเข้าสู่ระบบ…':'เข้าสู่ระบบด้วย Google'}</button>{user&&<button type="button" onClick={()=>void logout()}>ออกจากบัญชีที่ไม่ใช่บัญชีนักเรียน</button>}</section>}
+ {message&&<p role="alert">{message}</p>}<TeacherContact/><Link href="/">กลับหน้าหลัก</Link></main>
+}
+async function schoolGoogleRequest(user:User,body:object,signal:AbortSignal){
+ if(studentAuth().currentUser?.uid!==user.uid)throw Error('identity');
+ const bearer=await user.getIdToken();if(signal.aborted||studentAuth().currentUser?.uid!==user.uid)throw Error('identity');
+ const response=await fetch('/api/student/school-google',{method:'POST',headers:{Authorization:'Bearer '+bearer,'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store',signal});
+ if(response.status===403)throw Error('denied');if(!response.ok)throw Error('unavailable');
+ const result=await response.json();if(signal.aborted||studentAuth().currentUser?.uid!==user.uid||!Number.isSafeInteger(result.expiresAt)||result.expiresAt<=Date.now())throw Error('denied');
+ return result;
+}
+function SchoolGoogleResults({user}:{user:User}){
+ const [terms,setTerms]=useState<Term[]>([]),[term,setTerm]=useState(''),[result,setResult]=useState<Result|null>(null),[expires,setExpires]=useState(0),[message,setMessage]=useState(''),[refresh,setRefresh]=useState(0),[filter,setFilter]=useState<'all'|'graded'|'pending'|'missing'>('all');
+ const active=useRef<AbortController|null>(null);
+ const clear=(text:string)=>{active.current?.abort();setTerms([]);setTerm('');setResult(null);setExpires(0);setMessage(text)};
+ useEffect(()=>{
+  const controller=new AbortController();active.current=controller;setMessage('กำลังโหลดคะแนน…');
+  const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(30000)]);
+  schoolGoogleRequest(user,{},signal).then(data=>{if(controller.signal.aborted)return;setTerms(data.terms);setTerm(data.selectedTerm);setResult(data.initialResult);setExpires(data.expiresAt);setMessage(data.terms.length?'':'ยังไม่มีภาคเรียน')}).catch(e=>{if(!controller.signal.aborted)clear(e instanceof Error&&e.message==='denied'?'ยังไม่อยู่ในช่วงเวลาเปิดคะแนน หรือไม่พบทะเบียนนักเรียน':'โหลดคะแนนไม่ได้ กรุณาลองอีกครั้ง')});
+  return()=>controller.abort()
+ },[user.uid,refresh]);
+ useEffect(()=>{
+  if(!expires)return;
+  let timer:number;const controller=new AbortController();let busy=false;
+  const check=async()=>{if(busy||controller.signal.aborted)return;busy=true;try{const data=await schoolGoogleRequest(user,{statusOnly:true},AbortSignal.any([controller.signal,AbortSignal.timeout(10000)]));if(!controller.signal.aborted)setExpires(data.expiresAt)}catch{if(!controller.signal.aborted)clear('หมดช่วงเวลาดูคะแนนหรือไม่สามารถตรวจสอบสิทธิ์ได้')}finally{busy=false}};
+  const tick=()=>{const remaining=expires-Date.now();if(remaining<=0)clear('หมดช่วงเวลาดูคะแนนแล้ว');else timer=window.setTimeout(tick,Math.min(remaining,60000))};
+  const hide=()=>{if(document.visibilityState==='hidden')clear('ปิดคะแนนเพื่อความเป็นส่วนตัว กดโหลดคะแนนอีกครั้ง')};const pagehide=()=>clear('ปิดหน้าคะแนนแล้ว');
+  tick();const poll=window.setInterval(check,15000);document.addEventListener('visibilitychange',hide);window.addEventListener('pagehide',pagehide);
+  return()=>{controller.abort();window.clearTimeout(timer);window.clearInterval(poll);document.removeEventListener('visibilitychange',hide);window.removeEventListener('pagehide',pagehide)}
+ },[user.uid,expires]);
+ async function change(next:string){active.current?.abort();const controller=new AbortController();active.current=controller;setTerm(next);setFilter('all');setResult(null);setMessage('กำลังโหลดคะแนน…');try{const data=await schoolGoogleRequest(user,{termId:next},AbortSignal.any([controller.signal,AbortSignal.timeout(30000)]));if(!controller.signal.aborted){setResult(data);setExpires(data.expiresAt);setMessage('')}}catch{if(!controller.signal.aborted)clear('โหลดคะแนนไม่ได้ กรุณาลองอีกครั้ง')}}
+ return <>{terms.length>0&&expires>Date.now()&&<section><label>ภาคเรียน<select value={term} onChange={e=>void change(e.target.value)}>{terms.map(t=><option key={t.id} value={t.id}>{t.label}</option>)}</select></label></section>}{result&&expires>Date.now()&&<><SakuraGrowth submitted={result.works.filter(w=>w.submitted).length} total={result.works.length}><SubmissionHistory works={result.works}/></SakuraGrowth><section><h2>คะแนนสะสม</h2><strong>{result.summary.points} / {result.summary.possible}</strong></section><SubjectOverview works={result.works}/><section><h2>งานของฉัน</h2><label>สถานะงาน<select value={filter} onChange={e=>setFilter(e.target.value as typeof filter)}><option value="all">ทั้งหมด</option><option value="graded">ตรวจแล้ว</option><option value="pending">รอตรวจ</option><option value="missing">ยังไม่ส่ง</option></select></label>{(filter==='all'||filter==='missing')&&<WorkGroup label="ยังไม่ส่ง" works={result.works.filter(w=>!w.submitted)}/>}{(filter==='all'||filter==='pending')&&<WorkGroup label="ส่งแล้วรอตรวจ" works={result.works.filter(w=>w.submitted&&w.score===null)}/>}{(filter==='all'||filter==='graded')&&<WorkGroup label="ตรวจแล้ว" works={result.works.filter(w=>w.submitted&&w.score!==null)}/>}</section></>}{message&&<section><p role="status">{message}</p>{!message.startsWith('กำลัง')&&<button type="button" onClick={()=>setRefresh(x=>x+1)}>โหลดคะแนนอีกครั้ง</button>}</section>}</>
 }
 
 function PersonalLinkLookup(){
