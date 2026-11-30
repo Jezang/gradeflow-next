@@ -23,9 +23,7 @@ export function studentSignInAttemptCount(value:unknown, bucket:number):number {
     : 0;
 }
 
-export async function handleStudentSignIn(backend:StudentSignInBackend,body:unknown):Promise<{
-  status:number;body:{token?:string;error?:string};
-}> {
+export async function verifyStudentSignIn(backend:StudentSignInBackend,body:unknown):Promise<{status:200;verifier:StudentLoginVerifier}|{status:400|401|503;body:{error:string}}> {
   if (!body || typeof body!=='object' || Array.isArray(body)) return {status:400,body:{error:'Invalid request'}};
   const input=body as Record<string,unknown>;
   if (Object.keys(input).length!==2 || typeof input.studentNumber!=='string' || typeof input.password!=='string' ||
@@ -40,5 +38,11 @@ export async function handleStudentSignIn(backend:StudentSignInBackend,body:unkn
   const match=await verifyStudentPassword(input.password,verifier??undefined);
   if (!match || !verifier) return {status:401,body:{error:'Sign-in failed'}};
   await backend.resetAttempts(key,verifier);
-  return {status:200,body:{token:await backend.createToken(verifier.uid,verifier.version)}};
+  return {status:200,verifier};
+}
+
+export async function handleStudentSignIn(backend:StudentSignInBackend,body:unknown):Promise<{status:number;body:{token?:string;error?:string}}> {
+ const result=await verifyStudentSignIn(backend,body);
+ if(result.status!==200)return result;
+ return {status:200,body:{token:await backend.createToken(result.verifier.uid,result.verifier.version)}};
 }

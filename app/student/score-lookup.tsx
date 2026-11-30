@@ -52,7 +52,7 @@ function errorMessage(error: unknown, staff = false) {
   return 'โหลดข้อมูลไม่ได้ กรุณาลองอีกครั้ง';
 }
 
-export default function ScoreLookupPage({audience}:{audience:'student'|'staff'}) {
+export default function ScoreLookupPage({audience}:{audience:'student'|'staff'|'demo'}) {
   const staffMode=audience==='staff';
   const [staff,setStaff] = useState<User|null>(null);
   const [checking,setChecking] = useState(staffMode&&staffEnabled);
@@ -62,12 +62,31 @@ export default function ScoreLookupPage({audience}:{audience:'student'|'staff'})
       return onIdTokenChanged(firebaseServices().auth,user=>{setStaff(user);setChecking(false)},()=>{setStaff(null);setChecking(false)});
     } catch {setStaff(null);setChecking(false);}
   },[staffMode]);
-  if (!staffMode) return demoEnabled ? <ScoreLookup /> :
+  if (!staffMode) return demoEnabled ? (audience==='demo'?<ScoreLookup/>:<VerifiedScoreLookup/>) :
     <main className="student-preview student-portal hybrid-student" data-theme="sakura"><header><h1>🌸 คะแนนของฉัน</h1><p>Sakura Student Portal · โรงเรียนสามพรานวิทยา</p></header><section><h2>ตรวจสอบคะแนนและการส่งงาน</h2><p>กำลังเตรียมเปิดบริการตรวจคะแนนสำหรับนักเรียนโดยเฉพาะ ไม่ต้องใช้บัญชีครู</p><p>ขณะนี้ยังไม่เปิดการดูคะแนนจริงด้วยเลขประจำตัวนักเรียนเพียงอย่างเดียว</p><Link href="/student-preview">ดูตัวอย่างหน้าคะแนน (ข้อมูลสมมติ)</Link></section><TeacherContact/><Link href="/">กลับหน้าหลัก</Link></main>;
   if (!staffEnabled) return <main className="student-preview"><section><h1>ตรวจสอบคะแนนนักเรียน — เจ้าหน้าที่</h1><p>ยังไม่เปิดบริการสำหรับเจ้าหน้าที่</p><Link href="/workspace">กลับพื้นที่ทำงาน</Link></section></main>;
   return checking ? <main className="student-preview"><LoadingPreview label="กำลังตรวจสอบบัญชีผู้ดูแล…"/></main> : staff
     ? <ScoreLookup key={staff.uid} staff={staff}/>
     : <main className="student-preview"><section><h1>ตรวจสอบคะแนนนักเรียน — เจ้าหน้าที่</h1><Link href="/login/teacher">เข้าสู่ระบบด้วยบัญชีเจ้าหน้าที่เดิม</Link><p>หลังเข้าสู่ระบบ ให้กลับมาที่หน้านี้</p><Link href="/student">หน้าสำหรับนักเรียน</Link></section><TeacherContact/></main>;
+}
+
+function VerifiedScoreLookup(){
+ const [number,setNumber]=useState(''),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[data,setData]=useState<{expiresAt:number;terms:(Term&{summary:Result['summary'];works:Work[]})[]}|null>(null),[term,setTerm]=useState('');
+ const [status,setStatus]=useState<'open'|'scheduled'|'closed'>('closed');
+ const [filter,setFilter]=useState<'all'|'graded'|'pending'|'missing'>('all');
+ useEffect(()=>{
+  let current=true;const controller=new AbortController();
+  const refresh=async()=>{try{const r=await fetch('/api/student/viewing-window',{cache:'no-store',signal:controller.signal});if(!r.ok)throw Error();const s=await r.json();if(!current)return;setStatus(s.state==='open'?'open':s.state==='scheduled'?'scheduled':'closed');setData(old=>s.state==='open'&&typeof s.closesAt==='number'&&old&&Date.now()<Math.min(s.closesAt,old.expiresAt)?old:null)}catch{if(current){setStatus('closed');setData(null)}}};
+  void refresh();const timer=window.setInterval(refresh,10000);return()=>{current=false;controller.abort();window.clearInterval(timer)}
+ },[]);
+ useEffect(()=>{if(!data)return;const close=()=>{setData(null);setTerm('');setMessage('หมดเวลาการดูคะแนน กรุณาตรวจสอบใหม่')};const timer=window.setTimeout(close,Math.max(0,data.expiresAt-Date.now()));const hidden=()=>{if(document.visibilityState==='hidden')close()};document.addEventListener('visibilitychange',hidden);window.addEventListener('pagehide',close);return()=>{window.clearTimeout(timer);document.removeEventListener('visibilitychange',hidden);window.removeEventListener('pagehide',close)}},[data]);
+ async function check(e:FormEvent<HTMLFormElement>){
+  e.preventDefault();if(busy||status!=='open')return;const form=e.currentTarget;const password=String(new FormData(form).get('password')??'');form.reset();setBusy(true);setMessage('');setData(null);
+  try{const r=await fetch('/api/student/verified-scores',{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify({studentNumber:number,password}),signal:AbortSignal.timeout(30000)});if(!r.ok)throw Error();const result=await r.json();if(!Array.isArray(result.terms)||typeof result.expiresAt!=='number'||result.expiresAt<=Date.now()||document.visibilityState!=='visible')throw Error();setData(result);setTerm(result.terms[0]?.id??'');setFilter('all');setNumber('')}catch{setMessage('ตรวจสอบไม่ได้ กรุณาตรวจข้อมูลและช่วงเวลาเปิด หรือแจ้งผู้ดูแล')}finally{setBusy(false)}
+ }
+ const selected=data?.terms.find(t=>t.id===term);
+ return <main className="student-preview student-portal hybrid-student" data-theme="sakura"><header><h1>🌸 คะแนนของฉัน</h1><p>Student Portal · ทดสอบ Firebase Staging เท่านั้น</p></header><ViewingWindowNotice/>
+ {data&&status==='open'?<><section><label>ภาคเรียน<select value={term} onChange={e=>{setTerm(e.target.value);setFilter('all')}}>{data.terms.map(t=><option key={t.id} value={t.id}>{t.label}</option>)}</select></label><button type="button" onClick={()=>{setData(null);setTerm('')}}>ปิดหน้าคะแนน</button>{!selected&&<p>ยังไม่มีผลคะแนนที่เผยแพร่</p>}</section>{selected&&<><SakuraGrowth submitted={selected.works.filter(w=>w.submitted).length} total={selected.works.length}><SubmissionHistory works={selected.works}/></SakuraGrowth><section><h2>คะแนนสะสม</h2><strong>{selected.summary.points} / {selected.summary.possible}</strong></section><SubjectOverview works={selected.works}/><section><h2>งานของฉัน</h2><label>สถานะงาน<select value={filter} onChange={e=>setFilter(e.target.value as typeof filter)}><option value="all">ทั้งหมด</option><option value="graded">ตรวจแล้ว</option><option value="pending">รอตรวจ</option><option value="missing">ยังไม่ส่ง</option></select></label>{(filter==='all'||filter==='missing')&&<WorkGroup label="ยังไม่ส่ง" works={selected.works.filter(w=>!w.submitted)}/>}{(filter==='all'||filter==='pending')&&<WorkGroup label="ส่งแล้วรอตรวจ" works={selected.works.filter(w=>w.submitted&&w.score===null)}/>}{(filter==='all'||filter==='graded')&&<WorkGroup label="ตรวจแล้ว" works={selected.works.filter(w=>w.submitted&&w.score!==null)}/>}</section></>}</>:<section><h2>ตรวจคะแนนแบบครั้งเดียว</h2><p>ใช้เลขนักเรียนและรหัสผ่านนักเรียนเดิม ไม่ต้องใช้บัญชีครู ไม่สร้างเซสชันล็อกอิน</p><form className="student-portal-form" onSubmit={check} autoComplete="off"><label>เลขประจำตัวนักเรียน<input required inputMode="numeric" pattern="[0-9]{1,32}" maxLength={32} value={number} onChange={e=>setNumber(e.target.value)} disabled={busy||status!=='open'}/></label><label>รหัสผ่านเดิม<input type="password" name="password" autoComplete="off" minLength={10} maxLength={128} required disabled={busy||status!=='open'}/></label><button disabled={busy||status!=='open'}>{busy?'กำลังตรวจสอบ…':'ดูคะแนน'}</button></form>{status!=='open'&&<p>ยังไม่อยู่ในช่วงเวลาเผยแพร่คะแนน</p>}</section>}{message&&<p role="alert">{message}</p>}<p><Link href="/student/demo">ทดลองเลขสมมติ</Link></p><TeacherContact/></main>
 }
 
 function ScoreLookup({staff, privateScore = false}: {staff?:User; privateScore?:boolean}) {
