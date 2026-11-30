@@ -23,3 +23,5 @@ jobs:
         run: npx --yes firebase-tools@14 emulators:exec --only firestore --project demo-gradeflow "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/student-personal-link-emulator.test.mjs"
       - name: School Google student identity integration
         run: npx --yes firebase-tools@14 emulators:exec --only firestore --project demo-gradeflow "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/student-school-google-emulator.test.mjs"
+      - name: Classroom roll number integration
+        run: npx --yes firebase-tools@14 emulators:exec --only firestore --project demo-gradeflow "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/classroom-numbering-emulator.test.mjs"
