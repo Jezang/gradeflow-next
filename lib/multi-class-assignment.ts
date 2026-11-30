@@ -22,3 +22,12 @@ export function validateAssignmentSelection(ids:readonly string[], targets:reado
 export function matchesCreatedAssignment(data:Record<string,unknown>,draft:{title:string;maxScore:number},actor:string){
  return data.active===true&&data.createdBy===actor&&data.title===draft.title&&data.maxScore===draft.maxScore;
 }
+
+/** Only IDs explicitly allocated for a multi-room operation are group-editable. */
+export function isMultiAssignmentId(id:string){return /^multi_[A-Za-z0-9]{20}$/.test(id)}
+export function sameAssignmentGroup(id:string,anchor:Record<string,unknown>,candidate:Record<string,unknown>){
+ return isMultiAssignmentId(id)&&anchor.active===true&&candidate.active===true&&typeof anchor.createdBy==='string'&&anchor.createdBy.length>0&&candidate.createdBy===anchor.createdBy&&typeof anchor.title==='string'&&candidate.title===anchor.title&&typeof anchor.maxScore==='number'&&candidate.maxScore===anchor.maxScore;
+}
+export function sameCourseScope(data:CourseRow['data'],target:CourseRow,actor:string,isAdmin:boolean){
+ return data.active===true&&data.subjectId===target.data.subjectId&&data.termId===target.data.termId&&data.roomId===target.data.roomId&&data.teacherUid===target.data.teacherUid&&(isAdmin||data.teacherUid===actor);
+}
