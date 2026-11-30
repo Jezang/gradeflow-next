@@ -1,111 +1,263 @@
 'use client';
 
 import {useEffect, useState, type FormEvent} from 'react';
-import {onAuthStateChanged, type User} from 'firebase/auth';
-import {studentAuth} from '../../lib/firebase';
-import {readStudentTerms, readStudentWorks, studentSignIn, studentSignOut} from '../../lib/student-portal-client';
-import {StudentDashboard} from './student-dashboard';
+import {onIdTokenChanged, type User} from 'firebase/auth';
+import {firebaseServices} from '../../lib/firebase';
+import Link from 'next/link';
 import '../student-preview/student-preview.css';
 import './student.css';
+import {SakuraGrowth} from '../components/sakura-growth';
+import {TeacherContact} from '../components/sakura-contact';
+import {SakuraAnimalAvatar,SakuraRankMedal,animalAt} from '../workspace/sakura-animals';
+import {sakuraHistory} from '../../lib/student-sakura-progress';
+import {summarizeSubjects,workDeadlineState,deadlineLabel,type PortalWork} from '../../lib/student-portal-overview';
 
-const enabled = process.env.NEXT_PUBLIC_STUDENT_PORTAL_ENABLED === 'true';
+const productionStaff = process.env.NEXT_PUBLIC_STAFF_GRADE_LOOKUP_ENABLED === 'true';
+const enabled = productionStaff || process.env.NEXT_PUBLIC_STUDENT_PORTAL_ENABLED === 'true';
+type Term = {id: string; label: string};
+type Work = PortalWork;
+type Standings = {room: number | null; overall: number | null};
+type HallBoard = {rank:number|null;podium:{rank:number;percent:number;own:boolean}[];reason?:'empty'|'scope'|'limit'|'room'};
+type Hall = {room:HallBoard;overall:HallBoard};
+type Result = {summary: {points: number; possible: number; champions: number}; works: Work[]; standings: Standings | null; hall?:Hall};
 
-type Session =
-  | {state: 'checking' | 'error' | 'signed-out'}
-  | {state: 'signed-in'; user: User};
-
-export default function StudentPage() {
-  const [session, setSession] = useState<Session>({state: 'checking'});
-  const [authAttempt, setAuthAttempt] = useState(0);
-  const [theme, setTheme] = useState<'sakura' | 'mint'>('sakura');
-
-  useEffect(() => {
-    if (!enabled) return;
-    try {
-      return onAuthStateChanged(studentAuth(), (user) => {
-        setSession(user ? {state: 'signed-in', user} : {state: 'signed-out'});
-      }, () => setSession({state: 'error'}));
-    } catch {
-      setSession({state: 'error'});
-    }
-  }, [authAttempt]);
-
-  return (
-    <main className="student-preview student-portal" data-theme={theme}>
-      <header id="student-overview">
-        <span className="student-avatar" aria-hidden="true">🌸</span>
-        <h1>ระบบนักเรียน</h1>
-      </header>
-      {!enabled ? (
-        <section>
-          <h2>ยังไม่เปิดให้บริการ</h2>
-          <a href="/student-preview">ทดลองหน้าจอจำลอง</a>
-        </section>
-      ) : session.state === 'checking' ? (
-        <p role="status">กำลังตรวจสอบบัญชี…</p>
-      ) : session.state === 'error' ? (
-        <section>
-          <p role="alert">ตรวจสอบบัญชีไม่ได้</p>
-          <button type="button" onClick={() => {
-            setSession({state: 'checking'});
-            setAuthAttempt((attempt) => attempt + 1);
-          }}>ลองอีกครั้ง</button>
-        </section>
-      ) : session.state === 'signed-in' ? (
-        <StudentDashboard
-          key={session.user.uid}
-          readTerms={readStudentTerms}
-          readWorks={readStudentWorks}
-          signOut={studentSignOut}
-          theme={theme}
-          setTheme={setTheme}
-        />
-      ) : (
-        <StudentLogin />
-      )}
-    </main>
-  );
+async function lookupGrades(code: string, termId?: string, ranks = false, staff?: User, initial = false, ranksOnly = false) {
+  const headers: Record<string,string> = {'Content-Type':'application/json'};
+  if (staff) {
+    const auth = firebaseServices().auth;
+    if (auth.currentUser?.uid !== staff.uid) throw Error('invalid');
+    headers.Authorization = 'Bearer ' + await staff.getIdToken();
+  }
+  const response = await fetch(staff ? '/api/student/staff-grades' : '/api/student/grades', {
+    method: 'POST',
+    headers,
+    cache: 'no-store',
+    body: JSON.stringify({studentNumber: code, termId, ranks, ...(staff&&initial?{initial:true}:{}), ...(staff&&ranksOnly?{ranksOnly:true}:{})}),
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (response.status === 403 || response.status === 400) throw Error('invalid');
+  if (response.status === 429) throw Error('limited');
+  if (!response.ok) throw Error('unavailable');
+  const data = await response.json();
+  if (staff && firebaseServices().auth.currentUser?.uid !== staff.uid) throw Error('invalid');
+  return data;
 }
 
-function StudentLogin() {
-  const [studentNumber, setStudentNumber] = useState('');
-  const [password, setPassword] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('');
+function errorMessage(error: unknown, staff = false) {
+  if (error instanceof Error && error.message === 'invalid') return staff ? 'ไม่มีสิทธิ์หรือไม่พบเลขประจำตัวนักเรียน' : 'ไม่พบเลขประจำตัวนักเรียนตัวอย่าง';
+  if (error instanceof Error && error.message === 'limited') return 'ลองหลายครั้งเกินไป กรุณารอสักครู่แล้วลองใหม่';
+  if(error instanceof Error&&(error.name==='TimeoutError'||error.name==='AbortError'))return 'โหลดข้อมูลนานเกินไป กรุณาลองอีกครั้ง';
+  return 'โหลดข้อมูลไม่ได้ กรุณาลองอีกครั้ง';
+}
 
-  async function login(event: FormEvent<HTMLFormElement>) {
+export default function StudentPage() {
+  const [staffMode,setStaffMode] = useState(productionStaff);
+  const [staff,setStaff] = useState<User|null>(null);
+  const [checking,setChecking] = useState(productionStaff);
+  useEffect(() => {
+    if (!staffMode || !enabled) return;
+    try {
+      return onIdTokenChanged(firebaseServices().auth,user=>{setStaff(user);setChecking(false)},()=>{setStaff(null);setChecking(false)});
+    } catch {setStaff(null);setChecking(false);}
+  },[staffMode]);
+  if (!enabled) return <ScoreLookup />;
+  return <>
+    {staffMode ? (checking ? <main className="student-preview"><LoadingPreview label="กำลังตรวจสอบบัญชีผู้ดูแล…"/></main> : staff
+      ? <ScoreLookup key={staff.uid} staff={staff} />
+      : <main className="student-preview"><section><h1>{productionStaff?'ตรวจสอบคะแนนนักเรียน — ผู้ดูแล':'ทดลองสำหรับผู้ดูแล'}</h1><Link href="/login/teacher">เข้าสู่ระบบด้วยบัญชีเจ้าหน้าที่เดิม</Link><p>หลังเข้าสู่ระบบ ให้กลับมาที่หน้าคะแนน</p></section><TeacherContact/></main>)
+      : <ScoreLookup />}
+    {!productionStaff && <div className="student-preview"><button type="button" onClick={()=>{setStaff(null);setChecking(!staffMode);setStaffMode(!staffMode)}}>{staffMode?'กลับไปข้อมูลสมมติ':'ทดลองสำหรับผู้ดูแล'}</button></div>}
+  </>;
+}
+
+function ScoreLookup({staff}: {staff?:User}) {
+  const [input, setInput] = useState('');
+  const [code, setCode] = useState('');
+  const [terms, setTerms] = useState<Term[]>([]);
+  const [term, setTerm] = useState('');
+  const [result, setResult] = useState<Result | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [theme,setTheme]=useState('sakura');
+  const [workFilter,setWorkFilter]=useState<'all'|'graded'|'pending'|'missing'>('all');
+  useEffect(()=>{try{const saved=localStorage.getItem('gradeflow-student-hybrid-theme');if(saved&&['sakura','mint','night'].includes(saved))setTheme(saved)}catch{}},[]);
+  function changeTheme(next:string){setTheme(next);try{localStorage.setItem('gradeflow-student-hybrid-theme',next)}catch{}}
+
+  function close() {
+    setCode('');
+    setWorkFilter('all');
+    setTerms([]);
+    setTerm('');
+    setResult(null);
+    setError('');
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
     setBusy(true);
-    setMessage('');
+    setError('');
     try {
-      await studentSignIn(studentNumber, password);
-    } catch {
-      setMessage('เข้าสู่ระบบไม่สำเร็จ กรุณาตรวจสอบรหัสประจำตัวและรหัสผ่าน หรือติดต่อผู้ดูแลโรงเรียน');
+      const response = await lookupGrades(input,undefined,false,staff,!!staff);
+      const published: Term[] = response.terms;
+      const firstTerm = staff ? response.selectedTerm : published[0]?.id ?? '';
+      const initial: Result | null = staff ? response.initialResult : firstTerm ? await lookupGrades(input, firstTerm,false,staff) : null;
+      setWorkFilter('all');
+      setTerms(published);
+      setTerm(firstTerm);
+      setResult(initial);
+      setCode(input);
+      setInput('');
+    } catch (failure) {
+      setError(errorMessage(failure,!!staff));
     } finally {
-      setPassword('');
+      setBusy(false);
+    }
+  }
+
+  async function load(nextTerm: string, ranks = false) {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const rankUpdate = !!staff && ranks && nextTerm===term && !!result;
+      const data = await lookupGrades(code,nextTerm,ranks,staff,false,rankUpdate);
+      if(rankUpdate) setResult(current=>current?{...current,standings:data.standings,hall:data.hall}:current);
+      else setResult(data);
+      if(nextTerm!==term)setWorkFilter('all');
+      setTerm(nextTerm);
+    } catch (failure) {
+      if (failure instanceof Error && failure.message === 'invalid') close();
+      setError(errorMessage(failure,!!staff));
+    } finally {
       setBusy(false);
     }
   }
 
   return (
-    <section>
-      <h2>เข้าสู่ระบบ</h2>
-      <form className="student-portal-form" onSubmit={login}>
-        <label>
-          รหัสประจำตัวนักเรียน
-          <input inputMode="numeric" pattern="[0-9]{1,32}" maxLength={32} autoComplete="username" required
-            disabled={busy} value={studentNumber} onChange={(event) => setStudentNumber(event.target.value)} />
-        </label>
-        <label>
-          รหัสผ่าน
-          <input type="password" autoComplete="current-password" required
-            disabled={busy} value={password} onChange={(event) => setPassword(event.target.value)} />
-        </label>
-        <button type="submit" disabled={busy}>{busy ? 'กำลังเข้าสู่ระบบ…' : 'เข้าสู่ระบบ'}</button>
-      </form>
-      {message && <p role="alert">{message}</p>}
-      <p>เข้าครั้งแรกหรือลืมรหัสผ่าน ให้ติดต่อผู้ดูแลโรงเรียน</p>
-    </section>
+    <main className="student-preview student-portal hybrid-student" data-theme={theme}>
+      <header><h1>{staff?'ตรวจสอบคะแนนนักเรียน':'คะแนนของฉัน'}</h1><p>{staff?(productionStaff?'ข้อมูลระบบตรวจงาน — ผู้ดูแลเท่านั้น':'ทดลองอ่านข้อมูลจาก Firebase Staging — ผู้ดูแลเท่านั้น'):'หน้าทดลอง — ข้อมูลสมมติเท่านั้น'}</p><label className="hybrid-theme">ธีม<select aria-label="เลือกธีม" value={theme} onChange={e=>changeTheme(e.target.value)}><option value="sakura">Sakura Light</option><option value="mint">Matcha Calm</option><option value="night">Sakura Night</option></select></label></header>
+      {!enabled ? (
+        <section><h2>ยังไม่เปิดให้บริการ</h2><Link href="/student-preview">ตัวอย่างหน้าคะแนน</Link></section>
+      ) : !code ? (
+        <section>
+          <form className="student-portal-form" onSubmit={submit}>
+            <label>เลขประจำตัวนักเรียน
+              <input type="text" name="studentNumber" inputMode="numeric" pattern="[0-9]{1,32}"
+                autoComplete="off" required maxLength={32} disabled={busy} value={input}
+                onChange={event => setInput(event.target.value)} />
+            </label>
+            {!staff && <details className="hybrid-demo-options"><summary>เลขทดลอง (ข้อมูลสมมติ)</summary><div className="hybrid-demo-grid">{[{id:'00001',label:'ส่ง 75% / มีคะแนน 0'},{id:'00003',label:'ส่งครบ 100%'},{id:'00004',label:'ยังไม่มีงาน'}].map(item=><button type="button" key={item.id} disabled={busy} onClick={()=>setInput(item.id)}><strong>{item.id}</strong><small>{item.label}</small></button>)}</div></details>}
+            <button type="submit" disabled={busy}>{busy ? 'กำลังโหลด…' : 'ดูคะแนน'}</button>
+          </form>
+          {busy&&<LoadingPreview label="กำลังโหลดคะแนนและรายวิชา…"/>}
+        </section>
+      ) : (
+        <>
+          <section>
+            {terms.length ? <label>ภาคเรียน
+              <select value={term} disabled={busy} onChange={event => void load(event.target.value)}>
+                {terms.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+              </select>
+            </label> : <p>ยังไม่มีข้อมูลภาคเรียน</p>}
+            <button className="score-close" type="button" disabled={busy} onClick={close}>ปิดหน้าคะแนน</button>
+          </section>
+          {result && <>
+            <SakuraGrowth submitted={result.works.filter(w=>w.submitted).length} total={result.works.length}>
+              <SubmissionHistory works={result.works}/>
+            </SakuraGrowth>
+            <section aria-label="สรุปคะแนน" id="scores" className="hybrid-metric">
+              <h2>คะแนนสะสม</h2>
+              <div className="student-metrics"><div><small>คะแนนสะสม</small><strong>{result.summary.points} / {result.summary.possible}</strong></div><div><small>Sakura Champion</small><strong>🌸 {result.summary.champions}</strong><small>เหรียญ</small></div></div>
+            </section>
+            <SubjectOverview works={result.works}/>
+            <section aria-label="อันดับของฉัน" className="hybrid-metric student-hall">
+              <h2>🏆 Sakura Champions</h2>
+              <p>Hall of Fame · อันดับตามสัดส่วนการส่งงาน ไม่ใช้คะแนนสอบ</p>
+              {staff && <small>ใช้รายวิชา รายชื่อนักเรียน และงานที่เปิดใช้งานในภาคเรียนเดียวกับระบบครู ไม่แสดงชื่อเพื่อน</small>}
+              {result.hall ? <>
+                <HallPodium title="อันดับในห้อง" board={result.hall.room}/>
+                <HallPodium title="อันดับรวม" board={result.hall.overall}/>
+                <button type="button" disabled={busy} onClick={()=>void load(term,true)}>{busy?'กำลังคำนวณ…':'รีเฟรชอันดับ'}</button>
+              </> : result.standings ? <>
+                <HallPodium title="อันดับในห้อง" board={{rank:result.standings.room,podium:[]}}/>
+                <HallPodium title="อันดับรวม" board={{rank:result.standings.overall,podium:[]}}/>
+                <button type="button" disabled={busy} onClick={()=>void load(term,true)}>{busy?'กำลังคำนวณ…':'รีเฟรชอันดับ'}</button>
+              </> : <button type="button" disabled={busy} onClick={() => void load(term, true)}>{busy ? 'กำลังคำนวณ…' : 'ดู Sakura Champions'}</button>}
+            </section>
+            <section id="work-list" aria-labelledby="work-list-title"><div className="hybrid-work-heading"><h2 id="work-list-title">งานของฉัน</h2><button type="button" className="hybrid-all" aria-pressed={workFilter==='all'} onClick={()=>setWorkFilter('all')}>ทั้งหมด</button></div>
+              <div className="hybrid-work-summary" role="group" aria-label="กรองสถานะงาน">{([{label:"ตรวจแล้ว",count:result.works.filter(w=>w.submitted&&w.score!==null).length,tone:"graded"},{label:"รอตรวจ",count:result.works.filter(w=>w.submitted&&w.score===null).length,tone:"pending"},{label:"ยังไม่ส่ง",count:result.works.filter(w=>!w.submitted).length,tone:"missing"}] as const).map(item=><button type="button" key={item.tone} data-state={item.tone} aria-pressed={workFilter===item.tone} onClick={()=>setWorkFilter(item.tone)}><strong>{item.count}</strong><span>{item.label}</span></button>)}</div>
+              {(workFilter==='all'||workFilter==='missing')&&<WorkGroup label="ยังไม่ส่ง" works={result.works.filter(w=>!w.submitted)}/>}
+              {(workFilter==='all'||workFilter==='pending')&&<WorkGroup label="ส่งแล้วรอตรวจ" works={result.works.filter(w=>w.submitted&&w.score===null)}/>}
+              {(workFilter==='all'||workFilter==='graded')&&<WorkGroup label="ตรวจแล้ว" works={result.works.filter(w=>w.submitted&&w.score!==null)}/>}
+            </section>
+          </>}
+        </>
+      )}
+      {error && <p role="alert">{error}</p>}
+      <TeacherContact/>
+      {result&&<nav className="student-nav hybrid-student-nav" aria-label="ทางลัดหน้าคะแนน"><a href="#progress">ความคืบหน้า</a><a href="#scores">คะแนน</a><a href="#work-list">งาน</a></nav>}
+    </main>
   );
+}
+
+function WorkGroup({label, works}: {label: string; works: Work[]}) {
+  return <div className="hybrid-work-group" role="group" aria-label={label}>
+    <h3>{label} ({works.length})</h3>
+    {works.length ? <ul className="student-score-work">{works.map(work => (
+      <li key={work.id}>
+        <div><strong>{work.title}</strong><br /><small>{work.subject}</small>{deadlineLabel(work.deadline)&&<small className="student-due">กำหนดส่ง {deadlineLabel(work.deadline)}</small>}{deadlineLabel(work.revisionDeadline)&&<small className="student-due">ส่งแก้ไขได้ถึง {deadlineLabel(work.revisionDeadline)}</small>}{workDeadlineState(work,Date.now())&&<small className="student-due-alert">{workDeadlineState(work,Date.now())==='soon'?'ใกล้ครบกำหนด':workDeadlineState(work,Date.now())==='revision'?'อยู่ในช่วงส่งแก้ไข':'เลยกำหนดส่ง'}</small>}</div>
+        {work.score !== null ? <span>{work.score} / {work.maxScore}</span> :
+          work.attendance && <span>{work.attendance === 'leave' ? 'ลา' : 'ขาด'}</span>}
+      </li>
+    ))}</ul> : <p>ไม่มีรายการ</p>}
+  </div>;
+}
+
+function HallPodium({title,board}:{title:string;board:HallBoard}) {
+  const message=board.reason==='scope'?'รายวิชาเกินขอบเขตการคำนวณ (20 รายวิชา)':board.reason==='limit'?'ข้อมูลเกินขอบเขตการอ่านที่กำหนด':board.reason==='room'?'ยังระบุห้องเรียนปัจจุบันไม่ได้':'ยังไม่มีงานที่ใช้จัดอันดับ';
+  return <div className="student-hall-board">
+    <h3>{title} <strong>{board.rank??'—'}</strong></h3>
+    {board.rank===null?<p>{message}</p>:board.podium.length>0&&<div className="student-hall-podium" aria-label={title+' สามตำแหน่งแรก'}>
+      {board.podium.map((entry,index)=><div key={index} className={'student-hall-step step-'+index+(entry.own?' is-own':'')}>
+        <div className="student-hall-animal"><SakuraAnimalAvatar animal={animalAt(index)}/></div>
+        <div className="student-hall-medal"><SakuraRankMedal rank={entry.rank}/></div>
+        <strong>{entry.own?'นักเรียนที่ตรวจสอบ':'อันดับ '+entry.rank}</strong>
+        <small>{entry.percent.toFixed(1)}%</small>
+      </div>)}
+    </div>}
+  </div>;
+}
+
+function LoadingPreview({label}:{label:string}) {
+ return <div className="student-loading-preview" role="status"><p>{label}</p><div aria-hidden="true"><i/><i/><i/></div></div>;
+}
+function SubjectOverview({works}:{works:Work[]}){
+ const subjects=summarizeSubjects(works);
+ const now=Date.now();
+ const due=works.filter(w=>workDeadlineState(w,now)==='soon').length;
+ const overdue=works.filter(w=>workDeadlineState(w,now)==='overdue').length;
+ const revision=works.filter(w=>workDeadlineState(w,now)==='revision').length;
+ return <section className="hybrid-metric student-subject-overview" aria-label="คะแนนแยกรายวิชา">
+   <h2>คะแนนแยกรายวิชา</h2>
+   {!subjects.length?<p>ยังไม่มีรายวิชาที่มีงาน</p>:subjects.map(s=><div className="student-subject-row" key={s.id}><div><strong>{s.label}</strong><small>ส่งแล้ว {s.submitted}/{s.total} งาน · ตรวจแล้ว {s.graded}</small><progress max={s.total} value={s.submitted} aria-label={'ความคืบหน้า '+s.label}/></div><strong>{s.points} / {s.possible}</strong></div>)}
+   {(due>0||overdue>0||revision>0)&&<p className="student-due-alert">ใกล้ครบกำหนด {due} · เลยกำหนด {overdue} · ช่วงส่งแก้ไข {revision} งาน</p>}
+ </section>;
+}
+
+function SubmissionHistory({works}:{works:Work[]}) {
+  const {weekly,streak,recentGraded} = sakuraHistory(works,Date.now());
+  return <div>
+    <h3>บันทึกการส่งงาน</h3>
+    {weekly === null ? <p>ข้อมูลวันที่บันทึกการส่งงานยังไม่ครบ</p> : <>
+      <p>บันทึกว่าส่งแล้วสัปดาห์นี้ {weekly} งาน</p>
+      <p>บันทึกการส่งงานต่อเนื่อง {streak} วัน</p>
+    </>}
+    {recentGraded.length > 0 && <>
+      <h4>เพิ่งบันทึกคะแนน</h4>
+      <ul>{recentGraded.map(work => <li key={work.id}>
+        {work.title} · {work.subject} · {work.score} / {work.maxScore} · {deadlineLabel(work.recordedAt)}
+      </li>)}</ul>
+    </>}
+  </div>;
 }

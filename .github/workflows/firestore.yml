@@ -15,3 +15,5 @@ jobs:
           java-version: '21'
       - run: npm install --no-audit --no-fund
       - run: npx --yes firebase-tools@14 emulators:exec --only firestore --project demo-gradeflow "npm run test:rules"
+      - name: Student score lookup integration
+        run: npx --yes firebase-tools@14 emulators:exec --only firestore --project demo-gradeflow "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/student-grade-access-emulator.test.mjs"

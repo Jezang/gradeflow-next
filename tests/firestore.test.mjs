@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import {before,after,test} from 'node:test';
 import {readFileSync} from 'node:fs';
 import {initializeTestEnvironment,assertFails,assertSucceeds} from '@firebase/rules-unit-testing';
@@ -146,4 +147,75 @@ test('student projection is default-off, own-only, read-only and revocable',asyn
   });
   await assertFails(getDoc(doc(own,...path)));
  }finally{await seed(d=>setDoc(doc(d,'portalConfig','student'),{enabled:false}))}
+});
+
+test('public teacher contact is explicitly scoped, validated and admin-only writable',async()=>{
+ const path=['publicSchoolContact','teacher'];
+ const data={name:'School contact',hours:'08:00–16:00',line:'https://lin.ee/Test123',email:'teacher@example.com',form:'https://forms.gle/Test123',phone:''};
+ const admin=db('admin'), teacher=db('teacher'), anon=env.unauthenticatedContext().firestore();
+ await assertFails(setDoc(doc(teacher,...path),data));
+ await assertFails(setDoc(doc(anon,...path),data));
+ await assertSucceeds(setDoc(doc(admin,...path),data));
+ await assertSucceeds(getDoc(doc(anon,...path)));
+ await assertFails(getDocs(collection(anon,'publicSchoolContact')));
+ await assertFails(setDoc(doc(admin,...path),{...data,line:'https://line.me.evil.example/ti/p/abc'}));
+ await assertFails(setDoc(doc(admin,...path),{...data,email:'a%0Ab@example.com'}));
+ await assertFails(setDoc(doc(admin,...path),{...data,form:'javascript:alert(1)'}));
+ await assertFails(setDoc(doc(admin,...path),{...data,studentScore:10}));
+ await assertSucceeds(setDoc(doc(admin,...path),{...data,line:'',phone:'+66812345678'}));
+ await assertSucceeds(deleteDoc(doc(admin,...path)));
+});
+
+test('multi-class work IDs are isolated by course and retain existing scores and permission checks',async()=>{
+ const teacher=db('teacher'),admin=db('admin'),ids=['bulk-test-1','bulk-test-2','bulk-test-other','bulk-test-inactive'];
+ await env.withSecurityRulesDisabled(async ctx=>{
+  const d=ctx.firestore();
+  for(const [index,id] of ids.entries()){
+   await setDoc(doc(d,'teachingAssignments',id),{teacherUid:index===2?'candidate':'teacher',roomId:'bulk-room-'+index,subjectId:'ENG',termId:'T1',active:index!==3});
+   await setDoc(doc(d,'teachingAssignments',id,'roster','S1'),{studentId:'S1',name:'Example only',active:true});
+  }
+ });
+ const work=(d,id)=>doc(d,'teachingAssignments',id,'work','shared-bulk-id');
+ const payload={title:'Bulk worksheet',maxScore:10,createdBy:'teacher',createdAt:serverTimestamp(),active:true};
+ await assertSucceeds(setDoc(work(teacher,ids[0]),payload));
+ await assertSucceeds(setDoc(work(teacher,ids[1]),payload));
+ await assertFails(setDoc(work(teacher,ids[2]),payload));
+ await assertFails(setDoc(work(teacher,ids[3]),payload));
+ const deadline=Timestamp.fromMillis(Date.UTC(2026,11,4,9));
+ for(const id of ids.slice(0,2))await assertSucceeds(updateDoc(work(teacher,id),{deadline,revisionDeadline:null,deadlineUpdatedBy:'teacher',deadlineUpdatedAt:serverTimestamp()}));
+ const sub=(d,id)=>doc(work(d,id),'submissions','S1');
+ await assertSucceeds(setDoc(sub(teacher,ids[0]),{studentId:'S1',submitted:true,score:0,updatedBy:'teacher',updatedAt:serverTimestamp()}));
+ await assertFails(setDoc(work(teacher,ids[0]),payload));
+ const one=await assertSucceeds(getDoc(sub(admin,ids[0]))),two=await assertSucceeds(getDoc(sub(admin,ids[1])));
+ assert.equal(one.data().score,0);assert.equal(two.exists(),false);
+ const revised=Timestamp.fromMillis(Date.UTC(2026,11,6,9));
+ for(const id of ids.slice(0,2))await assertSucceeds(updateDoc(work(teacher,id),{deadline:revised,revisionDeadline:null,deadlineUpdatedBy:'teacher',deadlineUpdatedAt:serverTimestamp()}));
+ assert.equal((await assertSucceeds(getDoc(sub(admin,ids[0])))).data().score,0);
+ assert.equal((await assertSucceeds(getDoc(work(admin,ids[1])))).data().deadline.toMillis(),revised.toMillis());
+ await assertFails(updateDoc(work(teacher,ids[0]),{maxScore:1}));
+ await assertFails(updateDoc(work(teacher,ids[0]),{title:'Renamed'}));
+
+ const other=await assertSucceeds(getDoc(work(admin,ids[2])));assert.equal(other.exists(),false);
+});
+
+test('group metadata updates are scoped, audited, nondecreasing and preserve scores',async()=>{
+ const teacher=db('teacher'),admin=db('admin'),other=db('candidate'),cid='bulk-test-1',wid='multi_AbCdEf0123456789GhIj';
+ const ref=d=>doc(d,'teachingAssignments',cid,'work',wid);
+ const payload={title:'Group worksheet',maxScore:10,createdBy:'teacher',createdAt:serverTimestamp(),active:true};
+ await assertSucceeds(setDoc(ref(teacher),payload));
+ const score=doc(ref(teacher),'submissions','S1');
+ await assertSucceeds(setDoc(score,{studentId:'S1',submitted:true,score:10,updatedBy:'teacher',updatedAt:serverTimestamp()}));
+ const change={title:'Updated worksheet',maxScore:20,metadataUpdatedBy:'teacher',metadataUpdatedAt:serverTimestamp()};
+ await assertFails(updateDoc(ref(other),{...change,metadataUpdatedBy:'candidate'}));
+ await assertFails(updateDoc(ref(teacher),{...change,maxScore:9}));
+ await assertFails(updateDoc(ref(teacher),{...change,metadataUpdatedBy:'admin'}));
+ await assertFails(updateDoc(ref(teacher),{...change,createdBy:'admin'}));
+ await assertFails(updateDoc(ref(teacher),{...change,maxScore:1001}));
+ await assertFails(updateDoc(ref(teacher),{...change,active:false}));
+ await assertSucceeds(updateDoc(ref(teacher),change));
+ const snapshot=await assertSucceeds(getDoc(ref(admin)));
+ assert.equal(snapshot.data().maxScore,20);assert.equal(snapshot.data().title,'Updated worksheet');
+ assert.equal((await assertSucceeds(getDoc(score))).data().score,10);
+ await assertFails(updateDoc(ref(teacher),{...change,maxScore:19}));
+ await assertFails(updateDoc(doc(teacher,'teachingAssignments',cid,'work','shared-bulk-id'),change));
 });

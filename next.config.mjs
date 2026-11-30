@@ -1,0 +1,21 @@
+const vercelEnvironment = process.env.VERCEL === '1' ? process.env.VERCEL_ENV : undefined;
+const mode = vercelEnvironment === 'preview' ? 'preview'
+  : vercelEnvironment === 'production' ? 'production'
+  : process.env.VERCEL !== '1' && process.env.NODE_ENV === 'development' &&
+      process.env.NEXT_PUBLIC_STUDENT_PORTAL_DEMO_EMULATORS === 'true' ? 'emulator'
+  : 'disabled';
+
+const studentPortalAllowed = mode === 'preview' || mode === 'emulator' ||
+  (mode === 'production' && process.env.STUDENT_PORTAL_PRODUCTION_ENABLED === 'true');
+
+export default {
+  env: {
+    NEXT_PUBLIC_GRADEFLOW_FIREBASE_MODE: mode,
+    NEXT_PUBLIC_STAFF_GRADE_LOOKUP_ENABLED: mode === 'production' &&
+      process.env.STUDENT_STAFF_LOOKUP_PRODUCTION_ENABLED === 'true' ? 'true' : 'false',
+    NEXT_PUBLIC_STUDENT_PORTAL_ENABLED: studentPortalAllowed &&
+      process.env.NEXT_PUBLIC_STUDENT_PORTAL_ENABLED === 'true' ? 'true' : 'false',
+    NEXT_PUBLIC_STUDENT_PORTAL_ADMIN_ENABLED: studentPortalAllowed &&
+      process.env.NEXT_PUBLIC_STUDENT_PORTAL_ADMIN_ENABLED === 'true' ? 'true' : 'false',
+  },
+};
