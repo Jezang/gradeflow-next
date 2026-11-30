@@ -65,7 +65,7 @@ export default function MultiClassAssignment({uid,admin,anchor,rows,ready,blocke
   }catch(e){setMessage(e instanceof Error?e.message:'สร้างงานไม่ได้')}
  }
  const remaining=plan?.targets.filter(t=>!results.some(r=>r.id===t.id&&r.state==='saved'))??[];
- return <details className="panel checking-tools multi-class-panel"><summary>＋ สร้างงานใหม่ (หลายห้อง)</summary>
+ return <div className="multi-class-panel"><h3>สร้างงานใหม่ (หลายห้อง)</h3>
   <p>รายวิชา {String(anchor.data.subjectId)} · ภาคเรียน {String(anchor.data.termId)} · เลือกห้องในชุดการสอนของครูคนเดียวกัน</p>
   {!ready&&<p role="status">กำลังตรวจสอบชุดการสอนจากเซิร์ฟเวอร์ หรือรายการเกินขีดจำกัด</p>}
   <form className="filters multi-class-form" onSubmit={submit}>
@@ -86,5 +86,5 @@ export default function MultiClassAssignment({uid,admin,anchor,rows,ready,blocke
    <button type="button" disabled={blocked} onClick={()=>{if(remaining.length&&!window.confirm('ยังมีรายการที่ไม่เสร็จสิ้น ออกจากคำขอนี้หรือไม่?'))return;setPlan(null);setResults([]);setMessage('');setTitle('');setDue('')}}>เริ่มสร้างงานรายการใหม่</button>
   </div>}
   <small>บันทึกแยกตามห้อง ไม่เปลี่ยนคะแนนเดิม · หากบันทึกบางห้องไม่สำเร็จ ให้ลองใหม่ในคำขอเดิมก่อนออกจากหน้านี้</small>
- </details>
+ </div>
 }

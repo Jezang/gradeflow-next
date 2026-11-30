@@ -10,6 +10,7 @@ import './student-admin.css';
 import MembershipEditor from './membership-editor';
 import EnrollmentEditor from './enrollment-editor';
 import BulkAccounts from './bulk-accounts';
+import GradeCodePanel from './grade-code-panel';
 
 type Access =
   | { state: 'loading' | 'signed-out' | 'forbidden' | 'error' }
@@ -195,6 +196,8 @@ function ManagementForms({ user, admin }: { user: User; admin: boolean }) {
   return (
     <>
       {admin && <StudentLookup user={user} select={setSelectedStudent} />}
+      {admin && process.env.NEXT_PUBLIC_STUDENT_GRADE_CODE_ENABLED === 'true' &&
+        <GradeCodePanel key={'grade-code:'+selectedStudent} user={user} studentId={selectedStudent} />}
       {admin && (
         <section aria-labelledby="student-admin-accounts">
           <h2 id="student-admin-accounts">บัญชีนักเรียน</h2>
@@ -240,8 +243,8 @@ function ManagementForms({ user, admin }: { user: User; admin: boolean }) {
           </fieldset>
         </form>
       </section>
-      {admin && <EnrollmentEditor key={selectedStudent} user={user} selectedStudent={selectedStudent} />}
-      {admin && <MembershipEditor key={selectedStudent} user={user} selectedStudent={selectedStudent} />}
+      {admin && <EnrollmentEditor key={'enrollment:'+selectedStudent} user={user} selectedStudent={selectedStudent} />}
+      {admin && <MembershipEditor key={'membership:'+selectedStudent} user={user} selectedStudent={selectedStudent} />}
       <div aria-live="polite" aria-atomic="true">
         {pending && <p role="status">กำลังดำเนินการ…</p>}
         {notice && <p role={notice.type === 'error' ? 'alert' : 'status'}>{notice.text}</p>}
