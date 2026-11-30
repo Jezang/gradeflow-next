@@ -438,11 +438,6 @@
  .teacher-hub .checking-scope{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0 8px;padding:8px 12px;border-radius:8px;background:var(--sakura-soft);color:var(--garden-ink)}
  .teacher-hub .checking-duplicate-scope{display:block;margin-top:10px}
  .teacher-hub .checking-duplicate-scope select{width:100%;box-sizing:border-box}
- .teacher-hub .checking-work-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
- .teacher-hub .checking-work-tabs button{display:inline-flex;align-items:center;flex-wrap:wrap;gap:8px;min-height:42px;max-width:100%;padding:8px 14px;border-radius:24px;border:1px solid var(--sakura-accent);background:var(--garden-card);color:var(--garden-ink);text-align:left;overflow-wrap:anywhere}
- .teacher-hub .checking-work-tabs button small{font-size:12px;color:inherit;opacity:.85}
- .teacher-hub .checking-work-tabs button[aria-pressed=true]{background:#a91c53;color:#fff;border-color:#a91c53;box-shadow:0 2px 6px #a91c5330}
- .teacher-hub .checking-work-tabs button:focus-visible,.teacher-hub .checking-layout button:focus-visible{outline:2px solid var(--sakura-accent);outline-offset:3px}
  .teacher-hub .checking-metrics{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}
  .teacher-hub [data-score-state=total]{--check-fg:#374151;--check-bg:#f3f4f6;--check-border:#d1d5db}
  .teacher-hub [data-score-state=graded]{--check-fg:#08734d;--check-bg:#e2f6eb;--check-border:#99d7b8}
@@ -463,7 +458,7 @@
  .teacher-hub .checking-scan-tools{margin:10px 0;box-shadow:none}
  .teacher-hub .checking-scan-tools .scanner-station{margin:0}
  @media(max-width:1150px){.teacher-hub .checking-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}}
- @media(max-width:430px){.teacher-hub .checking-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.teacher-hub .checking-metric{min-height:80px}.teacher-hub .checking-work-tabs button{border-radius:14px}}
+ @media(max-width:430px){.teacher-hub .checking-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.teacher-hub .checking-metric{min-height:80px}}
 }
 
 /* Hybrid checking view: presentation only; leave score/QR transaction paths unchanged. */
