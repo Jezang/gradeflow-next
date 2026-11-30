@@ -12,8 +12,11 @@ function json(body: object, status = 200) {
 
 function accessKey() {
   const raw = process.env.STUDENT_GRADE_CODE_HMAC_KEY;
-  if (!studentServerEnabled() || process.env.STUDENT_GRADE_CODE_ENABLED !== 'true' ||
-    !raw || !/^[a-fA-F0-9]{64}$/.test(raw)) return null;
+  if (!studentServerEnabled() || process.env.STUDENT_GRADE_CODE_ENABLED !== 'true') return null;
+  if (!raw || !/^[a-fA-F0-9]{64}$/.test(raw)) {
+    console.warn('Student grade code service: key missing or invalid');
+    return null;
+  }
   return Buffer.from(raw, 'hex');
 }
 
@@ -29,6 +32,7 @@ export async function POST(request: Request) {
     if (result === 'limited') return json({error: 'Try again later'}, 429);
     return result ? json(result) : json({error: 'Unavailable'}, 403);
   } catch {
+    console.warn('Student grade code service: backend operation failed');
     return json({error: 'Unavailable'}, 503);
   }
 }
@@ -61,6 +65,7 @@ export async function PUT(request: Request) {
     const result = await manageGradeCode(db, body.studentId, body.action === 'issue', key, window);
     return json(result ?? {revoked: true});
   } catch {
+    console.warn('Student grade code service: backend operation failed');
     return json({error: 'Unavailable'}, 503);
   }
 }
