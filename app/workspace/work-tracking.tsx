@@ -20,7 +20,7 @@ export function useAttendance(course:string,work:string):AttendanceSnapshot{
  },[course,work,key]);
  return state.key===key?state:{key,ready:false,values:{},error:false};
 }
-type Person={id:string;name:string;submitted:boolean;legacy?:unknown};
+type Person={id:string;name:string;no?:number;submitted:boolean;legacy?:unknown};
 export default function WorkTracking({uid,course,work,deadline,revision,people,attendance,ready,blocked}:{uid:string;course:string;work:string;deadline:number|null;revision:number|null;people:Person[];attendance:Record<string,Attendance>;ready:boolean;blocked:boolean}){
  const [due,setDue]=useState(bangkokInput(deadline)),[editDue,setEditDue]=useState(bangkokInput(revision)),[student,setStudent]=useState(''),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
  const baseline=useRef({deadline,revision});const lock=useRef(false);
@@ -43,7 +43,7 @@ export default function WorkTracking({uid,course,work,deadline,revision,people,a
  <p>เวลาประเทศไทย · {deadlineLabels[deadlineState(false,deadline,revision,Date.now())]} · ครูยังรับงานและแก้คะแนนหลังวันกำหนดได้ตามปกติ</p>
  <form className="filters" onSubmit={save}><label>วันส่งงาน<input type="datetime-local" value={due} onChange={e=>setDue(e.target.value)} disabled={busy||blocked}/></label><label>วันหมดเขตแก้งาน<input type="datetime-local" value={editDue} onChange={e=>setEditDue(e.target.value)} disabled={busy||blocked}/></label><button className="primary" disabled={busy||blocked}>บันทึกกำหนดส่ง</button></form>
  <p>บันทึกลา/ขาดเฉพาะงานนี้ ไม่เปลี่ยนคะแนน และถ้านักเรียนส่งงานแล้ว สถานะส่งจะมีความสำคัญกว่า</p>
- <label>นักเรียน<select value={student} disabled={!ready||busy||blocked} onChange={e=>setStudent(e.target.value)}><option value="">เลือกนักเรียนที่ยังไม่ส่ง</option>{people.filter(p=>!p.submitted).map(p=><option key={p.id} value={p.id}>{p.name} · {attendanceLabels[attendanceFor(false,attendance[p.id],p.legacy)??'missing']}</option>)}</select></label>
+ <label>นักเรียน<select value={student} disabled={!ready||busy||blocked} onChange={e=>setStudent(e.target.value)}><option value="">เลือกนักเรียนที่ยังไม่ส่ง</option>{people.filter(p=>!p.submitted).map(p=><option key={p.id} value={p.id}>เลขที่ {p.no??'—'} · {p.name} · {attendanceLabels[attendanceFor(false,attendance[p.id],p.legacy)??'missing']}</option>)}</select></label>
  <div className="filters">{(['leave','absent','missing'] as const).map(s=><button type="button" key={s} disabled={!ready||!student||busy||blocked||!people.some(p=>p.id===student&&!p.submitted)} onClick={()=>void mark(s)}>{attendanceLabels[s]}</button>)}</div>
  {!ready&&<p>ยังยืนยันสถานะจากเซิร์ฟเวอร์ไม่ได้</p>}<p role="status">{message}</p></details>;
 }
