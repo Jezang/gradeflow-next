@@ -188,5 +188,12 @@ test('multi-class work IDs are isolated by course and retain existing scores and
  await assertFails(setDoc(work(teacher,ids[0]),payload));
  const one=await assertSucceeds(getDoc(sub(admin,ids[0]))),two=await assertSucceeds(getDoc(sub(admin,ids[1])));
  assert.equal(one.data().score,0);assert.equal(two.exists(),false);
+ const revised=Timestamp.fromMillis(Date.UTC(2026,11,6,9));
+ for(const id of ids.slice(0,2))await assertSucceeds(updateDoc(work(teacher,id),{deadline:revised,revisionDeadline:null,deadlineUpdatedBy:'teacher',deadlineUpdatedAt:serverTimestamp()}));
+ assert.equal((await assertSucceeds(getDoc(sub(admin,ids[0])))).data().score,0);
+ assert.equal((await assertSucceeds(getDoc(work(admin,ids[1])))).data().deadline.toMillis(),revised.toMillis());
+ await assertFails(updateDoc(work(teacher,ids[0]),{maxScore:1}));
+ await assertFails(updateDoc(work(teacher,ids[0]),{title:'Renamed'}));
+
  const other=await assertSucceeds(getDoc(work(admin,ids[2])));assert.equal(other.exists(),false);
 });
