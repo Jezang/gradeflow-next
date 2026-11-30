@@ -14,7 +14,7 @@ export default function ClassroomNumberEditor({uid,courseId,room,term,roster,num
  const [draft,setDraft]=useState<Record<string,string>>({}),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
  const lock=useRef(false);
  const current=new Map(numbers.map(r=>[r.id,r.no]));
- const rows=roster.map(r=>({...r,raw:draft[r.id]??String(current.get(r.id)??'')}));
+ const rows=roster.map(r=>({...r,raw:Object.hasOwn(draft,r.id)?draft[r.id]:String(current.get(r.id)??'')}));
  const changes=Object.entries(draft).map(([id,raw])=>({id,no:/^\d{1,3}$/.test(raw.trim())?Number(raw):NaN}));
  const parsed=parseClassroomNumbers(changes);
  async function load(file:File){if(lock.current)return;lock.current=true;setBusy(true);try{if(file.size>2*1024*1024)throw Error('ไฟล์ใหญ่เกิน 2 MB');let data:unknown[][];if(file.name.toLowerCase().endsWith('.csv'))data=parseCsv(await file.text());else if(file.name.toLowerCase().endsWith('.xlsx')){const {Workbook}=await import('exceljs');const wb=new Workbook();await wb.xlsx.load(await file.arrayBuffer());const sh=wb.worksheets[0];if(!sh||wb.worksheets.length!==1||sh.rowCount>501||sh.columnCount!==2)throw Error('ใช้แผ่นงานเดียว สองคอลัมน์ id,no');data=Array.from({length:sh.rowCount},(_,i)=>[sh.getRow(i+1).getCell(1).value,sh.getRow(i+1).getCell(2).value])}else throw Error('รองรับ XLSX / CSV');const imported=parseNumberSheet(data);if(!imported||imported.some(r=>!roster.some(s=>s.id===r.id)))throw Error('ตรวจหัวตาราง id,no รหัสนักเรียนแบบข้อความ เลขที่ซ้ำ และรายชื่อในห้อง');setDraft(Object.fromEntries(imported.map(r=>[r.id,String(r.no)])));setMessage('นำเข้าตัวอย่างแล้ว ตรวจสอบก่อนบันทึก')}catch(e){setMessage(e instanceof Error?e.message:'อ่านไฟล์ไม่ได้')}finally{lock.current=false;setBusy(false)}}
