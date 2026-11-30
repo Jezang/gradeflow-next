@@ -1,10 +1,11 @@
 'use client';
 
-import {useEffect, useState, type FormEvent} from 'react';
+import {useEffect, useState, useRef, type FormEvent} from 'react';
 import {onIdTokenChanged, type User} from 'firebase/auth';
 import {firebaseServices} from '../../lib/firebase';
 import Link from 'next/link';
 import ViewingWindowNotice from './viewing-window-notice';
+import PersonalLinkPanel from './personal-link-panel';
 import '../student-preview/student-preview.css';
 import './student.css';
 import {SakuraGrowth} from '../components/sakura-growth';
@@ -52,7 +53,7 @@ function errorMessage(error: unknown, staff = false) {
   return 'โหลดข้อมูลไม่ได้ กรุณาลองอีกครั้ง';
 }
 
-export default function ScoreLookupPage({audience}:{audience:'student'|'staff'|'demo'|'verified'}) {
+export default function ScoreLookupPage({audience}:{audience:'student'|'staff'|'demo'|'verified'|'link'}) {
   const staffMode=audience==='staff';
   const [staff,setStaff] = useState<User|null>(null);
   const [checking,setChecking] = useState(staffMode&&staffEnabled);
@@ -62,12 +63,21 @@ export default function ScoreLookupPage({audience}:{audience:'student'|'staff'|'
       return onIdTokenChanged(firebaseServices().auth,user=>{setStaff(user);setChecking(false)},()=>{setStaff(null);setChecking(false)});
     } catch {setStaff(null);setChecking(false);}
   },[staffMode]);
-  if (!staffMode) return demoEnabled && audience==='verified' ? <VerifiedScoreLookup/> : demoEnabled ? <ScoreLookup/> :
-    <main className="student-preview student-portal hybrid-student" data-theme="sakura"><header><h1>🌸 คะแนนของฉัน</h1><p>Sakura Student Portal · โรงเรียนสามพรานวิทยา</p></header><section><h2>ตรวจสอบคะแนนและการส่งงาน</h2><p>ตรวจสอบช่วงเวลาเผยแพร่ได้โดยไม่ต้องเข้าสู่ระบบ</p><p>คะแนนรายบุคคลยังไม่เปิดให้ดูจากเลขนักเรียนอย่างเดียว โปรดติดต่อคุณครูสำหรับผลคะแนนจริง</p><Link href="/student-preview">ดูตัวอย่างหน้าคะแนน (ข้อมูลสมมติ)</Link></section>{process.env.NEXT_PUBLIC_STUDENT_VIEWING_WINDOW_ENABLED==='true'&&<ViewingWindowNotice/>}<TeacherContact/><Link href="/">กลับหน้าหลัก</Link></main>;
+  if (!staffMode) return demoEnabled && audience==='link' ? <PersonalLinkLookup/> : demoEnabled && audience==='verified' ? <VerifiedScoreLookup/> : demoEnabled ? <ScoreLookup/> :
+    <main className="student-preview student-portal hybrid-student student-landing" data-theme="sakura"><header><h1>🌸 คะแนนของฉัน</h1><p>Sakura Student Portal · โรงเรียนสามพรานวิทยา</p></header>{process.env.NEXT_PUBLIC_STUDENT_VIEWING_WINDOW_ENABLED==='true'&&<ViewingWindowNotice/>}<section><h2>ตรวจคะแนนและการส่งงาน</h2><p>การดูคะแนนรายบุคคลยังไม่เปิดให้บริการ กรุณาติดต่อคุณครู</p><Link className="student-landing-link" href="/student-preview">ตัวอย่างหน้าคะแนน</Link></section><TeacherContact/><Link className="student-landing-back" href="/">กลับหน้าหลัก</Link></main>;
   if (!staffEnabled) return <main className="student-preview"><section><h1>ตรวจสอบคะแนนนักเรียน — เจ้าหน้าที่</h1><p>ยังไม่เปิดบริการสำหรับเจ้าหน้าที่</p><Link href="/workspace">กลับพื้นที่ทำงาน</Link></section></main>;
   return checking ? <main className="student-preview"><LoadingPreview label="กำลังตรวจสอบบัญชีผู้ดูแล…"/></main> : staff
     ? <ScoreLookup key={staff.uid} staff={staff}/>
     : <main className="student-preview"><section><h1>ตรวจสอบคะแนนนักเรียน — เจ้าหน้าที่</h1><Link href="/login/teacher">เข้าสู่ระบบด้วยบัญชีเจ้าหน้าที่เดิม</Link><p>หลังเข้าสู่ระบบ ให้กลับมาที่หน้านี้</p><Link href="/student">หน้าสำหรับนักเรียน</Link></section><TeacherContact/></main>;
+}
+
+function PersonalLinkLookup(){
+ const [token,setToken]=useState(''),[terms,setTerms]=useState<Term[]>([]),[term,setTerm]=useState(''),[result,setResult]=useState<Result|null>(null),[message,setMessage]=useState('กำลังตรวจสอบลิงก์…'),[expiresAt,setExpiresAt]=useState(0);
+ const captured=useRef(false);useEffect(()=>{if(captured.current)return;captured.current=true;const value=window.location.hash.slice(1);window.history.replaceState(null,'',window.location.pathname);if(/^[a-f0-9]{64}$/.test(value))setToken(value);else setMessage('กรุณาเปิดลิงก์ส่วนตัวที่ได้รับจากครู')},[]);
+ useEffect(()=>{if(!token)return;const c=new AbortController();const run=async()=>{try{const r=await fetch('/api/student/personal-link',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token}),cache:'no-store',signal:c.signal});if(!r.ok)throw Error();const data=await r.json();if(c.signal.aborted)return;setTerms(data.terms);setTerm(data.terms[0]?.id??'');setExpiresAt(data.expiresAt);setMessage(data.terms.length?'':'ยังไม่มีภาคเรียน')}catch{if(!c.signal.aborted){setToken('');setMessage('ลิงก์ไม่สามารถใช้งานได้ หรือหมดช่วงเวลาเผยแพร่')}}};void run();return()=>c.abort()},[token]);
+ useEffect(()=>{if(!token||!term)return;const c=new AbortController();let busy=false;setResult(null);const load=async()=>{if(busy||c.signal.aborted)return;busy=true;try{const r=await fetch('/api/student/personal-link',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token,termId:term}),cache:'no-store',signal:c.signal});if(!r.ok)throw Error();const data=await r.json();if(!c.signal.aborted){setResult(data);setExpiresAt(data.expiresAt);setMessage('')}}catch{if(!c.signal.aborted){setResult(null);setToken('');setMessage('หมดสิทธิ์ดูคะแนน กรุณาติดต่อครู')}}finally{busy=false}};void load();const timer=window.setInterval(load,15000);return()=>{c.abort();window.clearInterval(timer)}},[token,term]);
+ useEffect(()=>{if(!token)return;const clear=()=>{setToken('');setResult(null);setTerms([]);setMessage('ปิดหน้าคะแนนแล้ว กรุณาเปิดลิงก์จากครูอีกครั้ง')};const hide=()=>{if(document.visibilityState==='hidden')clear()};const timer=expiresAt?window.setTimeout(clear,Math.max(0,expiresAt-Date.now())):undefined;document.addEventListener('visibilitychange',hide);window.addEventListener('pagehide',clear);return()=>{window.clearTimeout(timer);document.removeEventListener('visibilitychange',hide);window.removeEventListener('pagehide',clear)}},[token,expiresAt]);
+ return <main className="student-preview student-portal hybrid-student" data-theme="sakura"><header><h1>🌸 คะแนนของฉัน</h1><p>Sakura Student Portal · Staging</p></header>{token&&terms.length>0&&<section><label>ภาคเรียน<select value={term} onChange={e=>setTerm(e.target.value)}>{terms.map(t=><option key={t.id} value={t.id}>{t.label}</option>)}</select></label><button type="button" onClick={()=>{setToken('');setResult(null);setTerms([]);setMessage('ปิดหน้าคะแนนแล้ว')}}>ปิดหน้าคะแนน</button></section>}{token&&result&&<><SakuraGrowth submitted={result.works.filter(w=>w.submitted).length} total={result.works.length}/><section><h2>คะแนนสะสม</h2><strong>{result.summary.points} / {result.summary.possible}</strong></section><SubjectOverview works={result.works}/><section><h2>งานของฉัน</h2><WorkGroup label="ยังไม่ส่ง" works={result.works.filter(w=>!w.submitted)}/><WorkGroup label="ส่งแล้วรอตรวจ" works={result.works.filter(w=>w.submitted&&w.score===null)}/><WorkGroup label="ตรวจแล้ว" works={result.works.filter(w=>w.submitted&&w.score!==null)}/></section></>}{message&&<section><p role="status">{message}</p></section>}<TeacherContact/><Link href="/student">กลับหน้าหลัก</Link></main>
 }
 
 function VerifiedScoreLookup(){
@@ -211,6 +221,7 @@ function ScoreLookup({staff, privateScore = false}: {staff?:User; privateScore?:
             </label> : <p>ยังไม่มีข้อมูลภาคเรียน</p>}
             <button className="score-close" type="button" disabled={busy} onClick={close}>ปิดหน้าคะแนน</button>
           </section>
+          {staff&&demoEnabled&&<PersonalLinkPanel key={code} staff={staff} studentNumber={code}/>}
           {result && <>
             <SakuraGrowth submitted={result.works.filter(w=>w.submitted).length} total={result.works.length}>
               <SubmissionHistory works={result.works}/>

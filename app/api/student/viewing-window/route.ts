@@ -1,3 +1,4 @@
+import {randomBytes} from 'node:crypto';
 import {staffGradeAdminServices} from '../../../../lib/student-admin-sdk';
 import {staffGradeLookupEnabled} from '../../../../lib/student-staff-results';
 import {authorizeStudentAdmin} from '../../../../lib/student-admin-authorization';
@@ -22,7 +23,7 @@ export async function PUT(request:Request){
   const applied=await db.runTransaction(async tx=>{
    const profile=await tx.get(db.doc('profiles/'+uid));
    if(profile.get('active')!==true||!['admin','super_admin'].includes(profile.get('role')))return false;
-   tx.set(db.doc(viewingWindowPath),{...(window??{opensAt:null,closesAt:null}),updatedBy:uid,updatedAt:new Date()});return true;
+   tx.set(db.doc(viewingWindowPath),{...(window??{opensAt:null,closesAt:null}),version:randomBytes(16).toString('hex'),updatedBy:uid,updatedAt:new Date()});return true;
   });
   return applied?json(viewingWindowStatus(window,Date.now())):json({error:'Forbidden'},403);
  }catch{return json({error:'Unavailable'},503);}
