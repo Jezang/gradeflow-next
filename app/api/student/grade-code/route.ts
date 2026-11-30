@@ -12,7 +12,8 @@ function json(body: object, status = 200) {
 
 function accessKey() {
   const raw = process.env.STUDENT_GRADE_CODE_HMAC_KEY;
-  if (!studentServerEnabled() || process.env.STUDENT_GRADE_CODE_ENABLED !== 'true') return null;
+  if (process.env.NEXT_PUBLIC_STUDENT_GRADE_CODE_ENABLED !== 'true' ||
+      !studentServerEnabled() || process.env.STUDENT_GRADE_CODE_ENABLED !== 'true') return null;
   if (!raw || !/^[a-fA-F0-9]{64}$/.test(raw)) {
     console.warn('Student grade code service: key missing or invalid');
     return null;
