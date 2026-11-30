@@ -197,3 +197,25 @@ test('multi-class work IDs are isolated by course and retain existing scores and
 
  const other=await assertSucceeds(getDoc(work(admin,ids[2])));assert.equal(other.exists(),false);
 });
+
+test('group metadata updates are scoped, audited, nondecreasing and preserve scores',async()=>{
+ const teacher=db('teacher'),admin=db('admin'),other=db('candidate'),cid='bulk-test-1',wid='multi_AbCdEf0123456789GhIj';
+ const ref=d=>doc(d,'teachingAssignments',cid,'work',wid);
+ const payload={title:'Group worksheet',maxScore:10,createdBy:'teacher',createdAt:serverTimestamp(),active:true};
+ await assertSucceeds(setDoc(ref(teacher),payload));
+ const score=doc(ref(teacher),'submissions','S1');
+ await assertSucceeds(setDoc(score,{studentId:'S1',submitted:true,score:10,updatedBy:'teacher',updatedAt:serverTimestamp()}));
+ const change={title:'Updated worksheet',maxScore:20,metadataUpdatedBy:'teacher',metadataUpdatedAt:serverTimestamp()};
+ await assertFails(updateDoc(ref(other),{...change,metadataUpdatedBy:'candidate'}));
+ await assertFails(updateDoc(ref(teacher),{...change,maxScore:9}));
+ await assertFails(updateDoc(ref(teacher),{...change,metadataUpdatedBy:'admin'}));
+ await assertFails(updateDoc(ref(teacher),{...change,createdBy:'admin'}));
+ await assertFails(updateDoc(ref(teacher),{...change,maxScore:1001}));
+ await assertFails(updateDoc(ref(teacher),{...change,active:false}));
+ await assertSucceeds(updateDoc(ref(teacher),change));
+ const snapshot=await assertSucceeds(getDoc(ref(admin)));
+ assert.equal(snapshot.data().maxScore,20);assert.equal(snapshot.data().title,'Updated worksheet');
+ assert.equal((await assertSucceeds(getDoc(score))).data().score,10);
+ await assertFails(updateDoc(ref(teacher),{...change,maxScore:19}));
+ await assertFails(updateDoc(doc(teacher,'teachingAssignments',cid,'work','shared-bulk-id'),change));
+});
