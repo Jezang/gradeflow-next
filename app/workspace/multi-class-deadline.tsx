@@ -144,18 +144,28 @@ export default function MultiClassDeadline({uid,admin,anchor,rows,work,ready,blo
       const course=doc(db,'teachingAssignments',id),ref=doc(course,'work',work.id);
       await runTransaction(db,async tx=>{
        const c=await tx.get(course),w=await tx.get(ref),data=w.data();
-       if(!c.exists()||!sameCourseScope(c.data(),target,uid,admin)||!data||!sameAssignmentGroup(work.id,work.data,data))throw Error();
-       if(data.title!==item.title||data.maxScore!==item.maxScore)throw Error();
+       if(!c.exists()||!sameCourseScope(c.data(),target,uid,admin)||!data||!sameAssignmentGroup(work.id,work.data,data))throw Error('metadata-scope-changed');
+       if(data.title!==item.title||data.maxScore!==item.maxScore)throw Error('metadata-stale');
        if(draft.title===item.title&&draft.maxScore===item.maxScore)return;
        tx.update(ref,{...draft,metadataUpdatedBy:uid,metadataUpdatedAt:serverTimestamp()});
       });
       count++;const synced=await syncStudentWork(uid,id,work.id);if(!synced)syncFailed++;
       return {id,room,message:synced?'บันทึกชื่อและคะแนนเต็มแล้ว':'บันทึกแล้ว แต่ซิงก์ระบบนักเรียนไม่สำเร็จ'};
-     }catch{return {id,room,message:'ไม่ได้บันทึก · ข้อมูลเปลี่ยนแล้ว หรือ Rules ยังไม่รองรับ'};}
+     }catch(error){
+      const code=typeof error==='object'&&error!==null&&'code' in error?String(error.code):'';
+      const reason=error instanceof Error?error.message:'';
+      const message=code==='permission-denied'||code==='firestore/permission-denied'?'สิทธิ์ถูกปฏิเสธ · ตรวจสอบ Firestore Rules และสิทธิ์ครู':
+       reason==='metadata-scope-changed'?'ชุดการสอนหรืองานเปลี่ยนแล้ว · กรุณาโหลดใหม่':
+       reason==='metadata-stale'?'ชื่อหรือคะแนนเต็มเปลี่ยนแล้ว · กรุณาโหลดใหม่':
+       code==='unavailable'||code==='firestore/unavailable'?'เชื่อมต่อฐานข้อมูลไม่ได้ · กรุณาลองใหม่':
+       code==='aborted'||code==='firestore/aborted'?'มีการแก้ไขพร้อมกัน · กรุณาโหลดใหม่':
+       'ไม่ได้บันทึก · กรุณาโหลดใหม่และลองอีกครั้ง';
+      return {id,room,message};
+     }
     }));
     setResults(old=>[...old,...result]);
    }
-   setMessage('บันทึกชื่อและคะแนนเต็มสำเร็จ '+count+'/'+selected.length+' ห้อง'+(count!==selected.length?' · ตรวจสอบ Rules และโหลดใหม่ก่อนลองอีกครั้ง':'')+(syncFailed?' · ซิงก์ไม่สำเร็จ '+syncFailed+' ห้อง':''));
+   setMessage('บันทึกชื่อและคะแนนเต็มสำเร็จ '+count+'/'+selected.length+' ห้อง'+(count!==selected.length?' · ดูสาเหตุรายห้องด้านล่างก่อนลองอีกครั้ง':'')+(syncFailed?' · ซิงก์ไม่สำเร็จ '+syncFailed+' ห้อง':''));
   }catch{setMessage('เกิดข้อผิดพลาด กรุณาโหลดผลล่าสุดก่อนลองใหม่')}finally{setLoaded(false);lock.current=false;setBusy(false);setParentBusy(false)}
  }
  return <div className="multi-class-panel">
