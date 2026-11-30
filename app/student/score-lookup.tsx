@@ -1,6 +1,6 @@
 'use client';
 
-import {useEffect, useState, type FormEvent} from 'react';
+import {useEffect, useState, useRef, type FormEvent} from 'react';
 import {onIdTokenChanged, type User} from 'firebase/auth';
 import {firebaseServices} from '../../lib/firebase';
 import Link from 'next/link';
@@ -73,7 +73,7 @@ export default function ScoreLookupPage({audience}:{audience:'student'|'staff'|'
 
 function PersonalLinkLookup(){
  const [token,setToken]=useState(''),[terms,setTerms]=useState<Term[]>([]),[term,setTerm]=useState(''),[result,setResult]=useState<Result|null>(null),[message,setMessage]=useState('กำลังตรวจสอบลิงก์…'),[expiresAt,setExpiresAt]=useState(0);
- useEffect(()=>{const value=window.location.hash.slice(1);window.history.replaceState(null,'',window.location.pathname);if(/^[a-f0-9]{64}$/.test(value))setToken(value);else setMessage('กรุณาเปิดลิงก์ส่วนตัวที่ได้รับจากครู')},[]);
+ const captured=useRef(false);useEffect(()=>{if(captured.current)return;captured.current=true;const value=window.location.hash.slice(1);window.history.replaceState(null,'',window.location.pathname);if(/^[a-f0-9]{64}$/.test(value))setToken(value);else setMessage('กรุณาเปิดลิงก์ส่วนตัวที่ได้รับจากครู')},[]);
  useEffect(()=>{if(!token)return;const c=new AbortController();const run=async()=>{try{const r=await fetch('/api/student/personal-link',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token}),cache:'no-store',signal:c.signal});if(!r.ok)throw Error();const data=await r.json();if(c.signal.aborted)return;setTerms(data.terms);setTerm(data.terms[0]?.id??'');setExpiresAt(data.expiresAt);setMessage(data.terms.length?'':'ยังไม่มีภาคเรียน')}catch{if(!c.signal.aborted){setToken('');setMessage('ลิงก์ไม่สามารถใช้งานได้ หรือหมดช่วงเวลาเผยแพร่')}}};void run();return()=>c.abort()},[token]);
  useEffect(()=>{if(!token||!term)return;const c=new AbortController();let busy=false;setResult(null);const load=async()=>{if(busy||c.signal.aborted)return;busy=true;try{const r=await fetch('/api/student/personal-link',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token,termId:term}),cache:'no-store',signal:c.signal});if(!r.ok)throw Error();const data=await r.json();if(!c.signal.aborted){setResult(data);setExpiresAt(data.expiresAt);setMessage('')}}catch{if(!c.signal.aborted){setResult(null);setToken('');setMessage('หมดสิทธิ์ดูคะแนน กรุณาติดต่อครู')}}finally{busy=false}};void load();const timer=window.setInterval(load,15000);return()=>{c.abort();window.clearInterval(timer)}},[token,term]);
  useEffect(()=>{if(!token)return;const clear=()=>{setToken('');setResult(null);setTerms([]);setMessage('ปิดหน้าคะแนนแล้ว กรุณาเปิดลิงก์จากครูอีกครั้ง')};const hide=()=>{if(document.visibilityState==='hidden')clear()};const timer=expiresAt?window.setTimeout(clear,Math.max(0,expiresAt-Date.now())):undefined;document.addEventListener('visibilitychange',hide);window.addEventListener('pagehide',clear);return()=>{window.clearTimeout(timer);document.removeEventListener('visibilitychange',hide);window.removeEventListener('pagehide',clear)}},[token,expiresAt]);
