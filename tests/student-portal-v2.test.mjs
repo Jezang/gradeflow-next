@@ -167,3 +167,23 @@ test('original result timestamp excludes imports, later edits and missing dates'
   assert.equal(row({...result,...update}).recordedAt,undefined);
  }
 });
+
+test('multi-class creation is limited to active unambiguous rooms for one subject, term and teacher',async()=>{
+ const {assignmentTargets,assignmentDraft,validateAssignmentSelection,matchesCreatedAssignment}=await import('../lib/multi-class-assignment.ts');
+ const row=(id,roomId,patch={})=>({id,data:{active:true,teacherUid:'teacher',subjectId:'ENG',termId:'T1',roomId,...patch}});
+ const anchor=row('c1','R1');
+ const rows=[anchor,row('c2','R2'),row('c3','R3'),row('c3b','R3'),row('c4','R4',{termId:'T2'}),row('c5','R5',{teacherUid:'other'}),row('c6','R6',{subjectId:'MATH'}),row('c7','R7',{active:false})];
+ const targets=assignmentTargets(rows,anchor,'teacher',false);
+ assert.deepEqual(targets.map(t=>t.id),['c1','c2']);
+ assert.deepEqual(assignmentTargets(rows,anchor,'other',false),[]);
+ assert.deepEqual(assignmentTargets(rows,anchor,'admin',true).map(t=>t.id),['c1','c2']);
+ assert.deepEqual(validateAssignmentSelection(['c2','c1'],targets).map(t=>t.id),['c2','c1']);
+ for(const ids of [[],['c1','c1'],['c5'],['c3']])assert.throws(()=>validateAssignmentSelection(ids,targets));
+ const draft=assignmentDraft('  Worksheet 1  ','10');
+ assert.deepEqual(draft,{title:'Worksheet 1',maxScore:10});
+ for(const args of [['','10'],['X','0'],['X','1001'],['X','NaN'],['X','']])assert.throws(()=>assignmentDraft(...args));
+ assert.equal(matchesCreatedAssignment({...draft,active:true,createdBy:'teacher'},draft,'teacher'),true);
+ assert.equal(matchesCreatedAssignment({...draft,active:true,createdBy:'teacher',maxScore:11},draft,'teacher'),false);
+ assert.equal(matchesCreatedAssignment({...draft,active:false,createdBy:'teacher'},draft,'teacher'),false);
+ assert.equal(matchesCreatedAssignment({...draft,active:true,createdBy:'other'},draft,'teacher'),false);
+});
