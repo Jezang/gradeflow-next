@@ -3,7 +3,7 @@ import {useRef,useState} from 'react';
 import Link from 'next/link';
 
 const studentUrl='https://gradeflow-next.vercel.app/student';
-export default function StudentLink(){
+export default function StudentLink({admin=false}:{admin?:boolean}){
  const field=useRef<HTMLInputElement>(null);
  const [status,setStatus]=useState('');
  async function copy(){
@@ -25,6 +25,7 @@ export default function StudentLink(){
    <a href={studentUrl} target="_blank" rel="noopener noreferrer">เปิดหน้าดูคะแนน ↗</a>
   </div>
   {process.env.NEXT_PUBLIC_STUDENT_SCHOOL_GOOGLE_ENABLED!=='true'&&process.env.NEXT_PUBLIC_STUDENT_PERSONAL_LINK_ENABLED==='true'&&<p><Link href="/staff/student-scores">สร้างลิงก์ดูคะแนนส่วนตัว (ผู้ดูแล)</Link></p>}
+  {admin&&<p><Link href="/staff/student-preview">🌸 ทดลองมุมมองนักเรียน</Link></p>}
   <small role="status" aria-live="polite">{status}</small>
  </section>;
 }
