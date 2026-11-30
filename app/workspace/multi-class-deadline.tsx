@@ -88,7 +88,7 @@ export default function MultiClassDeadline({uid,admin,anchor,rows,work,ready,blo
    setArchivePreview(results);setMessage('ตรวจสอบแล้ว '+results.filter(x=>x.total!==null).length+'/'+selected.length+' ห้อง · เป็นข้อมูล ณ เวลาตรวจสอบ ไม่ได้เก็บถาวร');
   }catch{setMessage('ตรวจสอบผลกระทบไม่สำเร็จ')}finally{lock.current=false;setPreviewBusy(false);setParentBusy(false)}
  }
- const metadataEditingEnabled=process.env.NEXT_PUBLIC_GRADEFLOW_FIREBASE_MODE!=='production';
+ const metadataEditingEnabled=process.env.NEXT_PUBLIC_MULTI_CLASS_METADATA_ENABLED==='true';
  async function saveMetadata(){
   if(!metadataEditingEnabled||lock.current||disabled||!loaded||!chosen.length)return;
   const selected=items.filter(x=>chosen.includes(x.target.id));
