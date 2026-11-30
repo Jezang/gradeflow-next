@@ -1,7 +1,6 @@
 import {staffGradeAdminServices} from '../../../../lib/student-admin-sdk';
 import {personalScoreLinksEnabled} from '../../../../lib/student-personal-link-policy';
 import {changePersonalLink,readPersonalLink,validPersonalLink} from '../../../../lib/student-personal-link';
-import {authorizeStudentAdmin} from '../../../../lib/student-admin-authorization';
 import {validStudentProjectionId} from '../../../../lib/student-projection-document';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
@@ -17,7 +16,7 @@ export async function PUT(request:Request){
  const bearer=request.headers.get('authorization')?.match(/^Bearer ([^\s]+)$/i)?.[1];if(!bearer)return json({error:'Forbidden'},403);
  const input=await body(request);
  if(typeof input?.studentNumber!=='string'||! /^[0-9]{1,32}$/.test(input.studentNumber)||(input.action!=='issue'&&input.action!=='revoke'))return json({error:'Invalid request'},400);
- try{const {auth,db}=staffGradeAdminServices();const uid=await authorizeStudentAdmin(auth,bearer);if(!uid)return json({error:'Forbidden'},403);const result=await changePersonalLink(db,uid,input.studentNumber,input.action);return result?json(result):json({error:'Unavailable'},403)}catch{return json({error:'Unavailable'},503)}
+ try{const {auth,db}=staffGradeAdminServices();const uid=(await auth.verifyIdToken(bearer,true).catch(()=>null))?.uid;if(!uid)return json({error:'Forbidden'},403);const result=await changePersonalLink(db,uid,input.studentNumber,input.action);return result?json(result):json({error:'Unavailable'},403)}catch{return json({error:'Unavailable'},503)}
 }
 export async function POST(request:Request){
  if(!enabled())return json({error:'Unavailable'},503);

@@ -1,0 +1,23 @@
+import {after,test} from 'node:test';
+import assert from 'node:assert/strict';
+import {deleteApp,initializeApp} from 'firebase-admin/app';
+import {getFirestore} from 'firebase-admin/firestore';
+import {issueClassroomPersonalLinks,listPersonalLinkCourses} from '../lib/student-personal-link-batch.ts';
+import {readPersonalLink} from '../lib/student-personal-link.ts';
+assert.match(process.env.FIRESTORE_EMULATOR_HOST??'',/^(127\.0\.0\.1|localhost):\d+$/);
+const app=initializeApp({projectId:'demo-gradeflow'},'batch-personal');const db=getFirestore(app);after(()=>deleteApp(app));
+test('admin issues only active course roster links in one transaction; new batch invalidates old links',async()=>{
+ const start=Date.now(),expiry=start+60000;const batch=db.batch();
+ for(const [path,data] of Object.entries({'profiles/admin':{active:true,role:'admin'},'profiles/teacher':{active:true,role:'teacher'},'portalConfig/student':{enabled:true},'portalConfig/studentScoreWindow':{opensAt:start-1000,closesAt:expiry},'teachingAssignments/c':{active:true,roomId:'r',termId:'t',subjectId:'s'},'teachingAssignments/c/roster/a':{active:true,studentId:'a'},'teachingAssignments/c/roster/b':{active:true,studentId:'b'},'teachingAssignments/c/roster/c':{active:false,studentId:'c'},'students/a':{active:true,code:'001'},'students/b':{active:true,code:'002'},'students/c':{active:true,code:'003'},'terms/t':{name:'Synthetic term'}}))batch.set(db.doc(path),data);
+ await batch.commit();
+ assert.equal(await listPersonalLinkCourses(db,'teacher'),null);assert.equal(await issueClassroomPersonalLinks(db,'teacher','c'),null);
+ assert.deepEqual(await listPersonalLinkCourses(db,'admin'),[{id:'c',room:'r',term:'t',subject:'s'}]);
+ const first=await issueClassroomPersonalLinks(db,'admin','c',()=>start);
+ assert.deepEqual(first.links.map(x=>x.studentNumber),['001','002']);assert.notEqual(first.links[0].token,first.links[1].token);
+ for(const x of first.links)assert.deepEqual(await readPersonalLink(db,x.token,undefined,()=>start,true),{expiresAt:expiry});
+ const second=await issueClassroomPersonalLinks(db,'admin','c',()=>start);
+ for(const x of first.links)assert.equal(await readPersonalLink(db,x.token,undefined,()=>start,true),null);
+ for(const x of second.links)assert.equal(await readPersonalLink(db,x.token,undefined,()=>expiry,true),null);
+ await db.doc('students/duplicate').set({active:true,code:'001'});assert.equal(await issueClassroomPersonalLinks(db,'admin','c',()=>start),null);
+ assert.deepEqual(await readPersonalLink(db,second.links[0].token,undefined,()=>start,true),{expiresAt:expiry});
+});
