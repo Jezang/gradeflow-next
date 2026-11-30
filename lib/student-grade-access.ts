@@ -20,10 +20,13 @@ function generateCode() {
 
 const validHash = (hash: unknown): hash is string => typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash);
 
-export async function manageGradeCode(db: Firestore, studentId: string, issue: boolean, key: Buffer) {
+export async function manageGradeCode(db: Firestore, studentId: string, issue: boolean, key: Buffer, window?: {opensAt: number; closesAt: number}) {
   if (!validStudentProjectionId(studentId)) throw Error('Invalid student');
   const code = issue ? generateCode() : null;
-  const expiresAt = Date.now() + lifetimeMs;
+  const now = Date.now();
+  const expiresAt = window?.closesAt ?? now + lifetimeMs;
+  if (window && (!Number.isSafeInteger(window.opensAt) || !Number.isSafeInteger(expiresAt) ||
+    expiresAt <= window.opensAt || expiresAt <= now || expiresAt > now + lifetimeMs)) throw Error('Invalid access window');
   const index = db.doc('studentGradeAccessByStudent/' + studentId);
   await db.runTransaction(async tx => {
     const [state, config, student] = await tx.getAll(index, db.doc(configPath), db.doc('students/' + studentId));
@@ -51,13 +54,13 @@ export async function manageGradeCode(db: Firestore, studentId: string, issue: b
       return;
     }
     const hash = digest(code, key);
-    tx.create(db.doc('studentGradeAccessCodes/' + hash), {studentId, expiresAt});
+    tx.create(db.doc('studentGradeAccessCodes/' + hash), {studentId, expiresAt, ...(window && {opensAt: window.opensAt})});
     tx.set(index, {hash});
   });
   return code ? {code, expiresAt} : null;
 }
 
-export async function readGradesWithCode(db: Firestore, code: string, key: Buffer, termId?: string, ranks = false) {
+export async function readGradesWithCode(db: Firestore, code: string, key: Buffer, termId?: string, ranks = false, requireWindow = false) {
   if (!validGradeCode(code) || (termId !== undefined && !validStudentProjectionId(termId))) return null;
   const hash = digest(code, key);
   const shard = Number.parseInt(hash.slice(0, 2), 16) % studentSignInShardCount;
@@ -75,8 +78,11 @@ export async function readGradesWithCode(db: Firestore, code: string, key: Buffe
     const grant = await tx.get(db.doc('studentGradeAccessCodes/' + hash));
     const studentId = grant.get('studentId');
     const expiresAt = grant.get('expiresAt');
+    const opensAt = grant.get('opensAt');
+    const now = Date.now();
     if (!validStudentProjectionId(studentId) ||
-        !Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()) return null;
+        !Number.isSafeInteger(expiresAt) || expiresAt <= now ||
+        ((requireWindow || opensAt !== undefined) && (!Number.isSafeInteger(opensAt) || opensAt > now))) return null;
     const [index, owner, student, config] = await tx.getAll(db.doc('studentGradeAccessByStudent/' + studentId),
       db.doc('studentPortalOwners/' + studentId), db.doc('students/' + studentId), db.doc(configPath));
     const uid = owner.get('uid');
@@ -89,7 +95,7 @@ export async function readGradesWithCode(db: Firestore, code: string, key: Buffe
     if (termId === undefined) {
       const snapshot = await tx.get(terms.limit(101));
       if (snapshot.size > 100) throw Error('Too many terms');
-      return {terms: snapshot.docs.map(doc => {
+      return {...(opensAt !== undefined && {expiresAt}), terms: snapshot.docs.map(doc => {
         const label = doc.get('label');
         if (!validStudentProjectionId(doc.id) || !validStudentProjectionLabel(label)) throw Error('Invalid term');
         return {id: doc.id, label};
@@ -106,6 +112,7 @@ export async function readGradesWithCode(db: Firestore, code: string, key: Buffe
     const labels = new Map(subjects.map(doc => [doc.id, doc.get('name')]));
     const standings = ranks ? await readPublishedRanks(db, tx, studentId, termId, works) : null;
     return {
+      ...(opensAt !== undefined && {expiresAt}),
       summary: publishedStudentSummary(works),
       standings,
       works: works.map(({id, course, title, score, maxScore, subjectName, submitted, attendance}) => {

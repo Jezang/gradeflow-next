@@ -12,6 +12,7 @@ import {SakuraAnimalAvatar,SakuraRankMedal,animalAt} from '../workspace/sakura-a
 import {sakuraHistory} from '../../lib/student-sakura-progress';
 import {summarizeSubjects,workDeadlineState,deadlineLabel,type PortalWork} from '../../lib/student-portal-overview';
 
+const privateScoreEnabled = process.env.NEXT_PUBLIC_STUDENT_GRADE_CODE_ENABLED === 'true';
 const productionStaff = process.env.NEXT_PUBLIC_STAFF_GRADE_LOOKUP_ENABLED === 'true';
 const enabled = productionStaff || process.env.NEXT_PUBLIC_STUDENT_PORTAL_ENABLED === 'true';
 type Term = {id: string; label: string};
@@ -21,18 +22,18 @@ type HallBoard = {rank:number|null;podium:{rank:number;percent:number;own:boolea
 type Hall = {room:HallBoard;overall:HallBoard};
 type Result = {summary: {points: number; possible: number; champions: number}; works: Work[]; standings: Standings | null; hall?:Hall};
 
-async function lookupGrades(code: string, termId?: string, ranks = false, staff?: User, initial = false, ranksOnly = false) {
+async function lookupGrades(code: string, termId?: string, ranks = false, staff?: User, initial = false, ranksOnly = false, privateScore = false) {
   const headers: Record<string,string> = {'Content-Type':'application/json'};
   if (staff) {
     const auth = firebaseServices().auth;
     if (auth.currentUser?.uid !== staff.uid) throw Error('invalid');
     headers.Authorization = 'Bearer ' + await staff.getIdToken();
   }
-  const response = await fetch(staff ? '/api/student/staff-grades' : '/api/student/grades', {
+  const response = await fetch(staff ? '/api/student/staff-grades' : privateScore ? '/api/student/grade-code' : '/api/student/grades', {
     method: 'POST',
     headers,
     cache: 'no-store',
-    body: JSON.stringify({studentNumber: code, termId, ranks, ...(staff&&initial?{initial:true}:{}), ...(staff&&ranksOnly?{ranksOnly:true}:{})}),
+    body: JSON.stringify({...(privateScore ? {code} : {studentNumber: code}), termId, ranks, ...(staff&&initial?{initial:true}:{}), ...(staff&&ranksOnly?{ranksOnly:true}:{})}),
     signal: AbortSignal.timeout(20_000),
   });
   if (response.status === 403 || response.status === 400) throw Error('invalid');
@@ -51,7 +52,7 @@ function errorMessage(error: unknown, staff = false) {
 }
 
 export default function StudentPage() {
-  const [staffMode,setStaffMode] = useState(productionStaff);
+  const [staffMode,setStaffMode] = useState(productionStaff && !privateScoreEnabled);
   const [staff,setStaff] = useState<User|null>(null);
   const [checking,setChecking] = useState(productionStaff);
   useEffect(() => {
@@ -60,19 +61,20 @@ export default function StudentPage() {
       return onIdTokenChanged(firebaseServices().auth,user=>{setStaff(user);setChecking(false)},()=>{setStaff(null);setChecking(false)});
     } catch {setStaff(null);setChecking(false);}
   },[staffMode]);
-  if (!enabled) return <ScoreLookup />;
+  if (!enabled && !privateScoreEnabled) return <ScoreLookup />;
   return <>
     {staffMode ? (checking ? <main className="student-preview"><LoadingPreview label="กำลังตรวจสอบบัญชีผู้ดูแล…"/></main> : staff
       ? <ScoreLookup key={staff.uid} staff={staff} />
       : <main className="student-preview"><section><h1>{productionStaff?'ตรวจสอบคะแนนนักเรียน — ผู้ดูแล':'ทดลองสำหรับผู้ดูแล'}</h1><Link href="/login/teacher">เข้าสู่ระบบด้วยบัญชีเจ้าหน้าที่เดิม</Link><p>หลังเข้าสู่ระบบ ให้กลับมาที่หน้าคะแนน</p></section><TeacherContact/></main>)
-      : <ScoreLookup />}
-    {!productionStaff && <div className="student-preview"><button type="button" onClick={()=>{setStaff(null);setChecking(!staffMode);setStaffMode(!staffMode)}}>{staffMode?'กลับไปข้อมูลสมมติ':'ทดลองสำหรับผู้ดูแล'}</button></div>}
+      : <ScoreLookup privateScore={privateScoreEnabled} />}
+    {(!productionStaff || privateScoreEnabled) && enabled && <div className="student-preview"><button type="button" onClick={()=>{setStaff(null);setChecking(!staffMode);setStaffMode(!staffMode)}}>{staffMode?(privateScoreEnabled?'กลับไปตรวจคะแนนด้วยรหัสส่วนตัว':'กลับไปข้อมูลสมมติ'):(productionStaff?'สำหรับผู้ดูแล':'ทดลองสำหรับผู้ดูแล')}</button></div>}
   </>;
 }
 
-function ScoreLookup({staff}: {staff?:User}) {
+function ScoreLookup({staff, privateScore = false}: {staff?:User; privateScore?:boolean}) {
   const [input, setInput] = useState('');
   const [code, setCode] = useState('');
+  const [expiresAt, setExpiresAt] = useState<number | null>(null);
   const [terms, setTerms] = useState<Term[]>([]);
   const [term, setTerm] = useState('');
   const [result, setResult] = useState<Result | null>(null);
@@ -83,7 +85,32 @@ function ScoreLookup({staff}: {staff?:User}) {
   useEffect(()=>{try{const saved=localStorage.getItem('gradeflow-student-hybrid-theme');if(saved&&['sakura','mint','night'].includes(saved))setTheme(saved)}catch{}},[]);
   function changeTheme(next:string){setTheme(next);try{localStorage.setItem('gradeflow-student-hybrid-theme',next)}catch{}}
 
+  useEffect(() => {
+    if (expiresAt === null) return;
+    let timer: number;
+    function check() {
+      window.clearTimeout(timer);
+      if (expiresAt === null) return;
+      const remaining = expiresAt - Date.now();
+      if (remaining <= 0) {
+        setCode('');
+        setExpiresAt(null);
+        setTerms([]);
+        setTerm('');
+        setResult(null);
+        setError('หมดช่วงเวลาดูคะแนนแล้ว');
+      } else timer = window.setTimeout(check, Math.min(remaining, 60_000));
+    }
+    check();
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [expiresAt]);
+
   function close() {
+    setExpiresAt(null);
     setCode('');
     setWorkFilter('all');
     setTerms([]);
@@ -98,18 +125,20 @@ function ScoreLookup({staff}: {staff?:User}) {
     setBusy(true);
     setError('');
     try {
-      const response = await lookupGrades(input,undefined,false,staff,!!staff);
+      const response = await lookupGrades(input,undefined,false,staff,!!staff,false,privateScore);
       const published: Term[] = response.terms;
       const firstTerm = staff ? response.selectedTerm : published[0]?.id ?? '';
-      const initial: Result | null = staff ? response.initialResult : firstTerm ? await lookupGrades(input, firstTerm,false,staff) : null;
+      const initial: Result | null = staff ? response.initialResult : firstTerm ? await lookupGrades(input, firstTerm,false,staff,false,false,privateScore) : null;
+      if (privateScore && (typeof response.expiresAt !== 'number' || response.expiresAt <= Date.now())) throw Error('invalid');
       setWorkFilter('all');
       setTerms(published);
       setTerm(firstTerm);
       setResult(initial);
+      if (privateScore && typeof response.expiresAt === 'number') setExpiresAt(response.expiresAt);
       setCode(input);
       setInput('');
     } catch (failure) {
-      setError(errorMessage(failure,!!staff));
+      setError(privateScore && failure instanceof Error && failure.message === 'invalid' ? 'รหัสไม่ถูกต้อง หรืออยู่นอกช่วงเวลาดูคะแนน' : errorMessage(failure,!!staff));
     } finally {
       setBusy(false);
     }
@@ -121,14 +150,15 @@ function ScoreLookup({staff}: {staff?:User}) {
     setError('');
     try {
       const rankUpdate = !!staff && ranks && nextTerm===term && !!result;
-      const data = await lookupGrades(code,nextTerm,ranks,staff,false,rankUpdate);
+      const data = await lookupGrades(code,nextTerm,ranks,staff,false,rankUpdate,privateScore);
+      if (privateScore && (typeof data.expiresAt !== 'number' || data.expiresAt <= Date.now())) throw Error('invalid');
       if(rankUpdate) setResult(current=>current?{...current,standings:data.standings,hall:data.hall}:current);
       else setResult(data);
       if(nextTerm!==term)setWorkFilter('all');
       setTerm(nextTerm);
     } catch (failure) {
       if (failure instanceof Error && failure.message === 'invalid') close();
-      setError(errorMessage(failure,!!staff));
+      setError(privateScore && failure instanceof Error && failure.message === 'invalid' ? 'รหัสไม่ถูกต้อง หรืออยู่นอกช่วงเวลาดูคะแนน' : errorMessage(failure,!!staff));
     } finally {
       setBusy(false);
     }
@@ -136,18 +166,18 @@ function ScoreLookup({staff}: {staff?:User}) {
 
   return (
     <main className="student-preview student-portal hybrid-student" data-theme={theme}>
-      <header><h1>{staff?'ตรวจสอบคะแนนนักเรียน':'คะแนนของฉัน'}</h1><p>{staff?(productionStaff?'ข้อมูลระบบตรวจงาน — ผู้ดูแลเท่านั้น':'ทดลองอ่านข้อมูลจาก Firebase Staging — ผู้ดูแลเท่านั้น'):'หน้าทดลอง — ข้อมูลสมมติเท่านั้น'}</p><label className="hybrid-theme">ธีม<select aria-label="เลือกธีม" value={theme} onChange={e=>changeTheme(e.target.value)}><option value="sakura">Sakura Light</option><option value="mint">Matcha Calm</option><option value="night">Sakura Night</option></select></label></header>
-      {!enabled ? (
+      <header><h1>{staff?'ตรวจสอบคะแนนนักเรียน':'คะแนนของฉัน'}</h1><p>{staff?(productionStaff?'ข้อมูลระบบตรวจงาน — ผู้ดูแลเท่านั้น':'ทดลองอ่านข้อมูลจาก Firebase Staging — ผู้ดูแลเท่านั้น'):privateScore?'ใช้รหัสส่วนตัวที่ได้รับจากครู':'หน้าทดลอง — ข้อมูลสมมติเท่านั้น'}</p><label className="hybrid-theme">ธีม<select aria-label="เลือกธีม" value={theme} onChange={e=>changeTheme(e.target.value)}><option value="sakura">Sakura Light</option><option value="mint">Matcha Calm</option><option value="night">Sakura Night</option></select></label></header>
+      {!enabled && !privateScore ? (
         <section><h2>ยังไม่เปิดให้บริการ</h2><Link href="/student-preview">ตัวอย่างหน้าคะแนน</Link></section>
       ) : !code ? (
         <section>
           <form className="student-portal-form" onSubmit={submit}>
-            <label>เลขประจำตัวนักเรียน
-              <input type="text" name="studentNumber" inputMode="numeric" pattern="[0-9]{1,32}"
-                autoComplete="off" required maxLength={32} disabled={busy} value={input}
+            <label>{privateScore?'รหัสตรวจคะแนนส่วนตัว':'เลขประจำตัวนักเรียน'}
+              <input type="text" name="studentNumber" inputMode="numeric" pattern={privateScore?'[0-9]{20}':'[0-9]{1,32}'}
+                autoComplete="off" required maxLength={privateScore?20:32} disabled={busy} value={input}
                 onChange={event => setInput(event.target.value)} />
             </label>
-            {!staff && <details className="hybrid-demo-options"><summary>เลขทดลอง (ข้อมูลสมมติ)</summary><div className="hybrid-demo-grid">{[{id:'00001',label:'ส่ง 75% / มีคะแนน 0'},{id:'00003',label:'ส่งครบ 100%'},{id:'00004',label:'ยังไม่มีงาน'}].map(item=><button type="button" key={item.id} disabled={busy} onClick={()=>setInput(item.id)}><strong>{item.id}</strong><small>{item.label}</small></button>)}</div></details>}
+            {!staff && !privateScore && <details className="hybrid-demo-options"><summary>เลขทดลอง (ข้อมูลสมมติ)</summary><div className="hybrid-demo-grid">{[{id:'00001',label:'ส่ง 75% / มีคะแนน 0'},{id:'00003',label:'ส่งครบ 100%'},{id:'00004',label:'ยังไม่มีงาน'}].map(item=><button type="button" key={item.id} disabled={busy} onClick={()=>setInput(item.id)}><strong>{item.id}</strong><small>{item.label}</small></button>)}</div></details>}
             <button type="submit" disabled={busy}>{busy ? 'กำลังโหลด…' : 'ดูคะแนน'}</button>
           </form>
           {busy&&<LoadingPreview label="กำลังโหลดคะแนนและรายวิชา…"/>}
@@ -183,7 +213,7 @@ function ScoreLookup({staff}: {staff?:User}) {
                 <HallPodium title="อันดับในห้อง" board={{rank:result.standings.room,podium:[]}}/>
                 <HallPodium title="อันดับรวม" board={{rank:result.standings.overall,podium:[]}}/>
                 <button type="button" disabled={busy} onClick={()=>void load(term,true)}>{busy?'กำลังคำนวณ…':'รีเฟรชอันดับ'}</button>
-              </> : <button type="button" disabled={busy} onClick={() => void load(term, true)}>{busy ? 'กำลังคำนวณ…' : 'ดู Sakura Champions'}</button>}
+              </> : !privateScore && <button type="button" disabled={busy} onClick={() => void load(term, true)}>{busy ? 'กำลังคำนวณ…' : 'ดู Sakura Champions'}</button>}
             </section>
             <section id="work-list" aria-labelledby="work-list-title"><div className="hybrid-work-heading"><h2 id="work-list-title">งานของฉัน</h2><button type="button" className="hybrid-all" aria-pressed={workFilter==='all'} onClick={()=>setWorkFilter('all')}>ทั้งหมด</button></div>
               <div className="hybrid-work-summary" role="group" aria-label="กรองสถานะงาน">{([{label:"ตรวจแล้ว",count:result.works.filter(w=>w.submitted&&w.score!==null).length,tone:"graded"},{label:"รอตรวจ",count:result.works.filter(w=>w.submitted&&w.score===null).length,tone:"pending"},{label:"ยังไม่ส่ง",count:result.works.filter(w=>!w.submitted).length,tone:"missing"}] as const).map(item=><button type="button" key={item.tone} data-state={item.tone} aria-pressed={workFilter===item.tone} onClick={()=>setWorkFilter(item.tone)}><strong>{item.count}</strong><span>{item.label}</span></button>)}</div>
