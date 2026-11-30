@@ -26,8 +26,16 @@ export function matchesCreatedAssignment(data:Record<string,unknown>,draft:{titl
 /** Only IDs explicitly allocated for a multi-room operation are group-editable. */
 export function isMultiAssignmentId(id:string){return /^multi_[A-Za-z0-9]{20}$/.test(id)}
 export function sameAssignmentGroup(id:string,anchor:Record<string,unknown>,candidate:Record<string,unknown>){
- return isMultiAssignmentId(id)&&anchor.active===true&&candidate.active===true&&typeof anchor.createdBy==='string'&&anchor.createdBy.length>0&&candidate.createdBy===anchor.createdBy&&typeof anchor.title==='string'&&candidate.title===anchor.title&&typeof anchor.maxScore==='number'&&candidate.maxScore===anchor.maxScore;
+ return isMultiAssignmentId(id)&&anchor.active===true&&candidate.active===true&&typeof anchor.createdBy==='string'&&anchor.createdBy.length>0&&candidate.createdBy===anchor.createdBy&&anchor.importPending!==true&&candidate.importPending!==true&&anchor.legacyId==null&&candidate.legacyId==null&&typeof candidate.title==='string'&&typeof candidate.maxScore==='number'&&Number.isFinite(candidate.maxScore);
 }
 export function sameCourseScope(data:CourseRow['data'],target:CourseRow,actor:string,isAdmin:boolean){
  return data.active===true&&data.subjectId===target.data.subjectId&&data.termId===target.data.termId&&data.roomId===target.data.roomId&&data.teacherUid===target.data.teacherUid&&(isAdmin||data.teacherUid===actor);
+}
+
+/** Increasing the ceiling preserves every valid existing score, including concurrent submissions.
+ * Lowering requires a trusted invariant across all submissions and is deliberately unsupported. */
+export function planMultiAssignmentMetadata(title:string,rawScore:string,baseline:readonly {title:string;maxScore:number}[]){
+ const draft=assignmentDraft(title,rawScore);
+ if(!baseline.length||baseline.some(item=>!Number.isFinite(item.maxScore)||item.maxScore<=0||draft.maxScore<item.maxScore))throw Error('ไม่สามารถลดคะแนนเต็มของงานที่เลือกได้');
+ return draft;
 }
