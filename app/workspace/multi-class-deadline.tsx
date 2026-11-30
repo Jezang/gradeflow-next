@@ -2,7 +2,7 @@
 import {useRef,useState,type FormEvent} from 'react';
 import {collection,doc,getCountFromServer,getDocFromServer,limit,query,runTransaction,serverTimestamp,Timestamp,where} from 'firebase/firestore';
 import {firebaseServices} from '../../lib/firebase';
-import {assignmentTargets,MAX_ASSIGNMENT_ROOMS,sameAssignmentGroup,sameCourseScope,planMultiAssignmentMetadata,type CourseRow} from '../../lib/multi-class-assignment';
+import {assignmentTargets,MAX_ASSIGNMENT_ROOMS,isMultiAssignmentId,sameAssignmentGroup,sameCourseScope,planMultiAssignmentMetadata,type CourseRow} from '../../lib/multi-class-assignment';
 import {bangkokInput,timestampMillis,validateDeadlines} from '../../lib/work-tracking';
 import {syncStudentWork} from '../../lib/student-auto-sync-client';
 type Item={target:CourseRow;due:number|null;revision:number|null;title:string;maxScore:number};
@@ -11,7 +11,9 @@ export default function MultiClassDeadline({uid,admin,anchor,rows,work,ready,blo
  const [newTitle,setNewTitle]=useState(String(work.data.title)),[newMax,setNewMax]=useState(String(work.data.maxScore));
  const [archivePreview,setArchivePreview]=useState<{id:string;room:string;total:number|null;submitted:number|null}[]>([]),[previewBusy,setPreviewBusy]=useState(false);
  const lock=useRef(false);
- const targets=assignmentTargets(rows,anchor,uid,admin);
+ const grouped=isMultiAssignmentId(work.id);
+ const targets=grouped?assignmentTargets(rows,anchor,uid,admin):showArchivePreview&&anchor.data.active===true&&(admin||anchor.data.teacherUid===uid)?[anchor]:[];
+ const matchesWork=(data:Record<string,unknown>)=>grouped?sameAssignmentGroup(work.id,work.data,data):showArchivePreview&&data.active===true&&data.importPending!==true&&data.title===work.data.title&&data.maxScore===work.data.maxScore&&(data.legacyId??null)===(work.data.legacyId??null);
  const disabled=blocked||busy||previewBusy||!ready;
  const dateLabel=(n:number|null)=>n===null?'ไม่กำหนด':new Date(n).toLocaleString('th-TH',{timeZone:'Asia/Bangkok'});
  async function load(){
@@ -22,7 +24,7 @@ export default function MultiClassDeadline({uid,admin,anchor,rows,work,ready,blo
    for(let i=0;i<targets.length;i+=3){
     await Promise.all(targets.slice(i,i+3).map(async target=>{
      try{const s=await getDocFromServer(doc(db,'teachingAssignments',target.id,'work',work.id));const data=s.data();if(s.metadata.hasPendingWrites)throw Error();
-      if(data&&sameAssignmentGroup(work.id,work.data,data))found.push({target,due:timestampMillis(data.deadline),revision:timestampMillis(data.revisionDeadline),title:String(data.title),maxScore:Number(data.maxScore)});
+      if(data&&matchesWork(data))found.push({target,due:timestampMillis(data.deadline),revision:timestampMillis(data.revisionDeadline),title:String(data.title),maxScore:Number(data.maxScore)});
      }catch{failures++}
     }));
    }
@@ -76,7 +78,7 @@ export default function MultiClassDeadline({uid,admin,anchor,rows,work,ready,blo
       const base=doc(db,'teachingAssignments',id),ref=doc(base,'work',work.id);
       const [course,current]=await Promise.all([getDocFromServer(base),getDocFromServer(ref)]);
       const data=current.data();
-      if(!course.exists()||!sameCourseScope(course.data(),item.target,uid,admin)||!data||!sameAssignmentGroup(work.id,work.data,data)||course.metadata.hasPendingWrites||current.metadata.hasPendingWrites)throw Error();
+      if(!course.exists()||!sameCourseScope(course.data(),item.target,uid,admin)||!data||!matchesWork(data)||course.metadata.hasPendingWrites||current.metadata.hasPendingWrites)throw Error();
       const subs=collection(ref,'submissions');
       const [total,submitted]=await Promise.all([getCountFromServer(query(subs,limit(501))),getCountFromServer(query(subs,where('submitted','==',true),limit(501)))]);
       const a=total.data().count,b=submitted.data().count;
@@ -168,10 +170,10 @@ export default function MultiClassDeadline({uid,admin,anchor,rows,work,ready,blo
  }
  return <div className="multi-class-panel">
   <h3>{showArchivePreview?'ลบงาน (เก็บถาวร)':'แก้ไขงาน'}</h3>
-  <p>งาน {String(work.data.title)} · เฉพาะงานที่สร้างพร้อมกันในชุดการสอนเดียวกัน · ไม่แก้ไขคะแนนรายบุคคล</p>
-  <button type="button" disabled={disabled||targets.length>MAX_ASSIGNMENT_ROOMS} onClick={()=>void load()}>ตรวจสอบห้องที่มีงานนี้</button>
+  <p>งาน {String(work.data.title)} · {grouped?'งานที่สร้างพร้อมกันในชุดการสอนเดียวกัน':'งานเดิม · เฉพาะห้องที่เลือก'} · ไม่แก้ไขคะแนนรายบุคคล</p>
+  <button type="button" disabled={disabled||targets.length>MAX_ASSIGNMENT_ROOMS} onClick={()=>void load()}>{grouped?'ตรวจสอบห้องที่มีงานนี้':'โหลดรายละเอียดงานห้องนี้'}</button>
   {targets.length>MAX_ASSIGNMENT_ROOMS&&<p>รายการห้องมากเกินขีดจำกัด กรุณาแก้ไขทีละห้อง</p>}
-  {loaded&&<form className="filters multi-class-form" onSubmit={event=>{if(showArchivePreview)event.preventDefault();else void save(event)}}><fieldset className="multi-class-rooms" disabled={disabled}><legend>เลือกห้องที่ต้องการแก้ไข ({chosen.length}/{items.length})</legend>
+  {loaded&&<form className="filters multi-class-form" onSubmit={event=>{if(showArchivePreview)event.preventDefault();else void save(event)}}><fieldset className="multi-class-rooms" disabled={disabled}><legend>เลือกห้องที่ต้องการ{showArchivePreview?'นำงานออก':'แก้ไข'} ({chosen.length}/{items.length})</legend>
    <button type="button" onClick={()=>{setArchivePreview([]);setChosen(chosen.length===items.length?[]:items.map(x=>x.target.id))}}>{chosen.length===items.length?'ยกเลิกทั้งหมด':'เลือกทั้งหมด'}</button>
    {items.map(item=><label key={item.target.id}><input type="checkbox" checked={chosen.includes(item.target.id)} onChange={e=>{setArchivePreview([]);setChosen(old=>e.target.checked?[...old,item.target.id]:old.filter(id=>id!==item.target.id))}}/> ห้อง {String(item.target.data.roomId)} · {item.title} ({item.maxScore} คะแนน) · ส่ง {dateLabel(item.due)} · แก้ {dateLabel(item.revision)}</label>)}
    </fieldset>

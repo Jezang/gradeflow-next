@@ -7,7 +7,7 @@ const ownerLimit = 2000;
 const projectionLimit = 400;
 
 export async function archiveGroupedWork(db: Firestore, actor: string, courseId: string, workId: string) {
-  if (![actor, courseId].every(validStudentProjectionId) || !/^multi_[A-Za-z0-9]{20}$/.test(workId)) {
+  if (![actor, courseId, workId].every(validStudentProjectionId)) {
     throw new StudentSyncForbidden();
   }
   return db.runTransaction(async tx => {
@@ -18,7 +18,7 @@ export async function archiveGroupedWork(db: Firestore, actor: string, courseId:
     const course = courseDoc.data();
     const work = workDoc.data();
     if (profile?.active !== true || course?.active !== true || !validStudentProjectionId(course.termId) ||
-      !validStudentProjectionId(course.teacherUid) || !work || work.importPending === true || work.legacyId != null ||
+      !validStudentProjectionId(course.teacherUid) || !work || work.importPending === true ||
       !(profile.role === 'admin' || profile.role === 'super_admin' ||
         (profile.role === 'teacher' && course.teacherUid === actor))) throw new StudentSyncForbidden();
     if (course.teacherUid !== actor && (await tx.get(db.doc('profiles/' + course.teacherUid))).get('active') !== true) {
