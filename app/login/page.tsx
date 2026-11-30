@@ -12,8 +12,7 @@ export default function Login() {
       <h1>เข้าสู่ระบบ</h1>
       <p>เลือกประเภทบัญชี</p>
       <Link className="auth-action primary" href="/login/teacher">ครูและผู้ดูแลระบบ</Link>
-      {process.env.NEXT_PUBLIC_STUDENT_PORTAL_ENABLED === 'true' &&
-        <Link className="auth-action" href="/student">นักเรียน</Link>}
+      <Link className="auth-action" href="/student">นักเรียน · ตรวจสอบคะแนน</Link>
     </section>
   </main>;
 }
