@@ -60,6 +60,24 @@ test('shared score page isolates, expires, rotates and revokes student codes wit
   assert.equal(await readGradesWithCode(db, third.code, key), null);
 });
 
+test('scheduled score codes are accepted only during their access window', async () => {
+  const sid = 'scheduled-' + randomUUID();
+  await db.doc('students/' + sid).set({active:true});
+  await db.doc('portalConfig/student').set({enabled:true});
+  const now = Date.now();
+  const afterOpening = now + 60_000;
+  const expiresAt = now + 120_000;
+  const grant = await manageGradeCode(db, sid, true, key, {opensAt:afterOpening, closesAt:expiresAt});
+  const hash = createHmac('sha256', key).update(grant.code).digest('hex');
+  const record = db.doc('studentGradeAccessCodes/' + hash);
+  assert.equal(await readGradesWithCode(db, grant.code, key), null);
+  await record.update({opensAt: now - 60_000});
+  assert.deepEqual(await readGradesWithCode(db, grant.code, key), {expiresAt, terms:[]});
+  await record.update({expiresAt: now - 1});
+  assert.equal(await readGradesWithCode(db, grant.code, key), null);
+  await assert.rejects(manageGradeCode(db, sid, true, key, {opensAt:expiresAt, closesAt:afterOpening}), /Invalid access window/);
+});
+
 test('guesses are rate limited and leading zero codes are accepted as strings', async () => {
   const code = '00000000000000000123';
   const hash = createHmac('sha256', key).update(code).digest('hex');
