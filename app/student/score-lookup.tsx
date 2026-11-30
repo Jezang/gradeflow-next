@@ -79,12 +79,12 @@ function SchoolGoogleLookup(){
  async function login(){if(busy)return;setBusy(true);setMessage('');try{
   const provider=new GoogleAuthProvider();provider.setCustomParameters({hd:'spw.ac.th',prompt:'select_account'});
   const auth=studentAuth();const credential=await signInWithPopup(auth,provider,browserPopupRedirectResolver);
-  if(!credential.user.emailVerified||!/^\d{1,32}@spw\.ac\.th$/i.test(credential.user.email??'')){await signOut(auth);setMessage('กรุณาเลือกบัญชีนักเรียน เลขประจำตัว@spw.ac.th')}
+  if(!credential.user.emailVerified||!/^(?:\d{3})?\d{5}@spw\.ac\.th$/i.test(credential.user.email??'')){await signOut(auth);setMessage('กรุณาเลือกบัญชีนักเรียน บัญชีตัวเลข@spw.ac.th')}
  }catch(e){const code=(e as {code?:string}).code;setMessage(code==='auth/operation-not-allowed'?'ระบบ Google Sign-In ยังไม่เปิดใน Firebase กรุณาแจ้งคุณครู':code==='auth/unauthorized-domain'?'เว็บไซต์นี้ยังไม่ได้รับอนุญาตใน Firebase กรุณาแจ้งคุณครู':code==='auth/popup-blocked'?'อนุญาตหน้าต่างเข้าสู่ระบบ Google หรือเปิดเว็บในเบราว์เซอร์โดยตรง':'เข้าสู่ระบบ Google ไม่สำเร็จ กรุณาลองอีกครั้ง')}finally{setBusy(false)}}
  async function logout(){setMessage('');try{await signOut(studentAuth())}catch{setMessage('ออกจากระบบไม่ได้ กรุณาปิดหน้านี้')}}
- const eligible=user?.emailVerified===true&&/^\d{1,32}@spw\.ac\.th$/i.test(user.email??'');
+ const eligible=user?.emailVerified===true&&/^(?:\d{3})?\d{5}@spw\.ac\.th$/i.test(user.email??'');
  return <main className="student-preview student-portal hybrid-student" data-theme="sakura"><header><h1>🌸 คะแนนของฉัน</h1><p>Sakura Student Portal · โรงเรียนสามพรานวิทยา</p></header><ViewingWindowNotice/>
- {checking?<LoadingPreview label="กำลังตรวจสอบบัญชี…"/>:eligible&&user?<><section><h2>บัญชีนักเรียน</h2><p>{user.email}</p><button type="button" onClick={()=>void logout()}>ออกจากระบบ</button></section><SchoolGoogleResults key={user.uid} user={user}/></>:<section><h2>เข้าสู่ระบบนักเรียน</h2><p>ใช้บัญชี Gmail ของโรงเรียน เลขประจำตัว@spw.ac.th ไม่ต้องสร้างบัญชีใหม่</p><button type="button" disabled={busy} onClick={()=>void login()}>{busy?'กำลังเข้าสู่ระบบ…':'เข้าสู่ระบบด้วย Google'}</button>{user&&<button type="button" onClick={()=>void logout()}>ออกจากบัญชีที่ไม่ใช่บัญชีนักเรียน</button>}</section>}
+ {checking?<LoadingPreview label="กำลังตรวจสอบบัญชี…"/>:eligible&&user?<><section><h2>บัญชีนักเรียน</h2><p>{user.email}</p><button type="button" onClick={()=>void logout()}>ออกจากระบบ</button></section><SchoolGoogleResults key={user.uid} user={user}/></>:<section><h2>เข้าสู่ระบบนักเรียน</h2><p>ใช้บัญชี Gmail ของโรงเรียน บัญชีตัวเลข@spw.ac.th ไม่ต้องสร้างบัญชีใหม่</p><button type="button" disabled={busy} onClick={()=>void login()}>{busy?'กำลังเข้าสู่ระบบ…':'เข้าสู่ระบบด้วย Google'}</button>{user&&<button type="button" onClick={()=>void logout()}>ออกจากบัญชีที่ไม่ใช่บัญชีนักเรียน</button>}</section>}
  {message&&<p role="alert">{message}</p>}<TeacherContact/><Link href="/">กลับหน้าหลัก</Link></main>
 }
 async function schoolGoogleRequest(user:User,body:object,signal:AbortSignal){
@@ -102,7 +102,7 @@ function SchoolGoogleResults({user}:{user:User}){
  useEffect(()=>{
   const controller=new AbortController();active.current=controller;setMessage('กำลังโหลดคะแนน…');
   const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(30000)]);
-  schoolGoogleRequest(user,{},signal).then(data=>{if(controller.signal.aborted)return;setTerms(data.terms);setTerm(data.selectedTerm);setResult(data.initialResult);setExpires(data.expiresAt);setMessage(data.terms.length?'':'ยังไม่มีภาคเรียน')}).catch(e=>{if(!controller.signal.aborted)clear(e instanceof Error&&e.message==='denied'?'ยังไม่อยู่ในช่วงเวลาเปิดคะแนน หรือไม่พบทะเบียนนักเรียน':'โหลดคะแนนไม่ได้ กรุณาลองอีกครั้ง')});
+  schoolGoogleRequest(user,{},signal).then(data=>{if(controller.signal.aborted)return;setTerms(data.terms);setTerm(data.selectedTerm);setResult(data.initialResult);setExpires(data.expiresAt);setMessage(data.terms.length?'':'ยังไม่มีภาคเรียน')}).catch(e=>{if(!controller.signal.aborted)clear(e instanceof Error&&e.message==='denied'?'ไม่พบสิทธิ์ดูคะแนน กรุณาตรวจสอบบัญชีโรงเรียนและเลขประจำตัวกับคุณครู':'โหลดคะแนนไม่ได้ กรุณาลองอีกครั้ง')});
   return()=>controller.abort()
  },[user.uid,refresh]);
  useEffect(()=>{

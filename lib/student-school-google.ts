@@ -9,18 +9,23 @@ import {publishedStudentSummary} from './student-published-results.ts';
 export function schoolGoogleEnabled(env:NodeJS.ProcessEnv){
  return staffTrialEnabled(env)||(staffGradeLookupEnabled(env)&&env.VERCEL_ENV==='production'&&env.STUDENT_VIEWING_WINDOW_PRODUCTION_ENABLED==='true'&&env.STUDENT_SCHOOL_GOOGLE_PRODUCTION_ENABLED==='true');
 }
+// School-confirmed format: three-digit school prefix followed by the five-digit student code.
+function schoolEmail(email:unknown):string|null{
+ return typeof email==='string'&&/^(?:[0-9]{3})?[0-9]{5}@spw\.ac\.th$/i.test(email)?email.toLowerCase():null;
+}
 export function schoolStudentNumber(email:unknown):string|null{
- return typeof email==='string'?/^([0-9]{1,32})@spw\.ac\.th$/i.exec(email)?.[1]??null:null;
+ const verified=schoolEmail(email);
+ return verified?verified.split('@')[0].slice(-5):null;
 }
 type VerifiedGoogleToken={uid:unknown;email?:unknown;email_verified?:unknown;firebase?:{sign_in_provider?:unknown;identities?:Record<string,unknown>}};
 type CurrentGoogleUser={uid:unknown;email?:unknown;emailVerified?:unknown;disabled?:unknown;providerData?:readonly {providerId:string;uid:string;email?:string}[]};
 export function verifiedSchoolNumber(token:VerifiedGoogleToken,user:CurrentGoogleUser):string|null{
- const number=schoolStudentNumber(token.email),identities=token.firebase?.identities?.['google.com'];
- if(!number||!validStudentProjectionId(token.uid)||user.uid!==token.uid||token.email_verified!==true||token.firebase?.sign_in_provider!=='google.com'||user.disabled!==false||user.emailVerified!==true||schoolStudentNumber(user.email)!==number||!Array.isArray(identities)||!user.providerData?.some(p=>p.providerId==='google.com'&&identities.includes(p.uid)&&schoolStudentNumber(p.email)===number))return null;
+ const number=schoolStudentNumber(token.email),email=schoolEmail(token.email),identities=token.firebase?.identities?.['google.com'];
+ if(!number||!validStudentProjectionId(token.uid)||user.uid!==token.uid||token.email_verified!==true||token.firebase?.sign_in_provider!=='google.com'||user.disabled!==false||user.emailVerified!==true||schoolEmail(user.email)!==email||!Array.isArray(identities)||!user.providerData?.some(p=>p.providerId==='google.com'&&identities.includes(p.uid)&&schoolEmail(p.email)===email))return null;
  return number;
 }
 export async function readSchoolGoogleResults(db:Firestore,number:string,termId?:string,statusOnly=false,clock=Date.now){
- if(!/^[0-9]{1,32}$/.test(number)||(termId!==undefined&&!validStudentProjectionId(termId))||(statusOnly&&termId!==undefined))return null;
+ if(!/^[0-9]{5}$/.test(number)||(termId!==undefined&&!validStudentProjectionId(termId))||(statusOnly&&termId!==undefined))return null;
  return db.runTransaction(async tx=>{
   const [config,window]=await tx.getAll(db.doc('portalConfig/student'),db.doc(viewingWindowPath));
   const schedule=viewingWindowStatus(window.data(),clock());
