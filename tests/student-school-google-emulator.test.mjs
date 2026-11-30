@@ -31,7 +31,14 @@ test('actual Firestore source scores: unique active student, isolated results, w
  assert.equal(await readSchoolGoogleResults(db,'00001',term,false,()=>start),null);
  const a=await readSchoolGoogleResults(db,schoolStudentNumber('68000001@spw.ac.th'),undefined,false,at),b=await readSchoolGoogleResults(db,schoolStudentNumber('68000002@spw.ac.th'),term,false,at);
  assert.equal(a.selectedTerm,term);assert.equal(a.initialResult.works.length,2);assert.equal(a.initialResult.works.find(w=>w.title==='Quiz').score,0);assert.equal(a.initialResult.works.find(w=>w.title==='Pending').score,null);assert.equal(b.works.find(w=>w.title==='Quiz').score,19);assert.doesNotMatch(JSON.stringify(a),/google-b/);
+ await Promise.all([db.doc('profiles/preview-admin').set({active:true,role:'admin'}),db.doc('profiles/preview-teacher').set({active:true,role:'teacher'}),db.doc('profiles/preview-disabled').set({active:false,role:'admin'})]);
+ assert.deepEqual(await readSchoolGoogleResults(db,'00001',undefined,false,at,false,'preview-admin'),a);
+ for(const uid of ['preview-teacher','preview-disabled','preview-missing',''])assert.equal(await readSchoolGoogleResults(db,'00001',term,false,at,false,uid),null);
+ assert.equal(await readSchoolGoogleResults(db,'00001',term,false,()=>closes,false,'preview-admin'),null);
+ assert.equal(await readSchoolGoogleResults(db,'00001',undefined,true,at,false,'preview-teacher'),null);
  const rank=await readSchoolGoogleResults(db,'00001',term,false,at,true);
+ assert.deepEqual(await readSchoolGoogleResults(db,'00001',term,false,at,true,'preview-admin'),rank);
+ assert.equal(await readSchoolGoogleResults(db,'00001',term,false,at,true,'preview-teacher'),null);
  assert.equal(rank.hall.room.rank,1);assert.equal(rank.hall.overall.rank,1);
  assert.equal(rank.hall.room.podium[0].own,true);
  assert.equal(rank.hall.room.podium[1].own,false);

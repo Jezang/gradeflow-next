@@ -3,6 +3,7 @@
 import {useEffect, useState, useRef, type FormEvent} from 'react';
 import {onIdTokenChanged,GoogleAuthProvider,signInWithPopup,browserPopupRedirectResolver,signOut,type User} from 'firebase/auth';
 import {firebaseServices,studentAuth} from '../../lib/firebase';
+import {doc,onSnapshot} from 'firebase/firestore';
 import Link from 'next/link';
 import ViewingWindowNotice from './viewing-window-notice';
 import PersonalLinkPanel from './personal-link-panel';
@@ -54,8 +55,8 @@ function errorMessage(error: unknown, staff = false) {
   return 'โหลดข้อมูลไม่ได้ กรุณาลองอีกครั้ง';
 }
 
-export default function ScoreLookupPage({audience}:{audience:'student'|'staff'|'demo'|'verified'|'link'}) {
-  const staffMode=audience==='staff';
+export default function ScoreLookupPage({audience}:{audience:'student'|'staff'|'demo'|'verified'|'link'|'admin-preview'}) {
+  const staffMode=audience==='staff'||audience==='admin-preview';
   const [staff,setStaff] = useState<User|null>(null);
   const [checking,setChecking] = useState(staffMode&&staffEnabled);
   useEffect(() => {
@@ -69,8 +70,15 @@ export default function ScoreLookupPage({audience}:{audience:'student'|'staff'|'
     <main className="student-preview student-portal hybrid-student student-landing" data-theme="sakura"><header><h1>🌸 คะแนนของฉัน</h1><p>Sakura Student Portal · โรงเรียนสามพรานวิทยา</p></header>{process.env.NEXT_PUBLIC_STUDENT_VIEWING_WINDOW_ENABLED==='true'&&<ViewingWindowNotice/>}<section><h2>ตรวจคะแนนและการส่งงาน</h2><p>{personalLinksEnabled?'เปิดลิงก์คะแนนส่วนตัวที่คุณครูส่งให้ ไม่ต้องล็อกอินหรือกรอกรหัสผ่าน':'การดูคะแนนรายบุคคลยังไม่เปิดให้บริการ กรุณาติดต่อคุณครู'}</p><Link className="student-landing-link" href="/student-preview">ตัวอย่างหน้าคะแนน</Link></section><TeacherContact/><Link className="student-landing-back" href="/">กลับหน้าหลัก</Link></main>;
   if (!staffEnabled) return <main className="student-preview"><section><h1>ตรวจสอบคะแนนนักเรียน — เจ้าหน้าที่</h1><p>ยังไม่เปิดบริการสำหรับเจ้าหน้าที่</p><Link href="/workspace">กลับพื้นที่ทำงาน</Link></section></main>;
   return checking ? <main className="student-preview"><LoadingPreview label="กำลังตรวจสอบบัญชีผู้ดูแล…"/></main> : staff
-    ? <ScoreLookup key={staff.uid} staff={staff}/>
+    ? audience==='admin-preview'?<AdminStudentPreview key={staff.uid} staff={staff}/>:<ScoreLookup key={staff.uid} staff={staff}/>
     : <main className="student-preview"><section><h1>ตรวจสอบคะแนนนักเรียน — เจ้าหน้าที่</h1><Link href="/login/teacher">เข้าสู่ระบบด้วยบัญชีเจ้าหน้าที่เดิม</Link><p>หลังเข้าสู่ระบบ ให้กลับมาที่หน้านี้</p><Link href="/student">หน้าสำหรับนักเรียน</Link></section><TeacherContact/></main>;
+}
+
+function AdminStudentPreview({staff}:{staff:User}){
+ const [allowed,setAllowed]=useState<boolean|null>(null),[input,setInput]=useState(''),[selected,setSelected]=useState('');
+ useEffect(()=>{try{return onSnapshot(doc(firebaseServices().db,'profiles',staff.uid),{includeMetadataChanges:true},snap=>{const p=snap.data();const ok=!snap.metadata.fromCache&&!snap.metadata.hasPendingWrites&&p?.active===true&&['admin','super_admin'].includes(p.role);setAllowed(ok);if(!ok)setSelected('')},()=>{setAllowed(false);setSelected('')})}catch{setAllowed(false);setSelected('')}},[staff.uid]);
+ function submit(e:FormEvent){e.preventDefault();if(allowed&&/^[0-9]{5}$/.test(input.trim()))setSelected(input.trim())}
+ return <main className="student-preview student-portal hybrid-student" data-theme="sakura"><header><h1>🌸 คะแนนของฉัน</h1><p>Sakura Student Portal · โรงเรียนสามพรานวิทยา</p></header><section aria-label="โหมดทดลองของผู้ดูแล"><strong>โหมดทดลองมุมมองนักเรียน · ผู้ดูแลเท่านั้น</strong><p>อ่านข้อมูลจริงแบบเดียวกับนักเรียน ภายในเวลาเผยแพร่คะแนน ไม่ได้เข้าสู่บัญชี Gmail ของนักเรียนหรือแก้ไขข้อมูล</p><Link href="/workspace">กลับพื้นที่ทำงาน</Link></section>{allowed===null?<LoadingPreview label="กำลังตรวจสอบสิทธิ์ผู้ดูแล…"/>:!allowed?<section><p role="alert">เฉพาะผู้ดูแลระบบที่ได้รับอนุญาต</p><Link href="/login/teacher">เข้าสู่ระบบผู้ดูแล</Link></section>:<><ViewingWindowNotice/><section><form className="student-portal-form" onSubmit={submit}><label>เลขประจำตัวนักเรียน 5 หลัก<input inputMode="numeric" pattern="[0-9]{5}" maxLength={5} required value={input} onChange={e=>{setInput(e.target.value);setSelected('')}}/></label><button type="submit">ทดลองมุมมองนักเรียน</button></form>{selected&&<><p>กำลังทดลองเลขประจำตัว {selected}</p><button type="button" onClick={()=>{setSelected('');setInput('')}}>ปิดมุมมองนักเรียน</button></>}</section>{selected&&<SchoolGoogleResults key={staff.uid+'-'+selected} user={staff} previewNumber={selected}/>}</>}<TeacherContact/></main>
 }
 
 function SchoolGoogleLookup(){
@@ -87,15 +95,16 @@ function SchoolGoogleLookup(){
  {checking?<LoadingPreview label="กำลังตรวจสอบบัญชี…"/>:eligible&&user?<><section><h2>บัญชีนักเรียน</h2><p>{user.email}</p><button type="button" onClick={()=>void logout()}>ออกจากระบบ</button></section><SchoolGoogleResults key={user.uid} user={user}/></>:<section><h2>เข้าสู่ระบบนักเรียน</h2><p>ใช้บัญชี Gmail ของโรงเรียน บัญชีตัวเลข@spw.ac.th ไม่ต้องสร้างบัญชีใหม่</p><button type="button" disabled={busy} onClick={()=>void login()}>{busy?'กำลังเข้าสู่ระบบ…':'เข้าสู่ระบบด้วย Google'}</button>{user&&<button type="button" onClick={()=>void logout()}>ออกจากบัญชีที่ไม่ใช่บัญชีนักเรียน</button>}</section>}
  {message&&<p role="alert">{message}</p>}<TeacherContact/><Link href="/">กลับหน้าหลัก</Link></main>
 }
-async function schoolGoogleRequest(user:User,body:object,signal:AbortSignal){
- if(studentAuth().currentUser?.uid!==user.uid)throw Error('identity');
- const bearer=await user.getIdToken();if(signal.aborted||studentAuth().currentUser?.uid!==user.uid)throw Error('identity');
- const response=await fetch('/api/student/school-google',{method:'POST',headers:{Authorization:'Bearer '+bearer,'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store',signal});
+async function schoolGoogleRequest(user:User,body:object,signal:AbortSignal,previewNumber?:string){
+ const auth=previewNumber!==undefined?firebaseServices().auth:studentAuth();
+ if(auth.currentUser?.uid!==user.uid)throw Error('identity');
+ const bearer=await user.getIdToken();if(signal.aborted||auth.currentUser?.uid!==user.uid)throw Error('identity');
+ const response=await fetch(previewNumber!==undefined?'/api/student/admin-preview':'/api/student/school-google',{method:'POST',headers:{Authorization:'Bearer '+bearer,'Content-Type':'application/json'},body:JSON.stringify(previewNumber!==undefined?{...body,studentNumber:previewNumber}:body),cache:'no-store',signal});
  if(response.status===403)throw Error('denied');if(!response.ok)throw Error('unavailable');
- const result=await response.json();if(signal.aborted||studentAuth().currentUser?.uid!==user.uid||!Number.isSafeInteger(result.expiresAt)||result.expiresAt<=Date.now())throw Error('denied');
+ const result=await response.json();if(signal.aborted||auth.currentUser?.uid!==user.uid||!Number.isSafeInteger(result.expiresAt)||result.expiresAt<=Date.now())throw Error('denied');
  return result;
 }
-function SchoolGoogleResults({user}:{user:User}){
+function SchoolGoogleResults({user,previewNumber}:{user:User;previewNumber?:string}){
  const [terms,setTerms]=useState<Term[]>([]),[term,setTerm]=useState(''),[result,setResult]=useState<Result|null>(null),[expires,setExpires]=useState(0),[message,setMessage]=useState(''),[refresh,setRefresh]=useState(0),[filter,setFilter]=useState<'all'|'graded'|'pending'|'missing'>('all');
  const [tab,setTab]=useState<'scores'|'champions'>('scores');
  const active=useRef<AbortController|null>(null);
@@ -103,23 +112,23 @@ function SchoolGoogleResults({user}:{user:User}){
  useEffect(()=>{
   const controller=new AbortController();active.current=controller;setMessage('กำลังโหลดคะแนน…');
   const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(30000)]);
-  schoolGoogleRequest(user,{},signal).then(data=>{if(controller.signal.aborted)return;setTerms(data.terms);setTerm(data.selectedTerm);setResult(data.initialResult);setExpires(data.expiresAt);setMessage(data.terms.length?'':'ยังไม่มีภาคเรียน')}).catch(e=>{if(!controller.signal.aborted)clear(e instanceof Error&&e.message==='denied'?'ไม่พบสิทธิ์ดูคะแนน กรุณาตรวจสอบบัญชีโรงเรียนและเลขประจำตัวกับคุณครู':'โหลดคะแนนไม่ได้ กรุณาลองอีกครั้ง')});
+  schoolGoogleRequest(user,{},signal,previewNumber).then(data=>{if(controller.signal.aborted)return;setTerms(data.terms);setTerm(data.selectedTerm);setResult(data.initialResult);setExpires(data.expiresAt);setMessage(data.terms.length?'':'ยังไม่มีภาคเรียน')}).catch(e=>{if(!controller.signal.aborted)clear(e instanceof Error&&e.message==='denied'?'ไม่พบสิทธิ์ดูคะแนน กรุณาตรวจสอบบัญชีโรงเรียนและเลขประจำตัวกับคุณครู':'โหลดคะแนนไม่ได้ กรุณาลองอีกครั้ง')});
   return()=>controller.abort()
- },[user.uid,refresh]);
+ },[user.uid,previewNumber,refresh]);
  useEffect(()=>{
   if(!expires)return;
   let timer:number;const controller=new AbortController();let busy=false;
-  const check=async()=>{if(busy||controller.signal.aborted)return;busy=true;try{const data=await schoolGoogleRequest(user,{statusOnly:true},AbortSignal.any([controller.signal,AbortSignal.timeout(10000)]));if(!controller.signal.aborted)setExpires(data.expiresAt)}catch{if(!controller.signal.aborted)clear('หมดช่วงเวลาดูคะแนนหรือไม่สามารถตรวจสอบสิทธิ์ได้')}finally{busy=false}};
+  const check=async()=>{if(busy||controller.signal.aborted)return;busy=true;try{const data=await schoolGoogleRequest(user,{statusOnly:true},AbortSignal.any([controller.signal,AbortSignal.timeout(10000)]),previewNumber);if(!controller.signal.aborted)setExpires(data.expiresAt)}catch{if(!controller.signal.aborted)clear('หมดช่วงเวลาดูคะแนนหรือไม่สามารถตรวจสอบสิทธิ์ได้')}finally{busy=false}};
   const tick=()=>{const remaining=expires-Date.now();if(remaining<=0)clear('หมดช่วงเวลาดูคะแนนแล้ว');else timer=window.setTimeout(tick,Math.min(remaining,60000))};
   const hide=()=>{if(document.visibilityState==='hidden')clear('ปิดคะแนนเพื่อความเป็นส่วนตัว กดโหลดคะแนนอีกครั้ง')};const pagehide=()=>clear('ปิดหน้าคะแนนแล้ว');
   tick();const poll=window.setInterval(check,15000);document.addEventListener('visibilitychange',hide);window.addEventListener('pagehide',pagehide);
   return()=>{controller.abort();window.clearTimeout(timer);window.clearInterval(poll);document.removeEventListener('visibilitychange',hide);window.removeEventListener('pagehide',pagehide)}
- },[user.uid,expires]);
- async function change(next:string){active.current?.abort();const controller=new AbortController();active.current=controller;setTerm(next);setFilter('all');setResult(null);setMessage('กำลังโหลดคะแนน…');try{const data=await schoolGoogleRequest(user,{termId:next},AbortSignal.any([controller.signal,AbortSignal.timeout(30000)]));if(!controller.signal.aborted){setResult(data);setExpires(data.expiresAt);setMessage('')}}catch{if(!controller.signal.aborted)clear('โหลดคะแนนไม่ได้ กรุณาลองอีกครั้ง')}}
- return <>{terms.length>0&&expires>Date.now()&&<section><label>ภาคเรียน<select value={term} onChange={e=>void change(e.target.value)}>{terms.map(t=><option key={t.id} value={t.id}>{t.label}</option>)}</select></label></section>}{result&&expires>Date.now()&&<><div className="school-champion-switch" role="group" aria-label="เมนูนักเรียน"><button type="button" aria-pressed={tab==='scores'} onClick={()=>setTab('scores')}>คะแนนและงาน</button><button type="button" aria-pressed={tab==='champions'} onClick={()=>setTab('champions')}>🌸 Sakura Champions</button></div><div hidden={tab!=='scores'}><SakuraGrowth submitted={result.works.filter(w=>w.submitted).length} total={result.works.length}><SubmissionHistory works={result.works}/></SakuraGrowth><section><h2>คะแนนสะสม</h2><strong>{result.summary.points} / {result.summary.possible}</strong></section><SubjectOverview works={result.works}/><section><h2>งานของฉัน</h2><label>สถานะงาน<select value={filter} onChange={e=>setFilter(e.target.value as typeof filter)}><option value="all">ทั้งหมด</option><option value="graded">ตรวจแล้ว</option><option value="pending">รอตรวจ</option><option value="missing">ยังไม่ส่ง</option></select></label>{(filter==='all'||filter==='missing')&&<WorkGroup label="ยังไม่ส่ง" works={result.works.filter(w=>!w.submitted)}/>}{(filter==='all'||filter==='pending')&&<WorkGroup label="ส่งแล้วรอตรวจ" works={result.works.filter(w=>w.submitted&&w.score===null)}/>}{(filter==='all'||filter==='graded')&&<WorkGroup label="ตรวจแล้ว" works={result.works.filter(w=>w.submitted&&w.score!==null)}/>}</section></div>{tab==='champions'&&<SchoolChampions key={user.uid+'-'+term} user={user} term={term} result={result} onDenied={()=>clear('หมดสิทธิ์ดูคะแนน กรุณาเข้าสู่ระบบใหม่')}/>}</>}{message&&<section><p role="status">{message}</p>{!message.startsWith('กำลัง')&&<button type="button" onClick={()=>setRefresh(x=>x+1)}>โหลดคะแนนอีกครั้ง</button>}</section>}</>
+ },[user.uid,previewNumber,expires]);
+ async function change(next:string){active.current?.abort();const controller=new AbortController();active.current=controller;setTerm(next);setFilter('all');setResult(null);setMessage('กำลังโหลดคะแนน…');try{const data=await schoolGoogleRequest(user,{termId:next},AbortSignal.any([controller.signal,AbortSignal.timeout(30000)]),previewNumber);if(!controller.signal.aborted){setResult(data);setExpires(data.expiresAt);setMessage('')}}catch{if(!controller.signal.aborted)clear('โหลดคะแนนไม่ได้ กรุณาลองอีกครั้ง')}}
+ return <>{terms.length>0&&expires>Date.now()&&<section><label>ภาคเรียน<select value={term} onChange={e=>void change(e.target.value)}>{terms.map(t=><option key={t.id} value={t.id}>{t.label}</option>)}</select></label></section>}{result&&expires>Date.now()&&<><div className="school-champion-switch" role="group" aria-label="เมนูนักเรียน"><button type="button" aria-pressed={tab==='scores'} onClick={()=>setTab('scores')}>คะแนนและงาน</button><button type="button" aria-pressed={tab==='champions'} onClick={()=>setTab('champions')}>🌸 Sakura Champions</button></div><div hidden={tab!=='scores'}><SakuraGrowth submitted={result.works.filter(w=>w.submitted).length} total={result.works.length}><SubmissionHistory works={result.works}/></SakuraGrowth><section><h2>คะแนนสะสม</h2><strong>{result.summary.points} / {result.summary.possible}</strong></section><SubjectOverview works={result.works}/><section><h2>งานของฉัน</h2><label>สถานะงาน<select value={filter} onChange={e=>setFilter(e.target.value as typeof filter)}><option value="all">ทั้งหมด</option><option value="graded">ตรวจแล้ว</option><option value="pending">รอตรวจ</option><option value="missing">ยังไม่ส่ง</option></select></label>{(filter==='all'||filter==='missing')&&<WorkGroup label="ยังไม่ส่ง" works={result.works.filter(w=>!w.submitted)}/>}{(filter==='all'||filter==='pending')&&<WorkGroup label="ส่งแล้วรอตรวจ" works={result.works.filter(w=>w.submitted&&w.score===null)}/>}{(filter==='all'||filter==='graded')&&<WorkGroup label="ตรวจแล้ว" works={result.works.filter(w=>w.submitted&&w.score!==null)}/>}</section></div>{tab==='champions'&&<SchoolChampions key={user.uid+'-'+term} user={user} term={term} result={result} previewNumber={previewNumber} onDenied={()=>clear('หมดสิทธิ์ดูคะแนน กรุณาเข้าสู่ระบบใหม่')}/>}</>}{message&&<section><p role="status">{message}</p>{!message.startsWith('กำลัง')&&<button type="button" onClick={()=>setRefresh(x=>x+1)}>โหลดคะแนนอีกครั้ง</button>}</section>}</>
 }
 
-function SchoolChampions({user,term,result,onDenied}:{user:User;term:string;result:Result;onDenied:()=>void}){
+function SchoolChampions({user,term,result,onDenied,previewNumber}:{user:User;term:string;result:Result;onDenied:()=>void;previewNumber?:string}){
  const [hall,setHall]=useState<Hall|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[replay,setReplay]=useState(0),[view,setView]=useState<'room'|'overall'>('room');
  const request=useRef<AbortController|null>(null),last=useRef(0),lock=useRef(false);
  useEffect(()=>()=>request.current?.abort(),[]);
@@ -129,7 +138,7 @@ function SchoolChampions({user,term,result,onDenied}:{user:User;term:string;resu
   if(lock.current||Date.now()-last.current<60000)return;
   lock.current=true;last.current=Date.now();setBusy(true);setMessage('');
   const c=new AbortController();request.current=c;
-  try{const data=await schoolGoogleRequest(user,{termId:term,ranksOnly:true},AbortSignal.any([c.signal,AbortSignal.timeout(30000)]));if(!c.signal.aborted){setHall(data.hall);setReplay(x=>x+1)}}catch(e){if(!c.signal.aborted){setHall(null);if(e instanceof Error&&e.message==='denied')onDenied();else setMessage('คำนวณอันดับไม่ได้ คะแนนเดิมยังดูได้ กรุณาลองอีกครั้งในอีก 1 นาที')}}finally{if(!c.signal.aborted){setBusy(false);lock.current=false}}
+  try{const data=await schoolGoogleRequest(user,{termId:term,ranksOnly:true},AbortSignal.any([c.signal,AbortSignal.timeout(30000)]),previewNumber);if(!c.signal.aborted){setHall(data.hall);setReplay(x=>x+1)}}catch(e){if(!c.signal.aborted){setHall(null);if(e instanceof Error&&e.message==='denied')onDenied();else setMessage('คำนวณอันดับไม่ได้ คะแนนเดิมยังดูได้ กรุณาลองอีกครั้งในอีก 1 นาที')}}finally{if(!c.signal.aborted){setBusy(false);lock.current=false}}
  }
  const board=hall?.[view],winner=board?.rank!==null&&board?.rank!==undefined&&board.rank<=3;
  return <section id="champions" className="hybrid-metric student-hall school-champions"><div className="school-champion-heading"><div><small>SAKURA CHAMPIONS 2.0</small><h2>🌸 Sakura Hall of Fame</h2></div><SakuraAnimalAvatar animal="cat"/></div><p>อันดับจากสัดส่วนการส่งงาน ไม่ใช้คะแนนสอบ และไม่แสดงชื่อหรือคะแนนของเพื่อน</p>
@@ -268,6 +277,7 @@ function ScoreLookup({staff, privateScore = false}: {staff?:User; privateScore?:
         <section><h2>ยังไม่เปิดให้บริการ</h2><Link href="/student-preview">ตัวอย่างหน้าคะแนน</Link></section>
       ) : !code ? (
         <section>
+          {staff&&<p><Link href="/staff/student-preview">🌸 ทดลองมุมมองนักเรียน (ผู้ดูแล)</Link></p>}
           <form className="student-portal-form" onSubmit={submit}>
             <label>{privateScore?'รหัสตรวจคะแนนส่วนตัว':'เลขประจำตัวนักเรียน'}
               <input type="text" name="studentNumber" inputMode="numeric" pattern={privateScore?'[0-9]{20}':'[0-9]{1,32}'}

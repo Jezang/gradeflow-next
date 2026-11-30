@@ -25,9 +25,10 @@ export function verifiedSchoolNumber(token:VerifiedGoogleToken,user:CurrentGoogl
  if(!number||!validStudentProjectionId(token.uid)||user.uid!==token.uid||token.email_verified!==true||token.firebase?.sign_in_provider!=='google.com'||user.disabled!==false||user.emailVerified!==true||schoolEmail(user.email)!==email||!Array.isArray(identities)||!user.providerData?.some(p=>p.providerId==='google.com'&&identities.includes(p.uid)&&schoolEmail(p.email)===email))return null;
  return number;
 }
-export async function readSchoolGoogleResults(db:Firestore,number:string,termId?:string,statusOnly=false,clock=Date.now,ranksOnly=false){
- if(!/^[0-9]{5}$/.test(number)||(termId!==undefined&&!validStudentProjectionId(termId))||(statusOnly&&termId!==undefined)||(ranksOnly&&(statusOnly||termId===undefined)))return null;
+export async function readSchoolGoogleResults(db:Firestore,number:string,termId?:string,statusOnly=false,clock=Date.now,ranksOnly=false,previewAdminUid?:string){
+ if((previewAdminUid!==undefined&&!validStudentProjectionId(previewAdminUid))||!/^[0-9]{5}$/.test(number)||(termId!==undefined&&!validStudentProjectionId(termId))||(statusOnly&&termId!==undefined)||(ranksOnly&&(statusOnly||termId===undefined)))return null;
  return db.runTransaction(async tx=>{
+  if(previewAdminUid!==undefined){const profile=await tx.get(db.doc('profiles/'+previewAdminUid));if(profile.get('active')!==true||!['admin','super_admin'].includes(profile.get('role')))return null;}
   const [config,window]=await tx.getAll(db.doc('portalConfig/student'),db.doc(viewingWindowPath));
   const schedule=viewingWindowStatus(window.data(),clock());
   if(config.get('enabled')!==true||schedule.state!=='open'||schedule.closesAt===null)return null;
