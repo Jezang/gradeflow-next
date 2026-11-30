@@ -88,8 +88,9 @@ export default function MultiClassDeadline({uid,admin,anchor,rows,work,ready,blo
    setArchivePreview(results);setMessage('ตรวจสอบแล้ว '+results.filter(x=>x.total!==null).length+'/'+selected.length+' ห้อง · เป็นข้อมูล ณ เวลาตรวจสอบ ไม่ได้เก็บถาวร');
   }catch{setMessage('ตรวจสอบผลกระทบไม่สำเร็จ')}finally{lock.current=false;setPreviewBusy(false);setParentBusy(false)}
  }
+ const metadataEditingEnabled=process.env.NEXT_PUBLIC_GRADEFLOW_FIREBASE_MODE!=='production';
  async function saveMetadata(){
-  if(lock.current||disabled||!loaded||!chosen.length)return;
+  if(!metadataEditingEnabled||lock.current||disabled||!loaded||!chosen.length)return;
   const selected=items.filter(x=>chosen.includes(x.target.id));
   if(selected.length!==chosen.length||selected.some(x=>!targets.some(t=>t.id===x.target.id))){setMessage('ชุดการสอนเปลี่ยนแล้ว กรุณาโหลดใหม่');return}
   let draft:ReturnType<typeof planMultiAssignmentMetadata>;
@@ -119,7 +120,7 @@ export default function MultiClassDeadline({uid,admin,anchor,rows,work,ready,blo
    setMessage('บันทึกชื่อและคะแนนเต็มสำเร็จ '+count+'/'+selected.length+' ห้อง'+(count!==selected.length?' · ตรวจสอบ Rules และโหลดใหม่ก่อนลองอีกครั้ง':'')+(syncFailed?' · ซิงก์ไม่สำเร็จ '+syncFailed+' ห้อง':''));
   }catch{setMessage('เกิดข้อผิดพลาด กรุณาโหลดผลล่าสุดก่อนลองใหม่')}finally{setLoaded(false);lock.current=false;setBusy(false);setParentBusy(false)}
  }
- return <details className="panel checking-tools multi-class-panel"><summary>จัดการงานหลายห้อง · ชื่อ คะแนนเต็ม และกำหนดส่ง</summary>
+ return <details className="panel checking-tools multi-class-panel"><summary>จัดการงานหลายห้อง · {metadataEditingEnabled?'ชื่อ คะแนนเต็ม และกำหนดส่ง':'กำหนดส่ง'}</summary>
   <p>งาน {String(work.data.title)} · เฉพาะงานที่สร้างพร้อมกันในชุดการสอนเดียวกัน · ไม่แก้ไขคะแนนรายบุคคล</p>
   <button type="button" disabled={disabled||targets.length>MAX_ASSIGNMENT_ROOMS} onClick={()=>void load()}>ตรวจสอบห้องที่มีงานนี้</button>
   {targets.length>MAX_ASSIGNMENT_ROOMS&&<p>รายการห้องมากเกินขีดจำกัด กรุณาแก้ไขทีละห้อง</p>}
@@ -131,11 +132,11 @@ export default function MultiClassDeadline({uid,admin,anchor,rows,work,ready,blo
    <label>หมดเขตแก้งานใหม่ (เวลาไทย)<input type="datetime-local" value={revision} disabled={disabled} onChange={e=>setRevision(e.target.value)}/></label>
    <small>ช่องว่างหมายถึงล้างกำหนดเดิมของห้องที่เลือก</small>
    <button className="primary" disabled={disabled||chosen.length===0}>บันทึกกำหนดส่ง {chosen.length} ห้อง</button>
-   <hr/><strong>แก้ไขชื่อและคะแนนเต็ม</strong>
+   {metadataEditingEnabled&&<><hr/><strong>แก้ไขชื่อและคะแนนเต็ม</strong>
    <label>ชื่องานใหม่<input maxLength={160} value={newTitle} disabled={disabled} onChange={e=>setNewTitle(e.target.value)}/></label>
    <label>คะแนนเต็มใหม่<input type="number" min=".01" max="1000" step="any" value={newMax} disabled={disabled} onChange={e=>setNewMax(e.target.value)}/></label>
    <small>เพิ่มคะแนนเต็มได้เท่านั้น · คะแนนที่บันทึกไว้จะไม่เปลี่ยน แต่สัดส่วนคะแนนอาจเปลี่ยน</small>
-   <button type="button" disabled={disabled||chosen.length===0} onClick={()=>void saveMetadata()}>บันทึกชื่อและคะแนนเต็ม {chosen.length} ห้อง</button>
+   <button type="button" disabled={disabled||chosen.length===0} onClick={()=>void saveMetadata()}>บันทึกชื่อและคะแนนเต็ม {chosen.length} ห้อง</button></>}
    <hr/><strong>ตรวจสอบก่อนเก็บถาวร</strong>
    <small>ดูจำนวนรายการและงานที่ส่งแล้วในแต่ละห้อง · ไม่แก้ข้อมูล ไม่ลบคะแนน</small>
    <button type="button" disabled={disabled||chosen.length===0||chosen.length>10} onClick={()=>void previewArchive()}>ตรวจสอบผลกระทบ {chosen.length} ห้อง</button>
