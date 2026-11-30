@@ -6,7 +6,7 @@ import {assignmentTargets,MAX_ASSIGNMENT_ROOMS,sameAssignmentGroup,sameCourseSco
 import {bangkokInput,timestampMillis,validateDeadlines} from '../../lib/work-tracking';
 import {syncStudentWork} from '../../lib/student-auto-sync-client';
 type Item={target:CourseRow;due:number|null;revision:number|null;title:string;maxScore:number};
-export default function MultiClassDeadline({uid,admin,anchor,rows,work,ready,blocked,setParentBusy}:{uid:string;admin:boolean;anchor:CourseRow;rows:CourseRow[];work:{id:string;data:Record<string,unknown>};ready:boolean;blocked:boolean;setParentBusy:(value:boolean)=>void}){
+export default function MultiClassDeadline({uid,admin,anchor,rows,work,ready,blocked,setParentBusy,onArchiveResult}:{uid:string;admin:boolean;anchor:CourseRow;rows:CourseRow[];work:{id:string;data:Record<string,unknown>};ready:boolean;blocked:boolean;setParentBusy:(value:boolean)=>void;onArchiveResult:(message:string)=>void}){
  const [items,setItems]=useState<Item[]>([]),[chosen,setChosen]=useState<string[]>([]),[due,setDue]=useState(bangkokInput(timestampMillis(work.data.deadline))),[revision,setRevision]=useState(bangkokInput(timestampMillis(work.data.revisionDeadline))),[busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false),[message,setMessage]=useState(''),[results,setResults]=useState<{id:string;room:string;message:string}[]>([]);
  const [newTitle,setNewTitle]=useState(String(work.data.title)),[newMax,setNewMax]=useState(String(work.data.maxScore));
  const [archivePreview,setArchivePreview]=useState<{id:string;room:string;total:number|null;submitted:number|null}[]>([]),[previewBusy,setPreviewBusy]=useState(false);
@@ -88,6 +88,42 @@ export default function MultiClassDeadline({uid,admin,anchor,rows,work,ready,blo
    setArchivePreview(results);setMessage('ตรวจสอบแล้ว '+results.filter(x=>x.total!==null).length+'/'+selected.length+' ห้อง · เป็นข้อมูล ณ เวลาตรวจสอบ ไม่ได้เก็บถาวร');
   }catch{setMessage('ตรวจสอบผลกระทบไม่สำเร็จ')}finally{lock.current=false;setPreviewBusy(false);setParentBusy(false)}
  }
+ const archiveEnabled=process.env.NEXT_PUBLIC_GROUPED_WORK_ARCHIVE_ENABLED==='true';
+ const canArchive=archiveEnabled&&archivePreview.length===chosen.length&&chosen.length>0&&
+  archivePreview.every(row=>chosen.includes(row.id)&&row.total!==null&&row.submitted!==null);
+
+ async function archiveWork() {
+  if(lock.current||disabled||!canArchive)return;
+  if(!window.confirm('นำงานออกจากรายการของ '+chosen.length+' ห้องที่เลือก? คะแนนและประวัติการส่งจะยังเก็บไว้'))return;
+  lock.current=true;
+  setBusy(true);
+  setParentBusy(true);
+  setResults([]);
+  try {
+   const user=firebaseServices().auth.currentUser;
+   if(!user||user.uid!==uid)throw Error('Unauthorized');
+   const token=await user.getIdToken();
+   const outcomes: {id:string;room:string;message:string}[]=[];
+   const rooms=[...archivePreview.filter(row=>row.id!==anchor.id),...archivePreview.filter(row=>row.id===anchor.id)];
+   for(const row of rooms){
+    try {
+     if(firebaseServices().auth.currentUser?.uid!==uid)throw Error('Unauthorized');
+     const response=await fetch('/api/student/archive-work',{
+      method:'POST',
+      headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+      body:JSON.stringify({courseId:row.id,workId:work.id}),
+      signal:AbortSignal.timeout(60_000),
+     });
+     outcomes.push({id:row.id,room:row.room,message:response.ok?'นำงานออกแล้ว':'นำงานออกไม่สำเร็จ'});
+    }catch{outcomes.push({id:row.id,room:row.room,message:'ยังยืนยันผลไม่ได้'})}
+    setResults([...outcomes]);
+   }
+   const summary='นำงานออกสำเร็จ '+outcomes.filter(row=>row.message==='นำงานออกแล้ว').length+'/'+outcomes.length+' ห้อง';
+   setMessage(summary);
+   onArchiveResult(summary+(outcomes.some(row=>row.message!=='นำงานออกแล้ว')?' · '+outcomes.filter(row=>row.message!=='นำงานออกแล้ว').map(row=>'ห้อง '+row.room+' '+row.message).join(', '):''));
+  }catch{setMessage('นำงานออกไม่ได้ กรุณาตรวจสอบบัญชีผู้ใช้')}
+  finally{lock.current=false;setBusy(false);setParentBusy(false);setLoaded(false);setArchivePreview([])}
+ }
  const [expanded,setExpanded]=useState(false);
  const [showArchivePreview,setShowArchivePreview]=useState(false);
  const metadataEditingEnabled=process.env.NEXT_PUBLIC_GRADEFLOW_FIREBASE_MODE!=='production';
@@ -153,7 +189,8 @@ export default function MultiClassDeadline({uid,admin,anchor,rows,work,ready,blo
    <button type="button" disabled={disabled||chosen.length===0||chosen.length>10} onClick={()=>void previewArchive()}>ตรวจสอบผลกระทบ {chosen.length} ห้อง</button>
    {chosen.length>10&&<small>เลือกไม่เกิน 10 ห้องต่อครั้งสำหรับตรวจสอบผลกระทบ</small>}
    {archivePreview.length>0&&<ul className="multi-class-results" aria-label="ผลตรวจสอบก่อนเก็บถาวร">{archivePreview.map(x=><li key={x.id}>ห้อง {x.room} · {x.total===null||x.submitted===null?'ตรวจสอบไม่ได้หรือข้อมูลเกินขีดจำกัด':x.submitted+' ส่งแล้ว / '+x.total+' รายการ'}</li>)}</ul>}
-   <small>ตอนนี้เปิดให้ตรวจสอบผลกระทบก่อนลบงานได้</small></>}
+   {archiveEnabled?<button type="button" disabled={disabled||!canArchive} onClick={()=>void archiveWork()}>นำงานออก {chosen.length} ห้อง</button>:
+    <small>ตอนนี้เปิดให้ตรวจสอบผลกระทบก่อนลบงานได้</small>}</>}
   </form>}
   <p role="status">{message}</p>{results.length>0&&<ul>{results.map(r=><li key={r.id}>ห้อง {r.room} · {r.message}</li>)}</ul>}
   </div>}
