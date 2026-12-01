@@ -55,3 +55,49 @@ test('ZipGrade exam bridge rejects incorrect room, maximum, exam title and recog
  assert.throws(()=>validateZipExamTarget({...examTarget,period:'final',title:'สอบปลายภาค'},'3/2',5,'Midterm Exam'));
  assert.equal(validateZipExamTarget({...examTarget,period:null,title:'Quiz 1'},'3/2',5,'Demo Quiz').period,null);
 });
+
+import {planSyntheticZipBatch,rehearseZipBatch} from '../lib/zipgrade-batch-rehearsal.ts';
+const batchSnapshot={kind:'synthetic-exam-snapshot',target:examTarget,rows:[
+ {id:'00001',active:true,previous:null},
+ {id:'00002',active:true,previous:{score:1,submitted:true,auditId:'synthetic-old',updatedAt:1}},
+]};
+test('synthetic ZipGrade batch saves selected scores including zero, with audit and no original mutation',()=>{
+ const preview=previewZipGrade(base);
+ assert.throws(()=>planSyntheticZipBatch(preview,['00001'],batchSnapshot,false));
+ const plan=planSyntheticZipBatch(preview,['00001','00002'],batchSnapshot,true);
+ assert.throws(()=>rehearseZipBatch(plan,batchSnapshot,false));
+ const result=rehearseZipBatch(plan,batchSnapshot,true);
+ assert.deepEqual(result.receipts.map(r=>r.state),['saved','saved']);
+ assert.deepEqual(result.snapshot.rows.map(r=>r.previous.score),[5,0]);
+ assert.equal(result.snapshot.rows[1].previous.updatedAt,2);
+ assert.ok(result.snapshot.rows[0].previous.auditId.startsWith('synthetic:'));
+ assert.equal(batchSnapshot.rows[0].previous,null);
+ assert.equal(batchSnapshot.rows[1].previous.score,1);
+});
+test('batch requires active roster and rejects stale score or revision, changed exam scope and modified operation',()=>{
+ const preview=previewZipGrade(base);
+ const plan=planSyntheticZipBatch(preview,['00001','00002'],batchSnapshot,true);
+ const changed=structuredClone(batchSnapshot);changed.rows[1].previous.auditId='new-audit';
+ assert.deepEqual(rehearseZipBatch(plan,changed,true).receipts.map(r=>r.state),['saved','blocked']);
+ const inactive=structuredClone(batchSnapshot);inactive.rows[0].active=false;
+ assert.throws(()=>planSyntheticZipBatch(preview,['00001'],inactive,true));
+ assert.deepEqual(rehearseZipBatch(plan,inactive,true).receipts.map(r=>r.state),['blocked','not-attempted']);
+ assert.throws(()=>rehearseZipBatch(plan,{...batchSnapshot,target:{...examTarget,workId:'other-work'}},true));
+ const tampered=structuredClone(plan);tampered.entries[0].score=4;
+ assert.throws(()=>rehearseZipBatch(tampered,batchSnapshot,true));
+ assert.throws(()=>planSyntheticZipBatch(preview,Array.from({length:51},(_,i)=>String(i).padStart(5,'0')),batchSnapshot,true));
+ const stale=structuredClone(batchSnapshot);stale.rows[1].previous.score=2;
+ assert.throws(()=>planSyntheticZipBatch(preview,['00002'],stale,true));
+});
+test('batch handles partial failure and unknown acknowledgement without automatic replay',()=>{
+ const plan=planSyntheticZipBatch(previewZipGrade(base),['00001','00002'],batchSnapshot,true);
+ const partial=rehearseZipBatch(plan,batchSnapshot,true,{failAt:1});
+ assert.deepEqual(partial.receipts.map(r=>r.state),['saved','blocked']);
+ assert.equal(partial.snapshot.rows[1].previous.score,1);
+ const unknown=rehearseZipBatch(plan,batchSnapshot,true,{unknownAt:0});
+ assert.deepEqual(unknown.receipts.map(r=>r.state),['unknown','not-attempted']);
+ assert.equal(unknown.snapshot.rows[0].previous.score,5);
+ const retry=rehearseZipBatch(plan,unknown.snapshot,true,{previousReceipts:unknown.receipts});
+ assert.deepEqual(retry.receipts.map(r=>r.state),['blocked','not-attempted']);
+ assert.equal(retry.snapshot.rows[0].previous.updatedAt,1);
+});
