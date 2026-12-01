@@ -35,7 +35,7 @@ test('exam demo supports touch answers and page lifecycle fallback without real 
  const notice=page.getByRole('dialog',{name:'ตรวจพบการออกจากหน้าสอบ'});
  await expect(notice).toBeVisible();
  await expect(notice.getByText(/ครั้งที่ 1/)).toBeVisible();
- await expect(page.getByRole('button',{name:'ส่งคำตอบทดลอง'})).toBeDisabled();
+ await expect(page.locator('button').filter({hasText:'ส่งคำตอบทดลอง'})).toBeDisabled();
  await notice.getByRole('button',{name:'รับทราบและทำข้อสอบต่อ'}).click();
  await expect(notice).toHaveCount(0);
  await expect(page.getByText(/หน้าสอบไม่แสดง 1 ครั้ง/)).toBeVisible();
