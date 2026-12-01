@@ -41,7 +41,11 @@ test('wallet emulator persists atomic credits and debits, rejects replays and de
 test('wallet rehearsal rejects non-demo projects',()=>assert.throws(()=>openWalletEmulator('production')));
 
 test('score reservations and teacher review are atomic, replay-safe and separate from real grades',async()=>{
- const project='demo-gf-wallet-'+randomUUID().slice(0,8),connection=openWalletEmulator(project);
+ const project='demo-gf-wallet-'+randomUUID().slice(0,8);
+ const m=/^(127\.0\.0\.1|localhost):(\d{1,5})$/.exec(process.env.FIRESTORE_EMULATOR_HOST||'');
+ assert.ok(m&&Number(m[2])>=1&&Number(m[2])<=65535);
+ const env=await initializeTestEnvironment({projectId:project,firestore:{host:m[1],port:Number(m[2]),rules:"rules_version = '2'; service cloud.firestore { match /databases/{database}/documents { match /{path=**} { allow read, write: if false; } } }"}});
+ const connection=openWalletEmulator(project);
  const db=connection.db,student='demo-1',id='request-001',teacher='demo-teacher';
  const wallet=db.doc('sakuraWalletRehearsal/'+student);
  const read=async()=> (await wallet.get()).data();
@@ -65,6 +69,9 @@ test('score reservations and teacher review are atomic, replay-safe and separate
   await assert.rejects(reviewWalletScore(db,teacher,student,id,'rejected','Changed'));
   const saved=(await wallet.collection('requests').doc(id).get()).data();
   assert.equal(saved.writeStatus,'not-written');assert.equal(saved.reviewer,teacher);
+  assert.ok(saved.createdAt.toMillis()<=saved.reviewedAt.toMillis());
+  const client=env.authenticatedContext(student).firestore(),privateRequest=doc(client,'sakuraWalletRehearsal',student,'requests',id);
+  await assertFails(getDoc(privateRequest));await assertFails(setDoc(privateRequest,{status:'approved'}));
   assert.equal((await wallet.collection('events').get()).size,3);
   assert.equal((await db.doc('sakuraWalletRehearsal/demo-2').get()).exists,false);
   await applyWalletDemo(db,'demo-2','demo-2',{kind:'attendance',token:sampleQr,at:1000});
@@ -75,5 +82,5 @@ test('score reservations and teacher review are atomic, replay-safe and separate
   await applyWalletDemo(db,'demo-2','demo-2',{kind:'costume',item:'sakura-frame'});
   assert.equal((await second.get()).data().balance,3);
   assert.deepEqual((await second.get()).data().approved,{before:0,after:0});
- }finally{await connection.close()}
+ }finally{await connection.close();await env.cleanup()}
 });
