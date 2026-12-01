@@ -1,8 +1,9 @@
 export const EVOLUTION_PLAN=[
- {title:'Smart Teacher & Exam',items:['Google Sheets ซิงก์สองทาง (PR #90 ผ่าน CI; การเชื่อมจริงยังไม่เปิด)','ZipGrade Import · แปลงคะแนน · วิเคราะห์ข้อสอบ','SGS Export / Assistant · ตรวจสอบก่อนกรอก','Smart Grading · หลายห้อง · Backup & Undo']},
+ {title:'Academic & Recovery',items:['ทดสอบบันทึกผลประเมินและ Auto Save ผ่านเบราว์เซอร์ / Emulator','ตรวจรับ Firebase Staging ก่อนเปิดบันทึกถาวร','Smart Grading · คะแนนเสริม · ปพ.5 · Backup & Undo','แก้ 0 ร มส · คำร้อง · สอบซ่อม · การอนุมัติ']},
+ {title:'Smart Teacher & Exam',items:['Google Sheets ซิงก์สองทาง (PR #90 ผ่าน CI; การเชื่อมจริงยังไม่เปิด)','ZipGrade Import · แปลงคะแนน · วิเคราะห์ข้อสอบ','สอบออนไลน์ · ทดสอบมาตรการลดการทุจริตบนมือถือ']},
  {title:'Attendance, Merit & Criteria',items:['QR เช็กชื่อ / ตรวจงาน / ให้คะแนนพิเศษ','มา สาย ลา ขาด · ป้องกันสแกนซ้ำ','Sakura Merit แยกจาก Coin · แลกตามเกณฑ์ครูอนุมัติ','เกณฑ์คะแนน เกรด จิตพิสัย และเงื่อนไขแลกแต้มที่นักเรียนดูได้']},
- {title:'Student World & Profile',items:['Avatar Studio ครูและนักเรียน · ชุด ไอเทม สัตว์เลี้ยง','Champions · Coin · XP · Shop · Inventory','Garden · Passport · Quest · Festival · Yearbook','ภาพ Champions / Avatar / Garden สำหรับ IG Story และ Post']},
- {title:'Academic & Recovery',items:['แก้ 0 ร มส · คำร้อง · สอบซ่อม · การอนุมัติ','SGS · ปพ.5 · อ่าน คิด วิเคราะห์ เขียน · คุณลักษณะ','PLC & Research · AI Teacher Assistant']},
+ {title:'Student World & Profile',items:['Avatar Studio ครูและนักเรียน · ชุด ไอเทม สัตว์เลี้ยง','Skin Studio นักเรียน · ตู้เสื้อผ้า · ทดลองสวม · ปลดล็อกชุด · บันทึกชุดโปรด (แผนพัฒนา)','Champions · Coin · XP · Shop · Inventory','Garden · Passport · Quest · Festival · Yearbook','ภาพ Champions / Avatar / Garden สำหรับ IG Story และ Post']},
  {title:'Timetable',items:['ตารางสอนครูและตารางเรียนเฉพาะห้อง','คาบปัจจุบันและถัดไป · ปฏิทินงานและสอบ','เชื่อมเช็กชื่อและตรวจงาน']},
- {title:'UX, Themes & Motion',items:['จัดหมวดเมนู · แท็บ · ลดหน้าที่ยาว','คง Sakura Light, Matcha Calm, Sakura Night','เพิ่ม Matcha Forest, Lavender Dream, Magic Academy','มาสคอต แอนิเมชันเบา ๆ · รองรับ reduced motion · โปรไฟล์ครู']},
+ {title:'UX, Themes & Motion',items:['จัดหมวดเมนู · แท็บ · ลดหน้าที่ยาว','คง Sakura Light, Matcha Calm, Sakura Night','เพิ่ม Matcha Forest, Lavender Dream, Magic Academy','มาสคอต แอนิเมชันเบา ๆ · รองรับ reduced motion · โปรไฟล์ครู','PLC & Research · AI Teacher Assistant','ตรวจรับระบบรวมก่อนเผยแพร่ 2.0']},
+ {title:'SGS · กำลังพัฒนา',items:['พักการเชื่อม SGS จริงและ Auto Fill จนกว่าระบบ SGS จะเปิดให้ตรวจสอบ','ใช้เครื่องมือเตรียมข้อมูลและทดลองกับข้อมูลจำลองได้เท่านั้น · ยังไม่รองรับการกรอก SGS จริง','ไม่ขวางการตรวจรับหรือเผยแพร่ฟังก์ชันอื่นที่ผ่านเกณฑ์ความปลอดภัย','ตรวจรูปแบบและทดสอบการเชื่อมจริงแยกต่างหากเมื่อ SGS พร้อม']},
 ] as const;
