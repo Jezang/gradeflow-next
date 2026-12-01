@@ -4,3 +4,19 @@ test('invalid evaluation and impossible attendance rejected',()=>{assert.throws(
 test('export preserves scores, blanks and student ID, not official form',()=>{const scope={course:'demo',term:'2/2569',subject:'TEST',room:'demo'},scores=[30,20,30,20].map(weight=>({weight,earned:weight,possible:weight,complete:true}));const data=academicPreview({scope,rows:[{id:'00001',name:'Synthetic',scores,percent:100}],bonusEnabled:false,bonuses:{},policy:{mode:'exact',decimals:0,threshold:.5},criteria:'80,75,70,65,60,55,50'});const table=assessmentReview(scope,data,{'00001':{...blankAssessment(),readingOverall:'2'}});assert.equal(table[5][0],'00001');assert.deepEqual(table[5].slice(0,data.rows[0].cells.length),data.rows[0].cells);assert.deepEqual(table[4].slice(-17),ASSESS_HEADERS);assert.equal(table[5].at(-3),2);assert.equal(table[5].at(-1),null)});
 
 test('English preset masks excluded fields without deleting their draft values; other subjects retain all options',()=>{const d=blankAssessment();d.character.fill('3');d.reading.fill('2');d.character[1]='0';const a=assessmentValues(d,ENGLISH_SELECTION);assert.deepEqual(a.slice(0,8),[null,0,null,3,3,null,null,null]);assert.deepEqual(a.slice(8,13),[null,2,null,2,2]);assert.equal(d.character[0],'3');assert.equal(assessmentValues(d,defaultAssessmentSelection())[0],3);assert.equal(validateSelection({character:[2,2],reading:[5]}),false);assert.throws(()=>assessmentValues(d,{character:[9],reading:[1]}))});
+
+test('English PP.5 export keeps fixed columns, selected zeros, unselected blanks and manual summaries across the full roster',()=>{
+ const scope={course:'demo',term:'2/2569',subject:'English',room:'demo'};
+ const scores=[30,20,30,20].map(weight=>({weight,earned:weight,possible:weight,complete:true}));
+ const data=academicPreview({scope,rows:[{id:'00001',name:'Synthetic One',scores,percent:100},{id:'00002',name:'Synthetic Two',scores,percent:100}],bonusEnabled:false,bonuses:{},policy:{mode:'exact',decimals:0,threshold:.5},criteria:'80,75,70,65,60,55,50'});
+ const d=blankAssessment();d.character.fill('3');d.reading.fill('2');d.character[1]='0';d.reading[3]='0';d.characterOverall='1';d.readingOverall='0';d.planned='20';d.attended='18';
+ const table=assessmentReview(scope,data,{'00001':d},ENGLISH_SELECTION);
+ assert.match(table[3][1],/คุณลักษณะข้อ 2,4,5/);assert.match(table[3][1],/อ่านคิดเขียนข้อ 2,4,5/);
+ assert.deepEqual(table[4].slice(-17),ASSESS_HEADERS);
+ const first=table.slice(5).find(row=>row[0]==='00001'),second=table.slice(5).find(row=>row[0]==='00002');
+ assert.ok(first);assert.ok(second);assert.equal(first.length,table[4].length);assert.equal(second.length,table[4].length);
+ assert.deepEqual(first.slice(-17),[null,0,null,3,3,null,null,null,null,2,null,0,2,1,0,20,18]);
+ assert.deepEqual(second.slice(-17),Array(17).fill(null));
+ for(const row of [first,second])assert.deepEqual(row.slice(0,-17),data.rows.find(r=>r.cells[0]===row[0]).cells);
+ assert.deepEqual(assessmentReview(scope,data,{'00001':d},defaultAssessmentSelection()).slice(5).find(row=>row[0]==='00001').slice(-17,-9),[3,0,3,3,3,3,3,3]);
+});
