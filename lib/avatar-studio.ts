@@ -1,7 +1,7 @@
 export const AVATAR_CHOICES={
  animal:['cat','rabbit','bear','panda'],
  hat:['none','flower','wizard','crown','beret'],
- outfit:['mint','rose','lavender','wizard'],
+ outfit:['mint','rose','lavender','wizard','uniform','hoodie','royal'],
  accessory:['none','star','book','wand'],
  background:['sakura','forest','lavender','magic'],
  frame:['none','rose','gold','moon'],
