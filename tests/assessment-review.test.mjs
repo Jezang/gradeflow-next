@@ -1,3 +1,4 @@
+import {savedAssessmentSgsPlan} from '../lib/assessment-sgs-review.ts';
 import {presetToStored,presetFromStored,presetWritePlan} from '../lib/assessment-preset.ts';
 import {assessmentToStored,assessmentFromStored,assessmentWritePlan,bulkAssessmentDrafts} from '../lib/assessment-persistence.ts';
 import test from 'node:test';import assert from 'node:assert/strict';import {blankAssessment,assessmentValues,assessmentReview,CHARACTER_FIELDS,ASSESS_HEADERS,ENGLISH_SELECTION,defaultAssessmentSelection,validateSelection} from '../lib/assessment-review.ts';import {academicPreview} from '../lib/academic-bridge.ts';
@@ -53,4 +54,20 @@ test('course assessment preset round trips English items 2, 4, 5 and rejects inv
  for(const bad of [{character:[2,2],reading:[]},{character:[9],reading:[]},{character:[],reading:[6]},{character:[],reading:[1.5]}])assert.throws(()=>presetToStored(bad));
  for(const bad of [{characterMask:256,readingMask:26},{characterMask:26,readingMask:32},{characterMask:-1,readingMask:0},{characterMask:26.5,readingMask:0}])assert.throws(()=>presetFromStored(bad));
  assert.throws(()=>presetWritePlan(old,0,selection));
+});
+
+test('SGS saved assessment review keeps zero, skips blanks and excludes unselected criteria',()=>{
+ const scope={course:'course-demo',term:'2/2569',room:'M2-2',subject:'ENG'},d=blankAssessment();
+ d.character[0]='3';d.character[1]='0';d.character[3]='2';d.reading[4]='3';d.characterOverall='3';d.planned='20';
+ const input={scope,roster:['00002','00001','00003'],ids:['00001','00002'],selection:{character:[5,2,4],reading:[5]},saved:{'00001':{revision:2,draft:d},'00002':{revision:0,draft:blankAssessment()}},createdAt:'2026-12-01T03:00:00Z'};
+ const plan=savedAssessmentSgsPlan(input);
+ assert.deepEqual(plan.cells,[{id:'00001',field:'character2',level:0,revision:2},{id:'00001',field:'character4',level:2,revision:2},{id:'00001',field:'reading5',level:3,revision:2}]);
+ assert.equal(plan.blank,5);assert.equal(plan.students,1);const packet=JSON.parse(plan.json);assert.equal(packet.kind,'saved-gradeflow-review-only');assert.deepEqual(packet.scope,scope);assert.deepEqual(packet.selection,{character:[2,4,5],reading:[5]});
+ assert.throws(()=>savedAssessmentSgsPlan({...input,ids:['00003']}));
+ assert.throws(()=>savedAssessmentSgsPlan({...input,ids:['00001','00001']}));
+ assert.throws(()=>savedAssessmentSgsPlan({...input,roster:['00001','00001']}));
+ assert.throws(()=>savedAssessmentSgsPlan({...input,selection:{character:[1],reading:[5]}}));
+ assert.throws(()=>savedAssessmentSgsPlan({...input,selection:{character:[],reading:[]}}));
+ assert.throws(()=>savedAssessmentSgsPlan({...input,saved:{...input.saved,'00001':{revision:0,draft:d}}}));
+ assert.throws(()=>savedAssessmentSgsPlan({...input,createdAt:'invalid'}));
 });
