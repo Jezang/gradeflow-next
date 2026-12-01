@@ -308,3 +308,44 @@ if(allowed){
   expect(blocked).toEqual([]);
  });
 }
+
+if(allowed){
+ test('hosted village festivals preserve private homes and respect reduced motion',async({page})=>{
+  const blocked=await forbidNetworkMutation(page);
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.goto('/staging/merit-approval');
+  await page.getByRole('navigation',{name:'เมนู Sakura Studio'}).getByRole('button',{name:'บ้าน',exact:true}).click();
+  const life=page.getByRole('region',{name:'Sakura Life'});
+  await life.getByRole('navigation',{name:'เมนู Sakura Life'}).getByRole('button',{name:'หมู่บ้าน',exact:true}).click();
+  const festival=life.getByRole('region',{name:'เทศกาลหมู่บ้าน',exact:true});
+  const selector=festival.getByLabel('เทศกาลหมู่บ้าน',{exact:true}),motion=festival.getByLabel('เปิดแอนิเมชันเทศกาล');
+  const scene=festival.locator('.festival-scene'),particle=scene.locator('.festival-particle').first();
+  const animation=()=>particle.evaluate(e=>getComputedStyle(e).animationName);
+  await expect(motion).not.toBeChecked();
+  await expect.poll(animation).toBe('none');
+  const privateHome=festival.getByRole('button',{name:'เยี่ยมบ้านเพื่อน 2',exact:true});
+  await expect(privateHome).toBeDisabled();
+  for(const id of ['christmas','halloween','magic','sakura']){
+   await selector.selectOption(id);
+   await expect(scene).toHaveAttribute('data-festival',id);
+   await expect(privateHome).toBeDisabled();
+   await expect(scene.locator('.village-card')).toHaveCount(3);
+   await noOverflow(page);
+  }
+  await motion.check();
+  await expect.poll(animation).toBe('life-festival-drift');
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await expect.poll(animation).toBe('none');
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await motion.uncheck();
+  await expect.poll(animation).toBe('none');
+  await page.getByLabel('นักเรียน',{exact:true}).selectOption('demo-2');
+  await life.getByLabel('เปิดบ้านให้เพื่อนชม').check();
+  await page.getByLabel('นักเรียน',{exact:true}).selectOption('demo-1');
+  await selector.selectOption('christmas');
+  await privateHome.click();
+  await expect(life.getByRole('region',{name:'บ้านที่กำลังเยี่ยม'})).toBeVisible();
+  await expect(life.getByRole('button',{name:'ส่งหัวใจให้เพื่อน'})).toBeEnabled();
+  expect(blocked).toEqual([]);
+ });
+}
