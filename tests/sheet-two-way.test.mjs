@@ -185,3 +185,49 @@ test('recovery never proposes clearing previously blank destination and rejects 
  edited.writeStatus='written';
  assert.throws(()=>previewReviewRecovery(JSON.stringify(edited),draftScope,5,historyRows));
 });
+
+import {planSyntheticSync,rehearseSyntheticSync} from '../lib/sheet-sync-rehearsal.ts';
+const simCell=(score,revision=1,protectedCell=false)=>({score,revision,protected:protectedCell});
+const syntheticSync={scope:'synthetic-course-work-tab',max:5,rows:[
+ {studentId:'00001',row:5,web:simCell(0),sheet:simCell(null)},
+ {studentId:'00002',row:6,web:simCell(2),sheet:simCell(4),baseline:2},
+ {studentId:'00003',row:7,web:simCell(3),sheet:simCell(5),baseline:1},
+ {studentId:'00004',row:8,web:simCell(1),sheet:simCell(4,1,true)},
+ {studentId:'00005',row:9,web:simCell(3),sheet:simCell(null),baseline:3},
+]};
+test('synthetic two-way sync requires confirmation, preserves zero and excludes protected and unresolved cells',()=>{
+ const plan=planSyntheticSync(syntheticSync,{'00003':'web'});
+ assert.deepEqual(plan.operations.map(x=>[x.studentId,x.destination,x.value]),[['00001','sheet',0],['00002','web',4],['00003','sheet',3]]);
+ assert.throws(()=>rehearseSyntheticSync(plan,syntheticSync,false));
+ const result=rehearseSyntheticSync(plan,syntheticSync,true);
+ assert.deepEqual(result.receipts.map(x=>x.state),['applied','applied','applied']);
+ assert.equal(result.snapshot.rows[0].sheet.score,0);
+ assert.equal(result.snapshot.rows[1].web.revision,2);
+ assert.equal(syntheticSync.rows[0].sheet.score,null);
+ assert.equal(result.snapshot.rows[3].sheet.score,4);
+ assert.equal(result.snapshot.rows[4].sheet.score,null);
+ assert.throws(()=>planSyntheticSync(syntheticSync,{'00004':'web'}));
+});
+test('synthetic sync stops at changed revision even when score is identical, and blocks moved rows',()=>{
+ const plan=planSyntheticSync(syntheticSync,{'00003':'web'});
+ const latest=structuredClone(syntheticSync);latest.rows[1].sheet.revision++;
+ const result=rehearseSyntheticSync(plan,latest,true);
+ assert.deepEqual(result.receipts.map(x=>x.state),['applied','blocked','not-attempted']);
+ assert.equal(result.snapshot.rows[1].web.score,2);
+ const moved=structuredClone(syntheticSync);moved.rows[0].row=20;
+ assert.equal(rehearseSyntheticSync(plan,moved,true).receipts[0].state,'blocked');
+ assert.throws(()=>rehearseSyntheticSync(plan,{...latest,scope:'wrong-room'},true));
+});
+test('synthetic sync records partial failure and lost acknowledgement without blindly retrying',()=>{
+ const plan=planSyntheticSync(syntheticSync,{'00003':'web'});
+ const failed=rehearseSyntheticSync(plan,syntheticSync,true,{failAt:1});
+ assert.deepEqual(failed.receipts.map(x=>x.state),['applied','blocked','not-attempted']);
+ const uncertain=rehearseSyntheticSync(plan,syntheticSync,true,{unknownAt:1});
+ assert.deepEqual(uncertain.receipts.map(x=>x.state),['applied','unknown','not-attempted']);
+ assert.equal(uncertain.snapshot.rows[1].web.score,4);
+ const retry=rehearseSyntheticSync(plan,uncertain.snapshot,true,{previous:uncertain.receipts});
+ assert.deepEqual(retry.receipts.map(x=>x.state),['blocked','not-attempted','not-attempted']);
+ assert.equal(retry.snapshot.rows[1].web.revision,2);
+ const altered=structuredClone(plan);altered.operations[0].value=5;
+ assert.throws(()=>rehearseSyntheticSync(altered,syntheticSync,true));
+});
