@@ -2,6 +2,8 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {firebaseServices} from '../../lib/firebase';
+import {loadGradingProfile,saveGradingProfile} from '../../lib/grading-profile-firestore';
+import {gradingProfileToStored} from '../../lib/grading-profile';
 import {loadBonus,saveBonus} from '../../lib/bonus-firestore';
 import {blankBonus,bonusToStored} from '../../lib/bonus-persistence';
 import type {BonusDraft} from '../../lib/bulk-bonus';
@@ -120,12 +122,39 @@ export function WeightedGradePreview({ students, works, scope }: {
   finally{bonusLock.current=false;if(generation===bonusGeneration.current){setBonusLoaded({...loadedBonus,revisions,original});setBonusBusy(false)}}
  }
 
+ const persistentProfile=!!scope&&process.env.NEXT_PUBLIC_GRADING_PROFILE_PILOT==='true';
+ const [profileState,setProfileState]=useState<{course:string;actor:string;revision:number}|null>(null),[profileBusy,setProfileBusy]=useState(false),[profileMessage,setProfileMessage]=useState('');
+ const profileLock=useRef(false);
+ async function loadProfile(){
+  if(!scope||!persistentProfile||profileLock.current||bonusBusy)return;
+  if(!window.confirm('โหลดเกณฑ์ฉบับร่าง 30/20/30/20 และแทนที่การตั้งค่าปัจจุบัน? ไม่แก้คะแนนต้นทาง'))return;
+  const {db,auth}=firebaseServices(),actor=auth.currentUser?.uid;if(!actor){setProfileMessage('กรุณาเข้าสู่ระบบใหม่');return}
+  const generation=bonusGeneration.current;profileLock.current=true;setProfileBusy(true);
+  try{const result=await loadGradingProfile(db,scope.course);if(generation!==bonusGeneration.current||auth.currentUser?.uid!==actor)return;
+   if(!standard){setCategories(standardCourseCategories());setAssignments({})}
+   setDraft(result.profile.criteria);setTotalPolicy(result.profile.policy);setBonusEnabled(result.profile.bonusEnabled);
+   setProfileState({course:scope.course,actor,revision:result.revision});setProfileMessage(result.revision?'โหลดเกณฑ์ฉบับร่างแล้ว · ตรวจหมวดงานก่อนใช้':'ยังไม่มีเกณฑ์ที่บันทึก · ใช้ค่าเริ่มต้นและปรับได้');
+  }catch(e){if(generation===bonusGeneration.current){setProfileState(null);setProfileMessage(e instanceof Error?e.message:'โหลดเกณฑ์ไม่ได้')}}
+  finally{profileLock.current=false;if(generation===bonusGeneration.current)setProfileBusy(false)}
+ }
+ async function saveProfile(){
+  if(!scope||!persistentProfile||!standard||profileState?.course!==scope.course||profileLock.current||bonusBusy)return;
+  const profile={criteria:draft,policy:totalPolicy,bonusEnabled};
+  try{gradingProfileToStored(profile)}catch(e){setProfileMessage(e instanceof Error?e.message:'เกณฑ์ไม่ถูกต้อง');return}
+  if(!window.confirm('บันทึกเกณฑ์ฉบับร่างของรายวิชานี้? ไม่ประกาศเกรดหรือแก้คะแนนจริง'))return;
+  const {db,auth}=firebaseServices();if(auth.currentUser?.uid!==profileState.actor){setProfileMessage('บัญชีเปลี่ยน กรุณาโหลดใหม่');return}
+  const generation=bonusGeneration.current;profileLock.current=true;setProfileBusy(true);
+  try{const result=await saveGradingProfile(db,scope.course,profileState.actor,profileState.revision,profile);if(generation===bonusGeneration.current&&auth.currentUser?.uid===profileState.actor){setProfileState({...profileState,revision:result.revision});setProfileMessage(result.changed?'บันทึกเกณฑ์ฉบับร่างแล้ว':'ไม่มีการเปลี่ยนแปลง')}}
+  catch(e){if(generation===bonusGeneration.current)setProfileMessage(e instanceof Error?e.message:'บันทึกเกณฑ์ไม่ได้')}
+  finally{profileLock.current=false;if(generation===bonusGeneration.current)setProfileBusy(false)}
+ }
  const display=(n:number|null|undefined)=>n==null?'—':n.toLocaleString('th-TH',{maximumFractionDigits:6});
  function setBonus(id:string,part:'mid'|'final',value:string){setBonuses(old=>({...old,[id]:{...(Object.hasOwn(old,id)?old[id]:{mid:'',final:''}),[part]:value}}))}
  const criteria = parseCriteria(draft);
  const validCriteria = criteria!==null;
  const categorized=allWorksCategorized(works.map(w=>w.id),assignments,categories.length);
- const rows = categorized?summarizeWeightedGrades(students, works, categories.map((category, index) => ({
+ const waitingBonus=standard&&bonusEnabled&&persistentBonus&&!loadedBonus;
+ const rows = categorized&&!waitingBonus?summarizeWeightedGrades(students, works, categories.map((category, index) => ({
   weight: category.weight.trim() ? Number(category.weight) : NaN,
   workIds: works.filter(work => assignments[work.id] === index).map(work => work.id),
  }))):null;
@@ -133,6 +162,8 @@ export function WeightedGradePreview({ students, works, scope }: {
   <h3>Smart Criteria · ตัวอย่างเกรดถ่วงน้ำหนัก</h3>
   <p>ปรับหมวด น้ำหนัก และเกณฑ์สำหรับรายวิชานี้ · ฉบับร่าง ยังไม่บันทึกหรือเผยแพร่ให้นักเรียน และไม่เปลี่ยนคะแนนจริง</p>
   <p>แม่แบบหลัก 30 / 20 / 30 / 20 รวม 100 คะแนน · เลือกหมวดของงานแต่ละรายการก่อนคำนวณ ไม่ย้ายงานหรือเปลี่ยนคะแนนเดิม</p>
+  {persistentProfile&&<section className="panel"><h4>Smart Grading Profile · ฉบับร่าง 30–20–30–20</h4><div className="filters"><button type="button" disabled={profileBusy||bonusBusy} onClick={()=>void loadProfile()}>โหลดเกณฑ์ประจำวิชา</button><button type="button" disabled={profileBusy||bonusBusy||!standard||profileState?.course!==scope?.course||!profileState} onClick={()=>void saveProfile()}>บันทึกเกณฑ์ประจำวิชา</button></div><p>เก็บเกณฑ์ตัดเกรด การปัด และตัวเลือกคะแนนเสริม · ยังไม่เก็บการจัดหมวดรายงาน · ไม่ประกาศเกรด</p><p role="status">{profileMessage}</p></section>}
+  <fieldset disabled={profileBusy} style={{border:0,padding:0,minWidth:0}}>
   <button type="button" onClick={()=>{if(window.confirm('คืนค่าแม่แบบ 30/20/30/20 และล้างการจัดหมวดฉบับร่าง?')){setCategories(standardCourseCategories());setAssignments({})}}}>ใช้แม่แบบ 30/20/30/20</button>
   {!works.length ? <p>ยังไม่มีงานที่เปิดใช้งาน</p> : <>
    {categories.map((category, index) => <div className="filters" key={index}>
@@ -158,8 +189,8 @@ export function WeightedGradePreview({ students, works, scope }: {
    <label>เกณฑ์ 4, 3.5, 3, 2.5, 2, 1.5, 1 (%)<input value={draft}
     onChange={event => setDraft(event.target.value)} /></label>
    {!validCriteria && <p role="alert">กรอกเกณฑ์ 7 ค่า จากมากไปน้อย ระหว่าง 0–100%</p>}{criteria&&<details><summary>ตรวจตัวอย่างเกณฑ์ที่นักเรียนจะเห็น</summary><table><thead><tr><th>เกรด</th><th>ร้อยละขั้นต่ำ</th></tr></thead><tbody>{GRADE_LABELS.map((label,i)=><tr key={label}><td>{label}</td><td>{criteria[i]}%</td></tr>)}<tr><td>0</td><td>ต่ำกว่า {criteria[6]}%</td></tr></tbody></table><small>ตัวอย่างเท่านั้น ยังไม่ประกาศใช้</small></details>}
-   <details><summary>คะแนนรวม · ตัวเลือกคะแนนเสริมและการปัดคะแนน</summary><p>คะแนนเสริมแยกจากคะแนนสอบจริง · ก่อนรวมสอบกลางภาคไม่เกิน 50 และช่วงปลายภาคไม่เกิน 50 · ไม่เปลี่ยนคะแนนต้นทาง</p><label><input type="checkbox" checked={activeBonus} disabled={!standard||bonusBusy||(persistentBonus&&!loadedBonus)} onChange={e=>setBonusEnabled(e.target.checked)}/> เปิดช่องคะแนนเสริมกลางภาค / ปลายภาค (ไม่บังคับ)</label>{!standard&&<p>ใช้คะแนนเสริมได้เฉพาะแม่แบบ 30/20/30/20 ที่มีหมวดตรงกัน · ฉบับร่างคะแนนเสริมจะไม่ถูกนำมารวมเมื่อเปลี่ยนแม่แบบ</p>}{persistentBonus&&<section><h4>คะแนนเสริมฉบับร่าง · Firebase (ทดลอง)</h4><div className="filters"><button type="button" disabled={bonusBusy} onClick={()=>void loadBonuses()}>โหลดคะแนนเสริมเดิม</button><button type="button" disabled={bonusBusy||!loadedBonus||!dirtyBonus.length} onClick={()=>void saveBonuses()}>บันทึกคะแนนเสริม {Math.min(50,dirtyBonus.length)} คน</button></div><p>{loadedBonus?'ยังไม่บันทึก '+dirtyBonus.length+' คน':'โหลดคะแนนจากระบบก่อนแก้ไข'} · บันทึกก่อนออกจากหน้า · ไม่ใช่การส่ง SGS</p><p role="status">{bonusMessage}</p></section>}<p>ช่องว่าง = ไม่เพิ่มคะแนน · คะแนนเสริมที่เกินเพดานจะใช้เฉพาะส่วนที่เหลือ · ไม่มีการใช้คะแนนเสริมแทนผลสอบหรืองานที่ยังไม่มีคะแนน</p>{activeBonus&&rows&&<fieldset disabled={bonusBusy}><BulkBonus students={students} drafts={bonuses} onApply={setBonuses}/></fieldset>}<h4>ปัดคะแนนรวมก่อนตัดเกรด</h4><ExamRoundingControls policy={totalPolicy} onChange={setTotalPolicy}/><button type="button" disabled={bonusBusy||(persistentBonus&&!loadedBonus)} onClick={()=>{if(window.confirm('ล้างคะแนนเสริมฉบับร่างทั้งหมด?'))setBonuses({})}}>ล้างคะแนนเสริมฉบับร่าง</button><small>{persistentBonus?'บันทึกเฉพาะคะแนนเสริมฉบับร่างด้วยปุ่มด้านบน · เกณฑ์และการปัดคะแนนยังไม่บันทึก':'ตัวอย่างเท่านั้น ไม่บันทึกลงฐานข้อมูล'}</small></details>
-   {!rows ? <p role="status">{!categorized?'กรุณาจัดหมวดงานทั้งหมดก่อนคำนวณ':'น้ำหนักรวมต้องเท่ากับ 100% และทุกหมวดที่มีน้ำหนักต้องมีงานอย่างน้อยหนึ่งรายการ'}</p>
+   <details><summary>คะแนนรวม · ตัวเลือกคะแนนเสริมและการปัดคะแนน</summary><p>คะแนนเสริมแยกจากคะแนนสอบจริง · ก่อนรวมสอบกลางภาคไม่เกิน 50 และช่วงปลายภาคไม่เกิน 50 · ไม่เปลี่ยนคะแนนต้นทาง</p><label><input type="checkbox" checked={standard&&bonusEnabled} disabled={!standard||bonusBusy} onChange={e=>setBonusEnabled(e.target.checked)}/> เปิดช่องคะแนนเสริมกลางภาค / ปลายภาค (ไม่บังคับ)</label>{!standard&&<p>ใช้คะแนนเสริมได้เฉพาะแม่แบบ 30/20/30/20 ที่มีหมวดตรงกัน · ฉบับร่างคะแนนเสริมจะไม่ถูกนำมารวมเมื่อเปลี่ยนแม่แบบ</p>}{persistentBonus&&<section><h4>คะแนนเสริมฉบับร่าง · Firebase (ทดลอง)</h4><div className="filters"><button type="button" disabled={bonusBusy} onClick={()=>void loadBonuses()}>โหลดคะแนนเสริมเดิม</button><button type="button" disabled={bonusBusy||!loadedBonus||!dirtyBonus.length} onClick={()=>void saveBonuses()}>บันทึกคะแนนเสริม {Math.min(50,dirtyBonus.length)} คน</button></div><p>{loadedBonus?'ยังไม่บันทึก '+dirtyBonus.length+' คน':'โหลดคะแนนจากระบบก่อนแก้ไข'} · บันทึกก่อนออกจากหน้า · ไม่ใช่การส่ง SGS</p><p role="status">{bonusMessage}</p></section>}<p>ช่องว่าง = ไม่เพิ่มคะแนน · คะแนนเสริมที่เกินเพดานจะใช้เฉพาะส่วนที่เหลือ · ไม่มีการใช้คะแนนเสริมแทนผลสอบหรืองานที่ยังไม่มีคะแนน</p>{activeBonus&&rows&&<fieldset disabled={bonusBusy}><BulkBonus students={students} drafts={bonuses} onApply={setBonuses}/></fieldset>}<h4>ปัดคะแนนรวมก่อนตัดเกรด</h4><ExamRoundingControls policy={totalPolicy} onChange={setTotalPolicy}/><button type="button" disabled={bonusBusy||(persistentBonus&&!loadedBonus)} onClick={()=>{if(window.confirm('ล้างคะแนนเสริมฉบับร่างทั้งหมด?'))setBonuses({})}}>ล้างคะแนนเสริมฉบับร่าง</button><small>{persistentBonus?'บันทึกเฉพาะคะแนนเสริมฉบับร่างด้วยปุ่มด้านบน · เกณฑ์และการปัดคะแนนบันทึกแยกใน Smart Grading Profile เมื่อเปิดใช้':'ตัวอย่างเท่านั้น ไม่บันทึกลงฐานข้อมูล'}</small></details>
+   {!rows ? <p role="status">{waitingBonus?'เปิดใช้คะแนนเสริมไว้ · โหลดคะแนนเสริมเดิมก่อนคำนวณหรือปิดตัวเลือกคะแนนเสริม':!categorized?'กรุณาจัดหมวดงานทั้งหมดก่อนคำนวณ':'น้ำหนักรวมต้องเท่ากับ 100% และทุกหมวดที่มีน้ำหนักต้องมีงานอย่างน้อยหนึ่งรายการ'}</p>
     : <div className="score-table-scroll" tabIndex={0} role="region" aria-label="ตัวอย่างเกรดถ่วงน้ำหนัก"><table className="sakura-score-table">
      <caption>คะแนนถ่วงน้ำหนักจะแสดงเมื่อให้คะแนนครบในทุกหมวดที่มีน้ำหนัก</caption>
      <thead><tr><th scope="col">นักเรียน</th>{categories.map((category, i) =>
@@ -181,5 +212,6 @@ export function WeightedGradePreview({ students, works, scope }: {
     </table></div>}
    {standard&&rows&&scope&&<AcademicBridge scope={scope} rows={rows} bonusEnabled={activeBonus} bonuses={bonuses} policy={totalPolicy} criteria={draft}/>}
   </>}
+  </fieldset>
  </div>;
 }
