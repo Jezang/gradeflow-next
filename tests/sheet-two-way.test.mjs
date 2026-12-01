@@ -128,3 +128,33 @@ test('memory rejects wrong scope, maximum, moved students, duplicates, and malfo
  assert.throws(()=>readSyncMemory(raw,draftScope,5,[...memoryRows,memoryRows[0]]));
  assert.throws(()=>readSyncMemory(' '.repeat(262145),draftScope,5,memoryRows));
 });
+
+import {buildReviewHistory} from '../lib/sheet-two-way.ts';
+const recordedAt='2026-12-01T07:00:00.000Z';
+const historyRows=[
+ {studentId:'00001',row:5,webScore:0,sheetScore:3,state:'toWeb'},
+ {studentId:'00002',row:6,webScore:4,sheetScore:3,state:'toSheet'},
+ {studentId:'00003',row:7,webScore:2,sheetScore:4,state:'conflict'},
+ {studentId:'00004',row:8,webScore:2,sheetScore:'',state:'clearReview'},
+ {studentId:'00005',row:9,webScore:3,sheetScore:{formula:'=secret'},state:'protected'},
+ {studentId:'00006',row:10,webScore:1,sheetScore:'private invalid text',state:'invalid'},
+ {studentId:'00007',row:11,webScore:0,sheetScore:0,state:'same'},
+];
+const historyMemory=new Map([['00001',0],['00002',3],['00003',1],['00004',2]]);
+test('review history records destinations and decisions without claiming writes',()=>{
+ const h=buildReviewHistory(draftScope,5,historyRows,{'00003':'sheet'},historyMemory,recordedAt);
+ assert.equal(h.writeStatus,'not-written');assert.equal(h.recordedAt,recordedAt);
+ assert.deepEqual(h.entries.slice(0,3).map(x=>[x.destination,x.proposed,x.baseline]),[['web',3,0],['sheet',4,3],['web',4,1]]);
+ assert.equal(h.entries[3].proposed,undefined);
+ assert.equal(h.entries[6].web,0);
+ const raw=JSON.stringify(h);assert.ok(!raw.includes('secret'));assert.ok(!raw.includes('private invalid text'));
+});
+test('review history preserves unresolved conflicts and rejects stale state or invalid scope',()=>{
+ const h=buildReviewHistory(draftScope,5,historyRows,{},historyMemory,recordedAt);
+ assert.equal(h.entries[2].choice,undefined);assert.equal(h.entries[2].proposed,undefined);
+ assert.throws(()=>buildReviewHistory(draftScope,5,historyRows,{'00001':'sheet'},historyMemory,recordedAt));
+ assert.throws(()=>buildReviewHistory(draftScope,5,[{...historyRows[0],state:'same'},...historyRows.slice(1)],{},historyMemory,recordedAt));
+ assert.throws(()=>buildReviewHistory('',5,historyRows,{},historyMemory,recordedAt));
+ assert.throws(()=>buildReviewHistory(draftScope,5,historyRows,{},historyMemory,'bad-date'));
+ assert.throws(()=>buildReviewHistory(draftScope,5,historyRows,{},new Map([['unknown',1]]),recordedAt));
+});
