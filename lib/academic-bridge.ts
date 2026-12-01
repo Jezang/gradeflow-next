@@ -224,3 +224,12 @@ export function readSgsReferenceFile(scope:AcademicScope,data:ReturnType<typeof 
  sgsBaseline(data,value.scores);
  return {scores:value.scores as string,createdAt:value.createdAt as string};
 }
+
+/** Cell-level review only. Each entry is explicit; omitted cells must never be written. */
+export function sgsDeltaPlan(scope:AcademicScope,data:ReturnType<typeof academicPreview>,targetIds:string,stage:SgsStandardStage,baseline:string,selectedIds?:readonly string[],selectedFields?:readonly SgsMockKey[]){
+ if(!Object.values(scope).every(safeText)||typeof baseline!=='string')throw Error('ต้องมีขอบเขตและคะแนนอ้างอิงที่ตรวจทานแล้ว');
+ const plan=sgsStandardPlan(data,targetIds,stage,selectedIds,selectedFields,baseline,'changed');
+ const cells=plan.rows.flatMap(row=>plan.fields.flatMap((field,i)=>row.changed?.[i]?[{id:row.id,field:field.key,previous:row.previous![i],next:Number(row.values[i])}]:[]));
+ const changedStudents=new Set(cells.map(c=>c.id)).size;
+ return {cells,changedStudents,unchangedStudents:plan.unchangedCount??0,skippedCells:plan.rows.length*plan.fields.length-cells.length,tsv:cells.map(c=>[c.id,c.field,c.previous===null?'':String(c.previous),String(c.next)].join('\t')).join('\n'),json:JSON.stringify({schema:'gradeflow-sgs-delta-v1',kind:'reference-review-only',scope:{course:scope.course,term:scope.term,room:scope.room,subject:scope.subject},cells},null,2)};
+}
