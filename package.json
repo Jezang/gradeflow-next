@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test:rules": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/firestore.test.mjs tests/student-enrollment-emulator.test.mjs",
+    "test:rules": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/firestore.test.mjs tests/student-enrollment-emulator.test.mjs tests/sakura-wallet-emulator.test.mjs",
     "test:ranking": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/ranking.test.mjs",
     "test:reports": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/reports.test.mjs",
     "test:migration": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/migration.test.mjs",
