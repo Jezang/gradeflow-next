@@ -56,7 +56,7 @@ test('ZipGrade exam bridge rejects incorrect room, maximum, exam title and recog
  assert.equal(validateZipExamTarget({...examTarget,period:null,title:'Quiz 1'},'3/2',5,'Demo Quiz').period,null);
 });
 
-import {planSyntheticZipBatch,rehearseZipBatch} from '../lib/zipgrade-batch-rehearsal.ts';
+import {planSyntheticZipBatch,reconcileSyntheticZipBatch,rehearseZipBatch} from '../lib/zipgrade-batch-rehearsal.ts';
 const batchSnapshot={kind:'synthetic-exam-snapshot',target:examTarget,rows:[
  {id:'00001',active:true,previous:null},
  {id:'00002',active:true,previous:{score:1,submitted:true,auditId:'synthetic-old',updatedAt:1}},
@@ -100,4 +100,17 @@ test('batch handles partial failure and unknown acknowledgement without automati
  const retry=rehearseZipBatch(plan,unknown.snapshot,true,{previousReceipts:unknown.receipts});
  assert.deepEqual(retry.receipts.map(r=>r.state),['blocked','not-attempted']);
  assert.equal(retry.snapshot.rows[0].previous.updatedAt,1);
+});
+
+
+test('synthetic readback verifies the audit and revision after an unknown acknowledgement',()=>{
+ const plan=planSyntheticZipBatch(previewZipGrade(base),['00001','00002'],batchSnapshot,true);
+ const unknown=rehearseZipBatch(plan,batchSnapshot,true,{unknownAt:0});
+ assert.deepEqual(reconcileSyntheticZipBatch(plan,unknown.snapshot).map(r=>r.state),['verified','unchanged']);
+ const changed=structuredClone(unknown.snapshot);
+ changed.rows[0].previous.auditId='unrelated-edit';
+ changed.rows[1].active=false;
+ assert.deepEqual(reconcileSyntheticZipBatch(plan,changed).map(r=>r.state),['changed','changed']);
+ assert.equal(unknown.snapshot.rows[0].previous.updatedAt,1);
+ assert.throws(()=>reconcileSyntheticZipBatch(plan,{...unknown.snapshot,target:{...examTarget,workId:'other-work'}}));
 });
