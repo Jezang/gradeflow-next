@@ -5,6 +5,8 @@ import {getFirestore,FieldValue} from 'firebase-admin/firestore';
 import {DEMO_IDS,DEMO_QR_SESSION,checkIn,demoQr} from '../lib/qr-merit-rehearsal.ts';
 import {COSTUME_CATALOG,TEACHER} from '../lib/merit-approval-rehearsal.ts';
 import {AVATAR_CHOICES,DEFAULT_AVATAR} from '../lib/avatar-studio.ts';
+import {newHome,changeLife,HOUSE_CATALOG,ROOM_ITEMS,ROOM_THEMES,PETS} from '../lib/sakura-life.ts';
+import {newGardens,changeGarden,SEEDS} from '../lib/sakura-life-garden.ts';
 export function openWalletEmulator(project){
  const m=/^(127\.0\.0\.1|localhost):(\d{1,5})$/.exec(process.env.FIRESTORE_EMULATOR_HOST||'');
  if(!m||Number(m[2])<1||Number(m[2])>65535||!/^demo-gf-wallet-[a-f0-9]{8}$/.test(project)||process.env.VERCEL==='1')throw Error('Local synthetic emulator required');
@@ -108,6 +110,7 @@ export async function authorizedWalletOperation(db,verifier,token,student,action
   }
   return uid;
  };
+ if(['life-read','life-home','life-garden','life-sharing'].includes(action.kind))return lifeOperation(db,student,action,authorize);
  if(['profile-read','profile-animal','profile-equip','profile-reset'].includes(action.kind))return profileOperation(db,student,action,authorize);
  if(review)return reviewWalletScore(db,TEACHER,student,action.id,action.decision,action.reason,authorize);
  if(action.kind==='request')return requestWalletScore(db,student,student,action.id,action.category,action.points,authorize);
@@ -154,6 +157,39 @@ async function profileOperation(db,student,action,authorize){
   const next={revision,animal,slots};
   const view=profileView({exists:true,data:()=>next},owned);
   tx.set(profile,{...next,updatedBy:actor,updatedAt:FieldValue.serverTimestamp()});
+  return view;
+ });
+}
+
+// Phase 1: private free home/pet/garden and consent only. Paid items/gifts and
+// shared village reads require their own audited ownership and policy transactions.
+function lifeView(snapshot,student){
+ const raw=snapshot.exists?snapshot.data():{revision:0,home:newHome(),garden:newGardens()[student],shared:false};
+ const {revision,home:h,garden:g,shared}=raw;
+ if(!Number.isSafeInteger(revision)||revision<0||typeof shared!=='boolean'||!h||!g)throw Error('Invalid life record');
+ if(!HOUSE_CATALOG.some(x=>x.id===h.shape&&x.cost===0)||!ROOM_THEMES.includes(h.theme)||!PETS.includes(h.pet)||!Array.isArray(h.slots)||h.slots.length!==6||h.slots.some(x=>x!==null&&!ROOM_ITEMS.some(i=>i.id===x&&i.cost===0))||new Set(h.slots.filter(x=>x!==null)).size!==h.slots.filter(x=>x!==null).length)throw Error('Invalid free home');
+ if(!['full','clean','happy','rest'].every(k=>[60,80,100].includes(h[k])))throw Error('Invalid pet meters');
+ const seed=x=>SEEDS.some(s=>s.id===x);
+ if(!Array.isArray(g.plots)||g.plots.length!==3||g.plots.some(x=>x!==null&&(!x||!seed(x.seed)||![0,1,2,3].includes(x.growth)))||!Array.isArray(g.collection)||g.collection.some(x=>!seed(x))||new Set(g.collection).size!==g.collection.length)throw Error('Invalid garden');
+ return {revision,home:{shape:h.shape,theme:h.theme,slots:[...h.slots],pet:h.pet,full:h.full,clean:h.clean,happy:h.happy,rest:h.rest},garden:{plots:g.plots.map(x=>x===null?null:{seed:x.seed,growth:x.growth}),collection:[...g.collection]},shared};
+}
+async function lifeOperation(db,student,action,authorize){
+ guardWallet(db,student);
+ if(action.kind!=='life-read'&&(!Number.isSafeInteger(action.revision)||action.revision<0))throw Error('Expected life revision required');
+ const ref=db.doc('sakuraLifeRehearsal/'+student);
+ return db.runTransaction(async tx=>{
+  const actor=await authorize(tx),snapshot=await tx.get(ref),current=lifeView(snapshot,student);
+  if(action.kind==='life-read')return current;
+  if(action.revision!==current.revision)throw Error('Stale life revision');
+  const next={...current};
+  if(action.kind==='life-home')next.home=changeLife({[student]:current.home},student,action.change,[])[student];
+  else if(action.kind==='life-garden')next.garden=changeGarden({[student]:current.garden},student,action.change)[student];
+  else if(action.kind==='life-sharing'){if(typeof action.enabled!=='boolean')throw Error('Explicit consent required');next.shared=action.enabled}
+  else throw Error('Unknown life action');
+  if(JSON.stringify(next)===JSON.stringify(current))return current;
+  next.revision++;
+  const view=lifeView({exists:true,data:()=>next},student);
+  tx.set(ref,{...view,updatedBy:actor,updatedAt:FieldValue.serverTimestamp()});
   return view;
  });
 }
