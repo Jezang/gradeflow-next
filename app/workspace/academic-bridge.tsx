@@ -1,6 +1,6 @@
 'use client';
 import {useLayoutEffect,useRef,useState} from 'react';
-import {academicPreview,ACADEMIC_HEADERS,sgsClipboardPlan,SGS_COPY_FIELDS,sgsMockRows,sgsMockFill,SGS_MOCK_KEYS,type SgsMockKey,type AcademicScope,type AcademicRow} from '../../lib/academic-bridge';
+import {academicPreview,ACADEMIC_HEADERS,sgsClipboardPlan,SGS_COPY_FIELDS,sgsMockRows,sgsMockFill,SGS_MOCK_KEYS,sgsNumberedSlotPlan,type SgsSlotRow,type SgsMockKey,type AcademicScope,type AcademicRow} from '../../lib/academic-bridge';
 import {scoreExportXlsx} from '../../lib/score-export-xlsx';
 import AssessmentReview from './assessment-review';
 import type {RoundingPolicy} from '../../lib/score-rounding';
@@ -11,7 +11,7 @@ export default function AcademicBridge(props:Props){
  const identity=data?JSON.stringify(data.table):null;
  const [snapshot,setSnapshot]=useState({identity,version:0});
  if(snapshot.identity!==identity)setSnapshot({identity,version:snapshot.version+1});
- return data?<><Review key={snapshot.version} scope={props.scope} data={data}/><SgsClipboard key={'sgs-'+snapshot.version} scope={props.scope} data={data}/><SgsRehearsal key={'rehearsal-'+snapshot.version}/><AssessmentReview key={'assessment-'+snapshot.version} scope={props.scope} data={data}/></>:<p role="alert">Academic Bridge: {error}</p>;
+ return data?<><Review key={snapshot.version} scope={props.scope} data={data}/><SgsClipboard key={'sgs-'+snapshot.version} scope={props.scope} data={data}/><SgsRehearsal key={'rehearsal-'+snapshot.version}/><SgsNumberedRehearsal key={'slots-'+snapshot.version}/><AssessmentReview key={'assessment-'+snapshot.version} scope={props.scope} data={data}/></>:<p role="alert">Academic Bridge: {error}</p>;
 }
 function Review({scope,data}:{scope:AcademicScope;data:ReturnType<typeof academicPreview>}){
  const [open,setOpen]=useState(false),[approved,setApproved]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
@@ -61,4 +61,21 @@ function SgsRehearsal(){
  <fieldset><legend>เลือกหมวดคะแนนจำลอง</legend>{SGS_MOCK_KEYS.map(k=><label key={k}><input type="checkbox" checked={fields.includes(k)} onChange={e=>{setFields(old=>e.target.checked?[...old,k]:old.filter(x=>x!==k));setConfirmed(false);setMessage('');setFailed(false)}}/>{SGS_COPY_FIELDS.find(f=>f.key===k)?.label}</label>)}</fieldset>
  <div className="score-table-scroll" style={{overflow:'auto'}}><table className="sakura-score-table"><thead><tr><th>รหัสจำลอง</th>{SGS_MOCK_KEYS.map(k=><th key={k}>{SGS_COPY_FIELDS.find(f=>f.key===k)?.label}</th>)}</tr></thead><tbody>{rows.map((row,i)=><tr key={row.id+'-'+i}><td>{row.id}</td>{SGS_MOCK_KEYS.map(k=><td key={k}>{row.values[k]===''?'—':row.values[k]}</td>)}</tr>)}</tbody></table></div>
  <label><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> ยืนยันว่าต้องการทดลองกรอกเฉพาะข้อมูลสมมติ</label><button type="button" disabled={!confirmed||!fields.length} onClick={fill}>ทดลอง Auto Fill</button><p role={failed?'alert':'status'}>{message}</p><p>เครื่องหมาย — คือช่องว่าง ไม่ใช่ 0 · หากพบคะแนนเดิมไม่ตรง รหัสซ้ำ หรือรายชื่อไม่ครบ จะไม่แก้ไขช่องใด</p></details>
+}
+
+const DEMO_SLOTS=Array.from({length:9},(_,i)=>({number:i+1,max:i<3?10:0}));
+const DEMO_ASSIGNMENTS=[{id:'a',label:'งานจำลอง A',max:10,scores:{'00001':8,'00002':0}},{id:'b',label:'งานจำลอง B',max:10,scores:{'00001':null,'00002':6}},{id:'c',label:'งานจำลอง C',max:10,scores:{'00001':9,'00002':10}},{id:'d',label:'งานจำลอง D',max:20,scores:{'00001':18,'00002':15}}];
+function SgsNumberedRehearsal(){
+ const blank=()=>['00002','00001'].map(id=>({id,values:Object.fromEntries(DEMO_SLOTS.map(s=>[s.number,'']))}));
+ const [target,setTarget]=useState<SgsSlotRow[]>(blank),[mapping,setMapping]=useState<Record<number,string>>({}),[approved,setApproved]=useState(false),[message,setMessage]=useState(''),[failed,setFailed]=useState(false);
+ let plan:ReturnType<typeof sgsNumberedSlotPlan>|null=null,error='';
+ if(Object.values(mapping).some(Boolean)){try{plan=sgsNumberedSlotPlan({sourceIds:['00001','00002'],assignments:DEMO_ASSIGNMENTS,slots:DEMO_SLOTS,mapping:Object.entries(mapping).filter(([,id])=>id).map(([slot,assignmentId])=>({slot:Number(slot),assignmentId})),target})}catch(e){error=e instanceof Error?e.message:'ตรวจสอบไม่ได้'}}
+ function reset(conflict=false){const rows=blank();if(conflict)rows[0].values[1]='5';setTarget(rows);setApproved(false);setMessage('');setFailed(false)}
+ function fill(){if(!plan||!approved)return;setTarget(plan.rows);setMessage('กรอกจำลอง '+plan.filled+' ช่อง · ตรงเดิม '+plan.unchanged+' · ยังไม่มีคะแนน '+plan.missing);setFailed(false);setApproved(false)}
+ return <details className="panel"><summary>SGS · ทดลองจับคู่งานกับช่อง 1–9</summary><p>ข้อมูลสมมติเท่านั้น · คะแนนเต็มในภาพตัวอย่าง 10/10/10 และช่องอื่น 0 · ไม่แบ่งคะแนนรวมลงงานโดยเดา</p>
+ <div className="filters">{DEMO_SLOTS.map(s=><label key={s.number}>ช่อง {s.number} / {s.max}<select disabled={!s.max} value={mapping[s.number]||''} onChange={e=>{setMapping(old=>({...old,[s.number]:e.target.value}));setApproved(false);setMessage('');setFailed(false)}}><option value="">{s.max?'ไม่เลือก':'ปิดใช้งาน'}</option>{DEMO_ASSIGNMENTS.map(a=><option key={a.id} value={a.id}>{a.label} / {a.max}</option>)}</select></label>)}</div>
+ <div className="score-table-scroll" style={{overflow:'auto'}}><table className="sakura-score-table"><thead><tr><th>รหัสจำลอง</th>{DEMO_SLOTS.map(s=><th key={s.number}>{s.number} / {s.max}</th>)}</tr></thead><tbody>{target.map(r=><tr key={r.id}><td>{r.id}</td>{DEMO_SLOTS.map(s=><td key={s.number}>{r.values[s.number]||'—'}</td>)}</tr>)}</tbody></table></div>
+ <div className="filters"><button type="button" onClick={()=>reset()}>ล้างหน้าจอจำลอง</button><button type="button" onClick={()=>reset(true)}>จำลองคะแนนเดิมไม่ตรง</button></div>{error&&<p role="alert">{error}</p>}
+ {plan&&<p>ตรวจทานแผน: กรอกใหม่ {plan.filled} · ตรงเดิม {plan.unchanged} · ยังไม่มีคะแนน {plan.missing} (ไม่กรอกแทนด้วย 0)</p>}
+ <label><input type="checkbox" checked={approved} disabled={!plan} onChange={e=>setApproved(e.target.checked)}/> ตรวจทานการจับคู่และคะแนนเต็มแล้ว</label><button type="button" disabled={!plan||!approved} onClick={fill}>ทดลองกรอกช่องที่เลือก</button><p role={failed?'alert':'status'}>{message}</p></details>
 }
