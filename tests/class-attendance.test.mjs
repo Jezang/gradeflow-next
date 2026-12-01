@@ -38,3 +38,31 @@ test('wallet is isolated by student and exchange is a proposal only',()=>{
  assert.throws(()=>previewExchange(5,0,5,2,1));
  assert.equal(wallet.balance,5);
 });
+
+import {newMeritState,requestMerit,decideMerit,walletSummary,updateMeritPolicy,TEACHER} from '../lib/merit-approval-rehearsal.ts';
+test('teacher approval deducts demo petals once and respects per-student term and category caps',()=>{
+ const empty=newMeritState(),pending=requestMerit(empty,'demo-1','before',1);
+ assert.equal(walletSummary(pending,'demo-1').balance,12);
+ assert.throws(()=>requestMerit(pending,'demo-1','after',1));
+ assert.throws(()=>decideMerit(pending,'demo-request-1','approved','OK','demo-1'));
+ assert.throws(()=>decideMerit(pending,'demo-request-1','approved',' ',TEACHER));
+ const approved=decideMerit(pending,'demo-request-1','approved','ตรวจสอบแล้ว',TEACHER);
+ assert.deepEqual(walletSummary(approved,'demo-1'),{balance:7,spent:5,before:1,after:0,total:1});
+ assert.equal(walletSummary(approved,'demo-2').balance,7);
+ assert.throws(()=>decideMerit(approved,'demo-request-1','approved','again',TEACHER));
+ const second=requestMerit(approved,'demo-1','after',1),done=decideMerit(second,'demo-request-2','approved','OK',TEACHER);
+ assert.throws(()=>requestMerit(done,'demo-1','after',1));
+ assert.equal(empty.requests.length,0);assert.equal(pending.requests[0].status,'pending');
+});
+test('rejection preserves wallet and stale requests require re-review after policy change',()=>{
+ const pending=requestMerit(newMeritState(),'demo-2','before',1);
+ const changed=updateMeritPolicy(pending,{rate:6,cap:2,before:2,after:2},TEACHER);
+ assert.throws(()=>decideMerit(changed,'demo-request-1','approved','OK',TEACHER));
+ const rejected=decideMerit(changed,'demo-request-1','rejected','เกณฑ์เปลี่ยน',TEACHER);
+ assert.equal(walletSummary(rejected,'demo-2').balance,7);
+ assert.equal(rejected.requests[0].reviewer,TEACHER);
+ assert.throws(()=>requestMerit(rejected,'unknown','before',1));
+ assert.throws(()=>requestMerit(rejected,'demo-3','before',1));
+ assert.throws(()=>updateMeritPolicy(rejected,{rate:0,cap:2,before:2,after:2},TEACHER));
+ assert.throws(()=>updateMeritPolicy(rejected,rejected.policy,'demo-2'));
+});
