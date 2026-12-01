@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {academicPreview,ACADEMIC_HEADERS,sgsClipboardPlan,sgsMockRows,sgsMockFill,SGS_MOCK_KEYS,sgsMockPaginatedFill,sgsMockEnglishCharacterFill,sgsNumberedSlotPlan,sgsStandardPlan,sgsScoreSnapshot,sgsReferenceFile,readSgsReferenceFile} from '../lib/academic-bridge.ts';
+import test from 'node:test';import assert from 'node:assert/strict';import {academicPreview,ACADEMIC_HEADERS,sgsClipboardPlan,sgsMockRows,sgsMockFill,SGS_MOCK_KEYS,sgsMockPaginatedFill,sgsMockEnglishCharacterFill,sgsNumberedSlotPlan,sgsStandardPlan,sgsScoreSnapshot,sgsReferenceFile,readSgsReferenceFile,sgsDeltaPlan} from '../lib/academic-bridge.ts';
 const scores=[{weight:30,earned:28,possible:30,complete:true},{weight:20,earned:18,possible:20,complete:true},{weight:30,earned:20,possible:30,complete:true},{weight:20,earned:13.5,possible:20,complete:true}];
 const base={scope:{course:'demo',term:'2/2569',subject:'TEST',room:'demo'},rows:[{id:'00001',name:'Synthetic',scores,percent:79.5}],bonusEnabled:true,bonuses:{'00001':{mid:'5',final:'1'}},policy:{mode:'nearest',decimals:0,threshold:.5},criteria:'80,75,70,65,60,55,50'};
 test('standard four parts stay separate from actual applied bonus and final rounding',()=>{const p=academicPreview(base);assert.equal(p.ready,1);assert.deepEqual(p.rows[0].cells,['00001','Synthetic',28,18,4,50,20,13.5,1,34.5,79.5,84.5,85,'4','พร้อมตรวจทาน']);assert.deepEqual(p.table[4],ACADEMIC_HEADERS)});
@@ -158,4 +158,20 @@ test('SGS portable reference validates scope and roster and never represents an 
  const changed=academicPreview({...base,rows:[{...base.rows[0],scores:scores.map((s,i)=>i===1?{...s,earned:19}:s)}]});
  const loaded=readSgsReferenceFile(base.scope,changed,raw);
  assert.equal(sgsStandardPlan(changed,'00001','mid',undefined,['midExam'],loaded.scores).keyed,'00001\t19');
+});
+
+test('SGS delta emits only changed cells with exact field keys and previous values',()=>{
+ const data=academicPreview({...base,rows:[base.rows[0],{...base.rows[0],id:'00002',name:'Synthetic Two',scores:scores.map((s,i)=>i===1?{...s,earned:0}:s)},{...base.rows[0],id:'00003',name:'Synthetic Three'}]});
+ const ids='00003\n00002\n00001',prior='00001\t28\t18\t20\t13.5\n00002\t28\t18\t20\t13.5\n00003\t\t18\t20\t13.5';
+ const p=sgsDeltaPlan(base.scope,data,ids,'mid',prior);
+ assert.deepEqual(p.cells,[{id:'00003',field:'beforeMid',previous:null,next:28},{id:'00002',field:'midExam',previous:18,next:0}]);
+ assert.equal(p.changedStudents,2);assert.equal(p.unchangedStudents,1);assert.equal(p.skippedCells,2);
+ assert.equal(p.tsv,'00003\tbeforeMid\t\t28\n00002\tmidExam\t18\t0');
+ assert.deepEqual(JSON.parse(p.json),{schema:'gradeflow-sgs-delta-v1',kind:'reference-review-only',scope:base.scope,cells:p.cells});
+ assert.deepEqual(sgsDeltaPlan(base.scope,data,ids,'mid',prior,['00002'],['beforeMid']).cells,[]);
+ assert.deepEqual(sgsDeltaPlan(base.scope,data,ids,'mid',sgsScoreSnapshot(data)).cells,[]);
+ assert.throws(()=>sgsDeltaPlan(base.scope,data,'00002','mid',prior,['00002']));
+ assert.throws(()=>sgsDeltaPlan(base.scope,data,ids,'mid','invalid'));
+ const incomplete=academicPreview({...base,rows:[{...base.rows[0],percent:null,scores:scores.map((s,i)=>i===1?{...s,complete:false}:s)}]});
+ assert.throws(()=>sgsDeltaPlan(base.scope,incomplete,'00001','mid',sgsScoreSnapshot(academicPreview(base))));
 });
