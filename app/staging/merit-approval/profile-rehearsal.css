@@ -3,3 +3,8 @@
 @keyframes sakura-profile-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
 @keyframes sakura-profile-twinkle{0%,100%{opacity:.6}50%{opacity:1}}
 @media(prefers-reduced-motion:reduce){.profile-rehearsal-motion .avatar-studio-character,.profile-rehearsal-motion .avatar-studio-sparkle{animation:none}}
+
+.champions-rehearsal-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.champions-rehearsal-badge{display:flex;flex-direction:column;align-items:center;gap:5px;text-align:center;border:1px solid var(--surface-border,#e8d5e0);border-radius:14px;padding:12px;min-width:0;overflow-wrap:anywhere;background:var(--soft,#fff5fa)}
+.champions-rehearsal-badge span{font-size:.8rem}
+@media(max-width:340px){.champions-rehearsal-grid{grid-template-columns:1fr}}
