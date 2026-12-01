@@ -40,9 +40,9 @@ export default function OnlineExamDemo(){
   const time=now;
   const add=(kind:ExamSignalKind)=>{const at=time();setSession(s=>s?recordExamSignal(s,{kind,at}):s)};
   const visibility=()=>add(document.hidden?'hidden':'visible');
-  const fullscreen=()=>{if(fullElement()===root.current)setSession(s=>s?enterExamFullscreen(s,time()):s);else add('fullscreen-exit')};
+  const fullscreen=()=>{if(fullElement()===root.current){const at=time();setSession(s=>s?enterExamFullscreen(s,at):s)}else add('fullscreen-exit')};
   const offline=()=>add('offline'),online=()=>add('online');
-  const tick=()=>setSession(s=>s?tickExam(s,time()):s);
+  const tick=()=>{const at=time();setSession(s=>s?tickExam(s,at):s)};
   const hide=()=>add('hidden');
   const show=()=>{tick();visibility();fullscreen();if(navigator.onLine)online();else offline()};
   document.addEventListener('visibilitychange',visibility);document.addEventListener('fullscreenchange',fullscreen);document.addEventListener('webkitfullscreenchange',fullscreen);
@@ -57,7 +57,7 @@ export default function OnlineExamDemo(){
   catch{setMessage('อุปกรณ์หรือเบราว์เซอร์ไม่รองรับเต็มหน้าจอ · ทดลองต่อได้')}
  }
  function start(){clock.current={epoch:Date.now(),origin:performance.now(),last:0};setAnswers({});setAcknowledged(0);setMessage('');setSession(startExamRehearsal(now(),180,fullElement()===root.current))}
- function submit(){if(!running||notice||!window.confirm('ส่งคำตอบทดลอง?'))return;setSession(s=>s?submitExamRehearsal(s,now()):s);if(fullElement()===root.current)void leaveFull()}
+ function submit(){if(!running||notice||!window.confirm('ส่งคำตอบทดลอง?'))return;const at=now();setSession(s=>s?submitExamRehearsal(s,at):s);if(fullElement()===root.current)void leaveFull()}
  const left=session?Math.max(0,Math.ceil((session.deadline-session.lastAt)/1000)):180;
  const summary=session?summarizeExamSignals(session):null;
  return <main ref={root} className="panel online-exam-mobile">
