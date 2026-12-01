@@ -2,16 +2,19 @@
 import {useState} from 'react';
 import {SakuraAnimalAvatar} from '../workspace/sakura-animals';
 import {AVATAR_CHOICES,DEFAULT_AVATAR,parseAvatar,type AvatarConfig} from '../../lib/avatar-studio';
-const labels:Record<string,string>={cat:'แมว',rabbit:'กระต่าย',bear:'หมี',panda:'แพนด้า',none:'ไม่ใส่',flower:'ดอกซากุระ',wizard:'นักเวท',crown:'มงกุฎ',beret:'หมวกเบเรต์',mint:'มิ้นต์',rose:'ชมพู',lavender:'ลาเวนเดอร์',star:'ดาว',book:'หนังสือ',wand:'ไม้กายสิทธิ์',sakura:'สวนซากุระ',forest:'ป่ามัทฉะ',magic:'Magic Academy',gold:'ทอง',moon:'พระจันทร์',cloud:'เมฆ',slime:'สไลม์'};
+const labels:Record<string,string>={cat:'แมว',rabbit:'กระต่าย',bear:'หมี',panda:'แพนด้า',none:'ไม่ใส่',flower:'ดอกซากุระ',wizard:'นักเวท',uniform:'ชุดนักเรียน',hoodie:'เสื้อฮู้ด',royal:'ชุดราชวงศ์',crown:'มงกุฎ',beret:'หมวกเบเรต์',mint:'มิ้นต์',rose:'ชมพู',lavender:'ลาเวนเดอร์',star:'ดาว',book:'หนังสือ',wand:'ไม้กายสิทธิ์',sakura:'สวนซากุระ',forest:'ป่ามัทฉะ',magic:'Magic Academy',gold:'ทอง',moon:'พระจันทร์',cloud:'เมฆ',slime:'สไลม์'};
 const fields={animal:'ตัวละคร',hat:'หมวก',outfit:'ชุด',accessory:'เครื่องประดับ',background:'ฉากหลัง',frame:'กรอบ',pet:'สัตว์เลี้ยง'} as const;
 const backgrounds={sakura:'#f8dce7',forest:'#dce8ce',lavender:'#e7dff8',magic:'#ddd1ee'};
-const clothes={rose:'#e6a6bf',mint:'#9cc6ad',lavender:'#b9a3dd',wizard:'#745b99'};
+const clothes={rose:'#e6a6bf',mint:'#9cc6ad',lavender:'#b9a3dd',wizard:'#745b99',uniform:'#faf5e9',hoodie:'#81b6a8',royal:'#bb779d'};
 const frames={none:'transparent',rose:'#d78cab',gold:'#c69b55',moon:'#9d8dcb'};
 export function AvatarScene({config}:{config:AvatarConfig}){
  const c=parseAvatar(config);
  return <div className="avatar-studio-scene" style={{background:backgrounds[c.background],borderColor:frames[c.frame]}} aria-label="ตัวอย่างตัวละคร">
  <div className="avatar-studio-character"><SakuraAnimalAvatar animal={c.animal}/><svg className="avatar-studio-layer" viewBox="0 0 160 180" aria-hidden="true">
  <path d="M53 121Q40 135 47 154Q80 167 113 154Q120 135 107 121L91 129 80 143 69 129Z" fill={clothes[c.outfit]} stroke="#79677c" strokeWidth="2"/><path d="M76 140h8v8h-8z" fill="#f4d99a"/>
+ {c.outfit==='uniform'&&<g stroke="#596c86" strokeWidth="2"><path d="M61 124l19 10 19-10M52 151h56" fill="none"/><path d="M80 134l-5 9 5 7 5-7z" fill="#7890b1"/></g>}
+ {c.outfit==='hoodie'&&<g stroke="#598979" strokeWidth="2" fill="none"><path d="M56 123q24 24 48 0M74 135v10m12-10v10"/><path d="M65 148q15 4 30 0l-4 9H69z" fill="#a1d0bf"/></g>}
+ {c.outfit==='royal'&&<g stroke="#a7774b" strokeWidth="2"><path d="M53 124l54 30M107 124L53 154" stroke="#f4d99a" strokeWidth="4"/><circle cx="80" cy="140" r="5" fill="#f6db95"/></g>}
  {c.hat==='wizard'&&<g transform="translate(32 1)"><path d="M20 42L45 2Q49 -1 55 10L72 42Z" fill="#67518d" stroke="#49376a" strokeWidth="2"/><ellipse cx="46" cy="43" rx="42" ry="8" fill="#67518d"/><path d="m46 15 3 7 8 1-6 5 2 8-7-5-7 5 2-8-6-5 8-1z" fill="#f5d78c"/></g>}
  {c.hat==='crown'&&<path d="M50 44L45 17 67 30 80 12 93 30 115 17 110 44Z" fill="#f7d887" stroke="#b59458" strokeWidth="2"/>}
  {c.hat==='beret'&&<g fill="#c995b1" stroke="#966a83" strokeWidth="2"><ellipse cx="80" cy="31" rx="34" ry="16"/><path d="M79 17l5-8"/></g>}
