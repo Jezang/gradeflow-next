@@ -82,9 +82,12 @@ function SgsNumberedRehearsal(){
 
 function SgsStandardClipboard({scope,data}:{scope:AcademicScope;data:ReturnType<typeof academicPreview>}){
  const [ids,setIds]=useState(''),[stage,setStage]=useState<SgsStandardStage>('all'),[reviewed,setReviewed]=useState(false),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
+ const [selectedOnly,setSelectedOnly]=useState(false),[selected,setSelected]=useState<string[]>([]),[search,setSearch]=useState('');
+ const visible=data.rows.filter(r=>(String(r.cells[0])+' '+String(r.cells[1])).toLowerCase().includes(search.trim().toLowerCase()));
+ function changeSelected(next:string[]){setSelected(next);setReviewed(false);setMessage('')}
  const revision=useRef(0);useLayoutEffect(()=>()=>{revision.current++},[]);
  let plan:ReturnType<typeof sgsStandardPlan>|null=null,error='';
- if(ids.trim()){try{plan=sgsStandardPlan(data,ids,stage)}catch(e){error=e instanceof Error?e.message:'ตรวจสอบไม่ได้'}}
+ if(ids.trim()){try{plan=sgsStandardPlan(data,ids,stage,selectedOnly?selected:undefined)}catch(e){error=e instanceof Error?e.message:'ตรวจสอบไม่ได้'}}
  async function copy(){
   if(!plan||!reviewed||busy)return;const rev=revision.current;setBusy(true);setMessage('');
   try{await navigator.clipboard.writeText(plan.keyed);if(rev===revision.current)setMessage('คัดลอกข้อมูลรหัสและคะแนนแล้ว · ตรวจทานก่อนนำไปใช้')}
@@ -94,9 +97,12 @@ function SgsStandardClipboard({scope,data}:{scope:AcademicScope;data:ReturnType<
  return <details className="panel" open><summary>Sakura SGS Assistant · 30–20–30–20 (แม่แบบหลัก)</summary><p>{scope.term} · {scope.subject} · {scope.room}</p><p>คะแนนต้นทาง 4 หมวด · เตรียมกลางภาคหรือปลายภาคแยกได้ · ยังไม่เชื่อม SGS จริง</p>
  <label>ช่วงคะแนน<select value={stage} disabled={busy} onChange={e=>{setStage(e.target.value as SgsStandardStage);setReviewed(false);setMessage('')}}><option value="all">ตลอดภาคเรียน 30–20–30–20</option><option value="mid">ก่อนกลางภาค 30 + สอบกลางภาค 20</option><option value="final">หลังกลางภาค 30 + สอบปลายภาค 20</option></select></label>
  <label>รหัสนักเรียนปลายทางครบทั้งห้อง (5 หลัก หนึ่งรหัสต่อบรรทัด)<textarea rows={4} maxLength={5000} value={ids} disabled={busy} onChange={e=>{setIds(e.target.value);setReviewed(false);setMessage('')}} placeholder={'00001\n00002'}/></label>
+ <fieldset disabled={busy}><legend>นักเรียนที่จะเตรียมคะแนน</legend><div className="filters"><label><input type="radio" checked={!selectedOnly} onChange={()=>{setSelectedOnly(false);changeSelected([])}}/>ทั้งห้อง</label><label><input type="radio" checked={selectedOnly} onChange={()=>{setSelectedOnly(true);changeSelected([])}}/>เฉพาะนักเรียนที่เลือก</label></div>
+ {selectedOnly&&<><label>ค้นหาชื่อหรือรหัส<input value={search} onChange={e=>setSearch(e.target.value)}/></label><p>เลือกแล้ว {selected.length}/{data.rows.length} คน</p><div className="filters"><button type="button" onClick={()=>changeSelected([...new Set([...selected,...visible.map(r=>String(r.cells[0]))])])}>เลือกทั้งหมดที่แสดง</button><button type="button" onClick={()=>changeSelected([])}>ล้างการเลือก</button></div><div style={{maxHeight:220,overflow:'auto'}}>{visible.map(r=>{const id=String(r.cells[0]);return <div key={id}><label><input type="checkbox" checked={selected.includes(id)} onChange={e=>changeSelected(e.target.checked?[...selected,id]:selected.filter(x=>x!==id))}/>{id} · {String(r.cells[1])}</label></div>})}</div><small>ยังต้องตรวจรหัสปลายทางครบทั้งห้อง · ข้อมูลที่คัดลอกมีรหัสกำกับทุกแถว ไม่ใช้การวางต่อเนื่องแบบข้ามคน</small></>}
+ </fieldset>
  <p>ไม่กระจายคะแนนเสริมหรือผลปัดลง 4 หมวดโดยอัตโนมัติ · ต้องตรวจเกณฑ์และชนิดช่องของ SGS ก่อนใช้งาน</p>
  {error&&<p role="alert">{error}</p>}
- {plan&&<><p>จับคู่ครบ {plan.rows.length} คน</p><div className="score-table-scroll" style={{overflow:'auto',maxHeight:320}}><table className="sakura-score-table"><thead><tr><th style={{whiteSpace:'nowrap'}}>รหัส</th><th>ชื่อ</th>{plan.fields.map(f=><th key={f.key}>{f.label}</th>)}</tr></thead><tbody>{plan.rows.map(row=><tr key={row.id}><td style={{whiteSpace:'nowrap'}}>{row.id}</td><td>{row.name}</td>{row.values.map((v,i)=><td key={plan.fields[i].key}>{v}</td>)}</tr>)}</tbody></table></div>
+ {plan&&<><p>เตรียมคะแนน {plan.rows.length}/{data.rows.length} คน · {plan.rows.length*plan.fields.length} ช่อง</p><div className="score-table-scroll" style={{overflow:'auto',maxHeight:320}}><table className="sakura-score-table"><thead><tr><th style={{whiteSpace:'nowrap'}}>รหัส</th><th>ชื่อ</th>{plan.fields.map(f=><th key={f.key}>{f.label}</th>)}</tr></thead><tbody>{plan.rows.map(row=><tr key={row.id}><td style={{whiteSpace:'nowrap'}}>{row.id}</td><td>{row.name}</td>{row.values.map((v,i)=><td key={plan.fields[i].key}>{v}</td>)}</tr>)}</tbody></table></div>
  <label><input type="checkbox" checked={reviewed} disabled={busy} onChange={e=>{setReviewed(e.target.checked);setMessage('')}}/> ตรวจสอบรายวิชา ภาคเรียน ห้อง รหัสนักเรียน และช่องคะแนนแล้ว</label>
  {reviewed&&<><button type="button" disabled={busy} onClick={()=>void copy()}>คัดลอกรหัสและคะแนนช่วงที่เลือก (TSV)</button><label>ข้อมูลสำหรับตรวจทานหรือวางในโปรแกรมที่รองรับ TSV<textarea readOnly rows={4} value={plan.keyed}/></label></>}
  </>}<p role="status">{message}</p></details>
