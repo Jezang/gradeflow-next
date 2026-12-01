@@ -1,4 +1,5 @@
 import {previewExam,type ExamRoster} from './exam-import-preview.ts';
+import type {RoundingMode} from './score-rounding.ts';
 export const ZIPGRADE_HEADERS=['QuizName','Class','FirstName','LastName','ZipGradeID','ExternalID','EarnedPoints','PossiblePoints','PercentCorrect','QuizCreated','DataExported','KeyVersion'] as const;
 export type ZipFile={headers:string[];rows:string[][]};
 export type ZipRoster=ExamRoster&{no?:number;name?:string};
@@ -20,7 +21,7 @@ export function zipMetadata(f:ZipFile){
  if(quizzes.size!==1||maxima.size!==1)throw Error('ไฟล์มีหลายข้อสอบหรือคะแนนเต็มไม่ตรงกัน กรุณาแยกไฟล์');
  return {quiz:[...quizzes][0],rawMax:[...maxima][0],rooms:[...groups].map(([room,count])=>({room,count}))};
 }
-export function previewZipGrade(input:{file:ZipFile;room:string;mode:'roll'|'id';roster:ZipRoster[];targetMax:number;decimals:number;confirmed:boolean;numberingReady:boolean}){
+export function previewZipGrade(input:{file:ZipFile;room:string;mode:'roll'|'id';roster:ZipRoster[];targetMax:number;decimals:number;confirmed:boolean;numberingReady:boolean;rounding?:RoundingMode;threshold?:number}){
  const {file,mode,roster,targetMax,decimals,confirmed,numberingReady}=input;
  const meta=zipMetadata(file),room=normalizeZipRoom(input.room);
  if(!confirmed||!room||!meta.rooms.some(r=>r.room===room)||!['roll','id'].includes(mode))throw Error('ต้องยืนยันห้องเรียนและวิธีจับคู่ก่อน');
@@ -39,6 +40,6 @@ export function previewZipGrade(input:{file:ZipFile;room:string;mode:'roll'|'id'
   if(!id){unmatched.push({external,name,reason:external?'ไม่พบเลขที่/รหัสในทะเบียน':'ExternalID ว่าง'});continue}
   rows.push([id,row[col('EarnedPoints')]]);const names=matched.get(id)??[];names.push(name);matched.set(id,names);
  }
- const result=previewExam({rows,idCol:0,scoreCol:1,rawMax:meta.rawMax,targetMax,decimals,roster});
+ const result=previewExam({rows,idCol:0,scoreCol:1,rawMax:meta.rawMax,targetMax,decimals,roster,rounding:input.rounding,threshold:input.threshold});
  return {...result,outside,unmatched,meta,results:result.results.map(r=>({...r,sourceNames:matched.get(r.id)??[],name:roster.find(x=>x.id===r.id)?.name??'',no:roster.find(x=>x.id===r.id)?.no}))};
 }
