@@ -1,3 +1,5 @@
+import {restoreMissingAcademicDraft} from '../lib/academic-recovery-firestore.ts';
+import {planAcademicRecovery} from '../lib/academic-recovery.ts';
 import {loadAssessment,saveAssessment} from '../lib/assessment-firestore.ts';
 import {loadBonus,saveBonus} from '../lib/bonus-firestore.ts';
 import {loadPreset,savePreset} from '../lib/assessment-preset-firestore.ts';
@@ -405,4 +407,45 @@ test('academic adapters end-to-end persist, audit, reject stale edits and produc
  assert.deepEqual(inspectBackup({format:'gradeflow-firestore-v1',project:'gradeflow-next',rows}).issues,[]);
  assert.equal(compareBackup(rows,structuredClone(rows)).equal,rows.length);
  assert.equal((await getDoc(doc(admin,base+'/work/'+wid+'/submissions/'+sid))).data().score,7);
+});
+
+test('missing-only academic recovery adapter creates only absent drafts and protects existing data',async()=>{
+ const cid='recovery-adapter-demo',sid='90124',wid='recovery-work',base='teachingAssignments/'+cid,owner=db('owner'),teacher=db('teacher'),other=db('candidate');
+ const parents=[
+  {path:'profiles/teacher',data:{role:'teacher',active:true,name:'Teacher Name'}},
+  {path:'rooms/R1',data:{active:true}},{path:'subjects/ENG',data:{active:true}},{path:'terms/T1',data:{active:true}},
+  {path:base,data:{teacherUid:'teacher',roomId:'R1',subjectId:'ENG',termId:'T1',active:true}},
+  {path:'students/'+sid,data:{code:sid,name:'Recovery Synthetic',active:true}},
+  {path:base+'/roster/'+sid,data:{studentId:sid,name:'Recovery Synthetic',active:true}},
+  {path:base+'/work/'+wid,data:{title:'Synthetic Work',maxScore:10,active:true}}
+ ];
+ // Shared master documents already exist; only seed the unique fixture.
+ await env.withSecurityRulesDisabled(async c=>{for(const r of parents.slice(4))await setDoc(doc(c.firestore(),r.path),r.data)});
+ const stamp={$type:'timestamp',seconds:1796094000,nanoseconds:0};
+ const sourceRow=(path,identity,values)=>({path:base+'/'+path,data:{...identity,values,revision:1,updatedBy:'teacher',updatedAt:stamp}});
+ const bonus=sourceRow('termBonusDrafts/'+sid,{studentId:sid},{midCents:0,finalCents:null});
+ const preset=sourceRow('assessmentSettings/preset',{courseId:cid},{characterMask:26,readingMask:26});
+ const category=sourceRow('assignmentCategories/'+wid,{workId:wid},{category:0});
+ const grading=sourceRow('gradingSettings/profile',{courseId:cid},{template:'30-20-30-20',criteria:[8000,7500,7000,6500,6000,5500,5000],mode:'nearest',decimals:2,thresholdCents:50,bonusEnabled:false});
+ const source=[...parents,bonus,preset,category,grading];
+ const plan=planAcademicRecovery(source,parents);assert.equal(plan.eligible.length,4);
+ const item=path=>plan.eligible.find(r=>r.path===path);
+ const run=row=>restoreMissingAcademicDraft(owner,row,'owner',()=> 'owner');
+ await assertFails(restoreMissingAcademicDraft(other,item(bonus.path),'candidate',()=> 'candidate'));
+ await assert.rejects(()=>restoreMissingAcademicDraft(owner,item(bonus.path),'owner',()=> 'other'));
+ assert.equal(await run(item(bonus.path)),'created');
+ assert.deepEqual(await loadBonus(teacher,cid,sid),{revision:1,draft:{mid:'0',final:''}});
+ await saveBonus(teacher,cid,sid,'teacher',1,{mid:'2.25',final:'0'});
+ assert.equal(await run(item(bonus.path)),'history');
+ assert.deepEqual(await loadBonus(teacher,cid,sid),{revision:2,draft:{mid:'2.25',final:'0'}});
+ await savePreset(teacher,cid,'teacher',0,{character:[1],reading:[1]});
+ assert.equal(await run(item(preset.path)),'exists');
+ assert.deepEqual((await loadPreset(teacher,cid)).selection,{character:[1],reading:[1]});
+ await env.withSecurityRulesDisabled(c=>updateDoc(doc(c.firestore(),base+'/work/'+wid),{title:'Changed Work'}));
+ await assert.rejects(()=>run(item(category.path)),/ข้อมูลอ้างอิงเปลี่ยน/);
+ assert.equal((await getDoc(doc(owner,category.path))).exists(),false);
+ await env.withSecurityRulesDisabled(c=>setDoc(doc(c.firestore(),grading.path+'/history/orphan'),{synthetic:true}));
+ assert.equal(await run(item(grading.path)),'history');
+ assert.equal((await getDoc(doc(owner,grading.path))).exists(),false);
+ await assert.rejects(()=>run({...item(category.path),identity:'wrong'}));
 });
