@@ -72,3 +72,20 @@ test('randomized forms retain correct option mapping without leaking answer keys
  assert.deepEqual(fixed.questions.map(q=>q.prompt),d.questions.map(q=>q.prompt));
  assert.deepEqual(fixed.questions[1].options.map(o=>o.text),d.questions[1].options);
 });
+
+import {readLabDraft,encodeLabDraft,summarizeLabDraft} from '../lib/exam-lab-draft.ts';
+test('local lab restores choices including option zero and never extends deadline',()=>{
+ let session=startExamRehearsal(1000,180);
+ session=recordExamSignal(session,{kind:'hidden',at:2000});
+ session=recordExamSignal(session,{kind:'visible',at:3000});
+ const raw=encodeLabDraft({session,answers:{0:0,2:1},acknowledged:1});
+ const d=readLabDraft(raw,4000);
+ assert.deepEqual(d.answers,{0:0,2:1});assert.equal(d.session.deadline,181000);assert.equal(d.session.hiddenCount,1);assert.equal(d.acknowledged,1);
+ assert.equal(summarizeLabDraft(d).answered,2);assert.equal(readLabDraft(raw,181000).session.status,'expired');
+});
+test('local lab rejects wrong version, deadline, invalid options and timestamps',()=>{
+ const raw=encodeLabDraft({session:startExamRehearsal(1000,180),answers:{},acknowledged:0});
+ for(const edit of [d=>d.version=2,d=>d.session.deadline+=1000,d=>d.answers={3:0},d=>d.answers={0:4},d=>d.session.lastAt=5000]){
+  const d=JSON.parse(raw);edit(d);assert.throws(()=>readLabDraft(JSON.stringify(d),4000));
+ }
+});
