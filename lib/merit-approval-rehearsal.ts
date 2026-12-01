@@ -52,6 +52,10 @@ export function decideMerit(state:MeritState,id:string,decision:'approved'|'reje
 }
 
 export const COSTUME_CATALOG=[
+ {id:'starter-sakura',name:'Sakura Starter',collection:'Starter',cost:0,patch:{hat:'flower',outfit:'rose',accessory:'none',background:'sakura',frame:'none',pet:'none'}},
+ {id:'starter-matcha',name:'Matcha Starter',collection:'Starter',cost:0,patch:{hat:'none',outfit:'mint',accessory:'none',background:'forest',frame:'none',pet:'none'}},
+ {id:'starter-lavender',name:'Lavender Starter',collection:'Starter',cost:0,patch:{hat:'none',outfit:'lavender',accessory:'none',background:'lavender',frame:'none',pet:'none'}},
+ {id:'starter-school',name:'School Day',collection:'Starter',cost:0,patch:{hat:'none',outfit:'uniform',accessory:'book',background:'sakura',frame:'none',pet:'none'}},
  {id:'sakura-beret',name:'Sakura Beret',collection:'Sakura',cost:3,patch:{hat:'beret'}},
  {id:'mint-hoodie',name:'Matcha Hoodie',collection:'Sakura',cost:4,patch:{outfit:'hoodie'}},
  {id:'magic-academy',name:'Magic Academy',collection:'Magic',cost:8,patch:{hat:'wizard',outfit:'wizard',accessory:'wand',background:'magic',frame:'moon'}},
@@ -63,7 +67,7 @@ export type CostumePurchase={student:string;item:string;cost:number};
 export function costumeSummary(state:MeritState,student:string){
  const wallet=walletSummary(state,student);
  const reserved=state.requests.filter(r=>r.student===student&&r.status==='pending').reduce((n,r)=>n+r.cost,0);
- const owned=state.purchases.filter(p=>p.student===student).map(p=>p.item);
+ const owned=[...new Set<string>([...COSTUME_CATALOG.filter(i=>i.cost===0).map(i=>i.id),...state.purchases.filter(p=>p.student===student).map(p=>p.item)])];
  return {balance:wallet.balance,reserved,available:Math.max(0,wallet.balance-reserved),owned,config:{...(state.outfits[student]??DEFAULT_AVATAR)}};
 }
 export function purchaseCostume(state:MeritState,student:string,itemId:string):MeritState{
