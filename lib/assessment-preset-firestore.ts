@@ -1,6 +1,6 @@
 import {collection,doc,getDocFromServer,runTransaction,serverTimestamp,type Firestore} from 'firebase/firestore';
-import {defaultAssessmentSelection,type AssessmentSelection} from './assessment-review';
-import {presetFromStored,presetWritePlan,type StoredPreset} from './assessment-preset';
+import {defaultAssessmentSelection,type AssessmentSelection} from './assessment-review.ts';
+import {presetFromStored,presetWritePlan,type StoredPreset} from './assessment-preset.ts';
 function reference(db:Firestore,cid:string){if(!cid||cid.includes('/')||cid==='.'||cid==='..')throw Error('รหัสรายวิชาไม่ถูกต้อง');return doc(db,'teachingAssignments',cid,'assessmentSettings','preset')}
 export async function loadPreset(db:Firestore,cid:string){
  const snap=await getDocFromServer(reference(db,cid));
