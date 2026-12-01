@@ -1,3 +1,4 @@
+import {blankBonus,bonusToStored,bonusFromStored,bonusWritePlan} from '../lib/bonus-persistence.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { summarizeWeightedGrades, weightedGradePreview } from '../lib/weighted-grade-preview.ts';
@@ -92,4 +93,16 @@ test('score table filters distinguish zero, pending and absent scores and search
  assert.equal(matchesScoreFilter(student, {submitted: false, score: 0}, '', 'graded'), false);
  assert.equal(matchesScoreFilter(student, {submitted: true, score: NaN}, '', 'ungraded'), true);
  assert.equal(matchesScoreFilter(student, pending, 'missing', 'all'), false);
+});
+
+test('persistent bonus drafts retain blank, explicit zero and exact hundredths with revision checks',()=>{
+ const blank=blankBonus();assert.deepEqual(bonusToStored(blank),{midCents:null,finalCents:null});
+ const draft={mid:'1.25',final:'0'},stored=bonusToStored(draft);assert.deepEqual(stored,{midCents:125,finalCents:0});assert.deepEqual(bonusFromStored(stored),draft);
+ assert.equal(bonusWritePlan(null,0,blank).kind,'unchanged');assert.equal(bonusWritePlan(null,0,draft).kind,'create');
+ const old={revision:1,values:stored};
+ assert.equal(bonusWritePlan(old,1,{mid:'1.250'.slice(0,4),final:'0.00'}).kind,'unchanged');
+ const plan=bonusWritePlan(old,1,{mid:'',final:'50'});assert.equal(plan.kind,'update');assert.equal(plan.revision,2);assert.deepEqual(plan.before,stored);assert.deepEqual(plan.values,{midCents:null,finalCents:5000});
+ for(const mid of ['-1','50.01','1.234','NaN','abc'])assert.throws(()=>bonusToStored({mid,final:''}));
+ for(const midCents of [5001,-1,0.1,undefined])assert.throws(()=>bonusFromStored({midCents,finalCents:0}));
+ assert.throws(()=>bonusWritePlan(old,0,draft));assert.throws(()=>bonusWritePlan(null,1,draft));
 });
