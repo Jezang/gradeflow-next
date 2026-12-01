@@ -1,5 +1,6 @@
 'use client';
 import {useState,type ReactNode} from 'react';
+import type {VillageFestivalId} from '../../../lib/sakura-village';
 
 const FESTIVALS=[
  {id:'sakura',name:'Sakura Spring',description:'ดอกซากุระบานและกลีบดอกไม้'},
@@ -17,11 +18,12 @@ function FestivalArt({festival}:{festival:Festival}){
 function Particles({festival}:{festival:Festival}){
  return <div className={'festival-particles festival-particles-'+festival} aria-hidden="true">{Array.from({length:8},(_,i)=><span className="festival-particle" key={i} style={{left:(7+i*12)+'%',top:((i*17)%82)+'%',animationDelay:(-i*.7)+'s'}}/>)}</div>
 }
-export default function VillageFestival({children}:{children:ReactNode}){
- const [festival,setFestival]=useState<Festival>('sakura'),[motion,setMotion]=useState(false);
+export default function VillageFestival({children,assigned}:{children:ReactNode;assigned:VillageFestivalId|null}){
+ const [personal,setFestival]=useState<Festival>('sakura'),[motion,setMotion]=useState(false);
+ const festival=assigned??personal;
  const entry=FESTIVALS.find(f=>f.id===festival)!;
  return <section className="village-festival" aria-label="เทศกาลหมู่บ้าน">
- <div className="festival-settings"><label>เทศกาลหมู่บ้าน<select value={festival} onChange={e=>{const value=FESTIVALS.find(f=>f.id===e.target.value);if(value)setFestival(value.id)}}>{FESTIVALS.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label><label className="village-opt"><input type="checkbox" checked={motion} onChange={e=>setMotion(e.target.checked)}/> เปิดแอนิเมชันเทศกาล</label></div>
+ <div className="festival-settings"><label>เทศกาลหมู่บ้าน<select aria-label="เทศกาลหมู่บ้าน" disabled={assigned!==null} value={festival} onChange={e=>{const value=FESTIVALS.find(f=>f.id===e.target.value);if(value)setFestival(value.id)}}>{FESTIVALS.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label><label className="village-opt"><input type="checkbox" checked={motion} onChange={e=>setMotion(e.target.checked)}/> เปิดแอนิเมชันเทศกาล</label></div>
  <div className={'festival-scene festival-'+festival} data-festival={festival} data-motion={motion?'on':'off'}><div className="festival-banner"><h4>{entry.name}</h4><p>{entry.description}</p><FestivalArt festival={festival}/></div>{children}<Particles festival={festival}/></div>
  <p>ทดลองเปลี่ยนบรรยากาศได้ฟรีทุกเทศกาล ไม่ใช้ Petals · ไม่เปลี่ยนบ้านหรือคะแนน · ระบบเคารพการตั้งค่าลดการเคลื่อนไหวของอุปกรณ์</p></section>
 }
