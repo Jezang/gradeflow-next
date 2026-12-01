@@ -304,3 +304,70 @@ test('owned Sakura furniture and house persist with teacher gift authorization, 
   await assert.rejects(act(claim));await assert.rejects(act(house));await assert.rejects(act(control,'teacher'));
  }finally{if(conn)await conn.close();await target.close()}
 });
+
+test('persistent village restricts peer visits to opted-in active classmates and teacher policy',async()=>{
+ const project='demo-gf-wallet-'+randomUUID().slice(0,8),m=/^(127\.0\.0\.1|localhost):(\d{1,5})$/.exec(process.env.FIRESTORE_EMULATOR_HOST||'');
+ assert.ok(m&&Number(m[2])>=1&&Number(m[2])<=65535);
+ const env=await initializeTestEnvironment({projectId:project,firestore:{host:m[1],port:Number(m[2]),rules:"rules_version = '2'; service cloud.firestore { match /databases/{database}/documents { match /{path=**} { allow read, write: if false; } } }"}});
+ let conn;
+ try{
+  conn=openWalletEmulator(project);let db=conn.db;
+  const course='teachingAssignments/demo-wallet-course',policy='sakuraVillageRehearsal/demo-wallet-course',batch=db.batch();
+  batch.set(db.doc('portalConfig/student'),{enabled:true});
+  batch.set(db.doc(course),{teacherUid:'village-teacher',active:true});
+  for(const [id,uid] of [['demo-1','villager-1'],['demo-2','villager-2']]){
+   for(const [path,data] of [
+    [course+'/roster/'+id,{studentId:id,active:true}],['students/'+id,{active:true}],
+    ['studentPortalBindings/'+uid,{uid,studentId:id,active:true,credentialVersion:'v1',minAuthTime:0}],
+    ['studentPortalOwners/'+id,{uid,studentId:id}]
+   ])batch.set(db.doc(path),data);
+  }
+  batch.set(db.doc('profiles/village-teacher'),{role:'teacher',active:true});
+  batch.set(db.doc('profiles/other-teacher'),{role:'teacher',active:true});await batch.commit();
+  const identity=uid=>({uid,firebase:{sign_in_provider:'custom'},gradeflowStudentSession:'v1',auth_time:100});
+  const identities={a:identity('villager-1'),b:identity('villager-2'),teacher:{uid:'village-teacher',email_verified:true},other:{uid:'other-teacher',email_verified:true}};
+  const verifier={async verifyIdToken(t,revoked){assert.equal(revoked,true);if(!identities[t])throw Error('Invalid token');return identities[t]}};
+  const act=(action,token='a',id='demo-1')=>authorizedWalletOperation(db,verifier,token,id,action);
+  const visit={kind:'village-visit',owner:'demo-2'},heart={kind:'village-heart',owner:'demo-2'},control=(revision,festival,visitsEnabled)=>({kind:'village-control',revision,festival,visitsEnabled});
+  const owner=(action)=>act(action,'b','demo-2');
+  assert.deepEqual(await act({kind:'village-read'}),{revision:0,festival:null,visitsEnabled:true});
+  await assert.rejects(act(visit));await assert.rejects(act(heart));
+  await assert.rejects(act({...visit,owner:'demo-3'}));await assert.rejects(act({...visit,owner:'demo-1'}));
+  await assert.rejects(act(visit,'b'));await assert.rejects(act(visit,'teacher'));
+  await assert.rejects(act(control(0,'christmas',false)));await assert.rejects(act(control(0,'christmas',false),'other'));
+  await owner({kind:'life-home',revision:0,change:{kind:'shape',shape:'treehouse'}});
+  await owner({kind:'life-home',revision:1,change:{kind:'pet',pet:'rabbit'}});
+  await owner({kind:'life-sharing',revision:2,enabled:true});
+  const shown=await act(visit);
+  assert.deepEqual(shown,{home:{shape:'treehouse',theme:'sakura',slots:['bed','desk',null,'plant',null,null],pet:'rabbit'},hearted:false});
+  await assert.rejects(act({kind:'life-read'},'a','demo-2'));
+  const sent=await Promise.all([act(heart),act(heart)]);
+  assert.equal(sent.filter(x=>!x.replayed).length,1);
+  assert.equal((await act(visit)).hearted,true);
+  assert.equal((await db.doc(policy).collection('hearts').get()).size,1);
+  assert.equal((await db.doc(policy).collection('hearts').doc('demo-1_demo-2').get()).get('actor'),'villager-1');
+  const client=env.authenticatedContext('villager-1').firestore();
+  for(const ref of [doc(client,'sakuraLifeRehearsal','demo-2'),doc(client,'sakuraVillageRehearsal','demo-wallet-course','hearts','demo-1_demo-2')]){
+   await assertFails(getDoc(ref));await assertFails(setDoc(ref,{fake:true}));
+  }
+  assert.deepEqual(await act(control(0,'christmas',false),'teacher'),{revision:1,festival:'christmas',visitsEnabled:false});
+  await assert.rejects(act(visit));await assert.rejects(act(heart));
+  await assert.rejects(act(control(0,null,true),'teacher'));
+  await conn.close();conn=null;conn=openWalletEmulator(project);db=conn.db;
+  assert.deepEqual(await act({kind:'village-read'}),{revision:1,festival:'christmas',visitsEnabled:false});
+  await act(control(1,null,true),'teacher');assert.equal((await act(visit)).hearted,true);
+  await owner({kind:'life-sharing',revision:3,enabled:false});
+  await assert.rejects(act(visit));await assert.rejects(act(heart));
+  await owner({kind:'life-sharing',revision:4,enabled:true});
+  await db.doc(course+'/roster/demo-2').update({active:false});await assert.rejects(act(visit));await assert.rejects(act(heart));
+  await db.doc(course+'/roster/demo-2').update({active:true});
+  await db.doc('students/demo-2').update({active:false});await assert.rejects(act(visit));
+  await db.doc('students/demo-2').update({active:true});
+  assert.equal((await act(heart)).replayed,true);
+  assert.equal((await db.doc('sakuraWalletRehearsal/demo-1').get()).exists,false);
+  assert.equal((await db.doc('sakuraWalletRehearsal/demo-2').get()).exists,false);
+  await db.doc('portalConfig/student').update({enabled:false});
+  for(const action of [visit,heart,{kind:'village-read'}])await assert.rejects(act(action));
+  await assert.rejects(act(control(2,'magic',true),'teacher'));
+ }finally{if(conn)await conn.close();await env.cleanup()}
+});
