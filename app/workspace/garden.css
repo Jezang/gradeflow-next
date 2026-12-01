@@ -626,3 +626,11 @@
  .online-exam-mobile .filters>*{min-width:0}
  .online-exam-mobile button.primary{width:100%}
 }
+
+/* Visible, accessible return acknowledgement; native modal when supported. */
+.exam-return-dialog{box-sizing:border-box;width:min(calc(100% - 32px),400px);max-height:calc(100% - 32px);overflow:auto;padding:20px;border:1px solid #e8b9ca;border-radius:20px;background:#fff8fb;color:#34483f;box-shadow:0 12px 40px #42233430}
+.exam-return-dialog::backdrop{background:#38252f66}
+.exam-return-dialog h2{font-size:20px;color:#9b4166;line-height:1.4}
+.exam-return-dialog p{font-size:15px;line-height:1.6}
+.exam-return-dialog button{min-height:48px;width:100%;font-size:16px}
+.exam-return-dialog[open]{position:fixed;inset:0;margin:auto;height:max-content;z-index:100}
