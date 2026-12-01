@@ -2,7 +2,7 @@
 import {useRef,useState} from 'react';
 import {firebaseServices} from '../../lib/firebase';
 import type {LiveSheet} from '../../lib/sheet-live-preview';
-import {buildReviewDraft,restoreReviewDraft,reviewDraftMaxBytes,buildSyncMemory,readSyncMemory,buildReviewHistory,decideTwoWay,suggestColumnMappings,type ReviewRow,type SyncMemory,type ReviewHistory} from '../../lib/sheet-two-way';
+import {buildReviewDraft,restoreReviewDraft,reviewDraftMaxBytes,buildSyncMemory,readSyncMemory,buildReviewHistory,previewReviewRecovery,decideTwoWay,suggestColumnMappings,type ReviewRow,type SyncMemory,type ReviewHistory} from '../../lib/sheet-two-way';
 import type {Workbook,Worksheet} from 'exceljs';
 import type {advisorPreview} from '../../lib/advisor-preview';
 import {planSheetGradeSync,reviewSheetMatches,sheetScoreColumns,type SyncDirection,type SheetGrade,type SheetColumn} from '../../lib/sheet-grade-sync';
@@ -40,6 +40,7 @@ export default function SheetSyncPreview({report,courseId}:{report:Report;course
  const [conflictChoices,setConflictChoices]=useState<Record<string,'web'|'sheet'>>({});
  const lock=useRef(false);
  const historyRef=useRef<ReviewHistory[]>([]);
+ const [recovery,setRecovery]=useState<{source:typeof twoWay;result:ReturnType<typeof previewReviewRecovery>}|null>(null);
  const [memory,setMemory]=useState<{scope:string;values:SyncMemory}|null>(null);
  const draftContextRef=useRef<null|((override?:{scope:string;values:SyncMemory}|null)=>{scope:string;rows:ReviewRow[];max:number})>(null);
  function reset(){setPlan(null);setTwoWay(null);setMemory(null);setConfirmed(false);setManual({})}
@@ -182,6 +183,21 @@ export default function SheetSyncPreview({report,courseId}:{report:Report;course
    setStatus('สร้างไฟล์ประวัติการตรวจ '+entries.length+' รอบ · ไม่ได้เขียนคะแนน');
   }catch(e){setStatus(e instanceof Error?e.message:'บันทึกประวัติไม่ได้')}
  }
+ async function loadRecovery(file:File){
+  setRecovery(null);
+  try{
+   if(!/\.json$/i.test(file.name)||file.size>reviewDraftMaxBytes)throw Error('รองรับไฟล์ประวัติ JSON ไม่เกิน 256 KB');
+   const initial=currentDraftContext(null);
+   const raw=await file.text();
+   const current=draftContextRef.current?.(null);
+   if(!current||initial.scope!==current.scope)throw Error('ขอบเขตเปลี่ยนระหว่างอ่านไฟล์');
+   if(JSON.stringify(initial.rows)!==JSON.stringify(current.rows))throw Error('คะแนนเปลี่ยนระหว่างอ่านไฟล์ กรุณาตรวจใหม่');
+   const result=previewReviewRecovery(raw,current.scope,current.max,current.rows);
+   setRecovery({source:twoWay,result});
+   setStatus('ตรวจแผนย้อนคะแนน '+result.rows.length+' รายการ · ไม่ได้ย้อนหรือเขียนคะแนน');
+  }catch(e){setStatus(e instanceof Error?e.message:'ตรวจแผนย้อนคะแนนไม่ได้')}
+ }
+ const recoveryView=recovery?.source===twoWay?recovery?.result:null;
  const visibleTwoWay=twoWay?.filter(row=>reviewFilter==='all'||(reviewFilter==='changes'&&['toWeb','toSheet'].includes(row.state))||(reviewFilter==='blocked'&&['invalid','protected','clearReview'].includes(row.state))||row.state===reviewFilter)??[];
  const conflicts=twoWay?.filter(row=>row.state==='conflict')??[];
  const resolved=conflicts.filter(row=>conflictChoices[row.studentId]!==undefined).length;
@@ -215,6 +231,13 @@ export default function SheetSyncPreview({report,courseId}:{report:Report;course
  <div className="filters"><button type="button" disabled={busy||resolved===0} onClick={saveDraft}>ดาวน์โหลดฉบับร่าง</button><label>เปิดฉบับร่างเดิม<input type="file" accept=".json,application/json" disabled={busy} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void loadDraft(file)}}/></label></div>
  <div className="filters"><button type="button" disabled={busy} onClick={exportReviewHistory}>บันทึกและดาวน์โหลดประวัติการตรวจ</button></div>
  <small>ประวัติบันทึกวันเวลาจากอุปกรณ์ คะแนนที่ตรวจพบ คะแนนร่วมเดิม และข้อเสนอเปลี่ยนคะแนน · สูงสุด 10 รอบในหน้าที่เปิดอยู่และขอบเขตเดียวกัน (หรือน้อยกว่าตามขนาดไฟล์) · ไม่ใช่หลักฐานการเขียนคะแนน · ไม่เก็บ Cloud หรืออัตโนมัติ</small>
+ <details className="academic-fold"><summary>Undo &amp; Recovery · ทดลองตรวจแผนย้อนคะแนน</summary>
+ <p>เปิดไฟล์ประวัติการตรวจรอบก่อนเพื่อเทียบกับคะแนนในรายงานและไฟล์ล่าสุด ระบบใช้รอบสุดท้ายในไฟล์เท่านั้น · ไฟล์นี้ไม่ยืนยันว่าเคยซิงก์สำเร็จ จึงไม่มีปุ่มย้อนคะแนนจริง</p>
+ <label>เปิดไฟล์ประวัติ<input type="file" accept=".json,application/json" disabled={busy} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void loadRecovery(file)}}/></label>
+ {recoveryView&&<><p>ประวัติรอบ {new Date(recoveryView.recordedAt).toLocaleString('th-TH')} · เข้าเงื่อนไขเบื้องต้น {recoveryView.rows.filter(x=>x.state==='candidate').length} / {recoveryView.rows.length} รายการ</p>
+ <div className="score-table-scroll"><table><thead><tr><th>รหัส</th><th>ปลายทาง</th><th>ก่อนเสนอ</th><th>ที่เสนอ</th><th>ปัจจุบัน</th><th>ผลตรวจ</th></tr></thead><tbody>{recoveryView.rows.map(x=><tr key={x.studentId}><td>{x.studentId}</td><td>{x.destination==='web'?'GradeFlow':'Sheets'}</td><td>{x.before??'—'}</td><td>{x.proposed}</td><td>{x.current??'—'}</td><td>{({candidate:'เข้าเงื่อนไขจำลอง · ไม่ยืนยันการเขียน',unchanged:'ตรงคะแนนก่อนเสนอ',changed:'ข้อมูลต่างจากข้อเสนอ · ห้ามย้อน',blocked:'ป้องกัน / ข้อมูลไม่ถูกต้อง',blankReview:'ช่องเดิมว่าง · ต้องตรวจสอบ'})[x.state]}</td></tr>)}</tbody></table></div>
+ {recoveryView.rows.length===0&&<p>ไม่พบข้อเสนอเปลี่ยนคะแนนในประวัติรอบนี้</p>}<button type="button" onClick={()=>setRecovery(null)}>ปิดแผนทดลอง</button></>}
+ <small>ทุกผลเป็นการตรวจจากข้อมูลที่โหลดไว้ ไม่ใช่การยืนยันสถานะล่าสุดบนเซิร์ฟเวอร์ · การย้อนจริงต้องใช้บันทึกการเขียนที่เชื่อถือได้และตรวจ revision อีกครั้ง</small></details>
  <small>ไฟล์ฉบับร่างมีข้อมูลนักเรียนและคะแนน โปรดเก็บในพื้นที่ส่วนตัว · โหลดไฟล์คะแนนล่าสุด จับคู่รายชื่อ และเปรียบเทียบก่อนเปิดฉบับร่าง · ระบบตรวจบัญชี รายวิชา งาน รายชื่อ แถว และคะแนนที่เลือกก่อนกู้คืน · คะแนน 0 ไม่ใช่ช่องว่าง · ไฟล์ความจำและฉบับร่างไม่ใช่สิทธิ์เขียนคะแนนจริง</small></>}
 
  {plan&&<><p>เสนอเปลี่ยน {plan.filter(x=>x.state==='reviewImport'||x.state==='reviewExport').length} · คะแนนต่าง {plan.filter(x=>x.state==='conflict').length} · ไม่ถูกต้อง {plan.filter(x=>x.state==='invalid').length} · ตรงกัน {plan.filter(x=>x.state==='same').length}</p><div className="score-table-scroll"><table><thead><tr><th>รหัส</th><th>แถว</th><th>เว็บ</th><th>ชีต</th><th>ผลตรวจ</th></tr></thead><tbody>{plan.map(x=><tr key={x.studentId}><td>{x.studentId}</td><td>{x.row}</td><td>{x.webScore??'—'}</td><td>{typeof x.sheetScore==='number'||typeof x.sheetScore==='string'?String(x.sheetScore)||'—':'—'}</td><td>{stateLabel[x.state]}</td></tr>)}</tbody></table></div><small>ตัวอย่างเท่านั้น ไม่สามารถยืนยันเขียนคะแนนได้ในรุ่นนี้ · ใช้ไฟล์ล่าสุดและโหลดรายงานเว็บใหม่ก่อนเปรียบเทียบ</small></>}
