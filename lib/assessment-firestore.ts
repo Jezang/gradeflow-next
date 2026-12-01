@@ -5,6 +5,7 @@ function checkId(id:string){if(typeof id!=='string'||!id||id.length>1500||id.inc
 function reference(db:Firestore,cid:string,sid:string){checkId(cid);checkId(sid);return doc(db,'teachingAssignments',cid,'qualitativeAssessments',sid)}
 export async function loadAssessment(db:Firestore,cid:string,sid:string){
  const snap=await getDocFromServer(reference(db,cid,sid));
+ if(snap.metadata.fromCache||snap.metadata.hasPendingWrites)throw Error('ข้อมูลจากเซิร์ฟเวอร์ยังไม่พร้อม');
  if(!snap.exists())return {revision:0,draft:blankAssessment()};
  const d=snap.data();if(d.studentId!==sid||!Number.isSafeInteger(d.revision)||d.revision<1)throw Error('ข้อมูลผลประเมินไม่ถูกต้อง');
  return {revision:d.revision as number,draft:assessmentFromStored(d.values as StoredAssessment)};
