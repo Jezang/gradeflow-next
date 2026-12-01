@@ -430,3 +430,39 @@ if(allowed){
   expect(blocked).toEqual([]);
  });
 }
+
+if(allowed){
+ test('integrated Sakura Life resets garden, house, gifts and sharing together without touching a server',async({page})=>{
+  const blocked=await forbidNetworkMutation(page);
+  await page.goto('/staging/merit-approval');
+  await page.getByRole('navigation',{name:'เมนู Sakura Studio'}).getByRole('button',{name:'บ้าน',exact:true}).click();
+  const life=page.getByRole('region',{name:'Sakura Life'}),mode=life.getByRole('navigation',{name:'เมนู Sakura Life'}),student=page.getByLabel('นักเรียน',{exact:true});
+  await life.getByRole('region',{name:'แบบบ้าน',exact:true}).getByRole('button',{name:'เลือก บ้านเห็ด',exact:true}).click();
+  await life.getByLabel('สัตว์เลี้ยง').selectOption('rabbit');
+  await mode.getByRole('button',{name:'สวนดอกไม้',exact:true}).click();
+  const garden=life.getByRole('region',{name:'สวนซากุระส่วนตัว'}),plot=garden.getByRole('article',{name:'แปลง 1',exact:true});
+  await plot.getByRole('button',{name:'ปลูกเมล็ด'}).click();await plot.getByRole('button',{name:'รดน้ำ'}).click();
+  await mode.getByRole('button',{name:'หมู่บ้าน',exact:true}).click();
+  await life.getByLabel('เปิดบ้านให้เพื่อนชม').check();
+  const manager=life.getByRole('region',{name:'จัดการหมู่บ้านจำลอง'});
+  await manager.getByLabel('โหมดครูจำลอง').check();
+  await manager.getByLabel('ของขวัญประจำห้อง').selectOption('mushroom-chair');
+  await manager.getByLabel('โหมดครูจำลอง').uncheck();
+  await manager.getByRole('button',{name:'รับของขวัญฟรี'}).click();
+  await student.selectOption('demo-2');
+  await expect(life.getByRole('button',{name:'เยี่ยมบ้านเพื่อน 1',exact:true})).toBeEnabled();
+  await student.selectOption('demo-1');
+  await page.getByRole('button',{name:'เริ่มจำลองจากศูนย์',exact:true}).click();
+  await expect(life.locator('.life-house-preview svg')).toHaveAttribute('data-house-shape','cottage');
+  await expect(life.getByLabel('สัตว์เลี้ยง')).toHaveValue('cat');
+  await expect(life.getByRole('button',{name:'เก้าอี้เห็ด มีแล้ว',exact:true})).toHaveCount(0);
+  await mode.getByRole('button',{name:'สวนดอกไม้',exact:true}).click();
+  await expect(plot.getByRole('button',{name:'ปลูกเมล็ด'})).toBeVisible();
+  await mode.getByRole('button',{name:'หมู่บ้าน',exact:true}).click();
+  await expect(life.getByLabel('เปิดบ้านให้เพื่อนชม')).not.toBeChecked();
+  await expect(manager.getByRole('button',{name:'รับของขวัญฟรี'})).toHaveCount(0);
+  await student.selectOption('demo-2');
+  await expect(life.getByRole('button',{name:'เยี่ยมบ้านเพื่อน 1',exact:true})).toBeDisabled();
+  await noOverflow(page);expect(blocked).toEqual([]);
+ });
+}
