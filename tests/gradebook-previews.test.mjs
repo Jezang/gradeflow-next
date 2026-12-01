@@ -1,3 +1,4 @@
+import {gradingProfileToStored,gradingProfileFromStored,gradingProfileWritePlan} from '../lib/grading-profile.ts';
 import {blankBonus,bonusToStored,bonusFromStored,bonusWritePlan} from '../lib/bonus-persistence.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -105,4 +106,16 @@ test('persistent bonus drafts retain blank, explicit zero and exact hundredths w
  for(const mid of ['-1','50.01','1.234','NaN','abc'])assert.throws(()=>bonusToStored({mid,final:''}));
  for(const midCents of [5001,-1,0.1,undefined])assert.throws(()=>bonusFromStored({midCents,finalCents:0}));
  assert.throws(()=>bonusWritePlan(old,0,draft));assert.throws(()=>bonusWritePlan(null,1,draft));
+});
+
+test('standard grading profile preserves criteria, custom rounding and bonus choice with revision checks',()=>{
+ const p={criteria:'80.25, 75, 70, 65, 60, 55, 50',policy:{mode:'custom',decimals:0,threshold:.75},bonusEnabled:true};
+ const v=gradingProfileToStored(p);assert.deepEqual(v,{template:'30-20-30-20',criteria:[8025,7500,7000,6500,6000,5500,5000],mode:'custom',decimals:0,thresholdCents:75,bonusEnabled:true});
+ assert.deepEqual(gradingProfileFromStored(v),p);
+ assert.equal(gradingProfileWritePlan(null,0,p).kind,'create');
+ const old={revision:1,values:v};assert.equal(gradingProfileWritePlan(old,1,p).kind,'unchanged');
+ const change=gradingProfileWritePlan(old,1,{...p,bonusEnabled:false});assert.equal(change.revision,2);assert.equal(change.before.bonusEnabled,true);
+ for(const criteria of ['80,80,70,65,60,55,50','80.123,75,70,65,60,55,50','101,75,70,65,60,55,50','80,75,70,65,60,55,0'])assert.throws(()=>gradingProfileToStored({...p,criteria}));
+ for(const bad of [{...v,thresholdCents:0},{...v,thresholdCents:101},{...v,decimals:3},{...v,mode:'bad'},{...v,criteria:[8000,7500,7000,6500,6000,5500,5500]},{...v,bonusEnabled:'true'}])assert.throws(()=>gradingProfileFromStored(bad));
+ assert.throws(()=>gradingProfileWritePlan(old,0,p));
 });
