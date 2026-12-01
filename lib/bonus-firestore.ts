@@ -1,7 +1,7 @@
 import {collection,doc,getDocFromServer,runTransaction,serverTimestamp,type Firestore} from 'firebase/firestore';
-import {bonusFromStored,bonusWritePlan,type StoredBonus} from './bonus-persistence';
-import {blankBonus} from './bonus-persistence';
-import type {BonusDraft} from './bulk-bonus';
+import {bonusFromStored,bonusWritePlan,type StoredBonus} from './bonus-persistence.ts';
+import {blankBonus} from './bonus-persistence.ts';
+import type {BonusDraft} from './bulk-bonus.ts';
 function checkId(id:string){if(typeof id!=='string'||!id||id.length>1500||id.includes('/')||id==='.'||id==='..')throw Error('รหัสภายในระบบไม่ถูกต้อง');}
 function reference(db:Firestore,cid:string,sid:string){checkId(cid);checkId(sid);return doc(db,'teachingAssignments',cid,'termBonusDrafts',sid)}
 export async function loadBonus(db:Firestore,cid:string,sid:string){
