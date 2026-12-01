@@ -1,6 +1,7 @@
 'use client';
 import {useState} from 'react';
 import {reviewExamDraft,validateExamDraft,examWindow,type ExamDraft,type DraftQuestion} from '../../../lib/teacher-exam-draft';
+import {buildSyntheticExamForm,type SyntheticExamForm} from '../../../lib/exam-randomizer';
 const sample=():DraftQuestion=>({id:'q1',prompt:'Choose the correct sentence.',options:['She goes to school.','She go to school.','She going to school.','She gone to school.'],correct:0,points:1});
 function thaiTime(value:string){return value?Date.parse(value+':00+07:00'):NaN}
 export default function ExamManager(){
@@ -8,10 +9,11 @@ export default function ExamManager(){
  const [opens,setOpens]=useState(''),[closes,setCloses]=useState(''),[duration,setDuration]=useState('30'),[max,setMax]=useState('20');
  const [shuffleQuestions,setShuffleQuestions]=useState(true),[shuffleOptions,setShuffleOptions]=useState(true);
  const [questions,setQuestions]=useState<DraftQuestion[]>([sample]),[nextId,setNextId]=useState(2),[review,setReview]=useState<ReturnType<typeof reviewExamDraft>|null>(null),[message,setMessage]=useState('');
+ const [form,setForm]=useState<SyntheticExamForm|null>(null),[seed,setSeed]=useState('1');
  const draft:ExamDraft={title,room,period,opensAt:thaiTime(opens),closesAt:thaiTime(closes),durationMinutes:Number(duration),targetMax:Number(max),shuffleQuestions,shuffleOptions,questions};
  const errors=validateExamDraft(draft);
- function changeQuestion(id:string,patch:Partial<DraftQuestion>){setQuestions(old=>old.map(q=>q.id===id?{...q,...patch}:q));setReview(null);setMessage('')}
- function edit(){setReview(null);setMessage('')}
+ function changeQuestion(id:string,patch:Partial<DraftQuestion>){setQuestions(old=>old.map(q=>q.id===id?{...q,...patch}:q));setReview(null);setForm(null);setMessage('')}
+ function edit(){setReview(null);setForm(null);setMessage('')}
  function inspect(){try{setReview(reviewExamDraft(draft));setMessage('ตรวจสอบฉบับร่างแล้ว · ยังไม่เผยแพร่')}catch(e){setMessage(e instanceof Error?e.message:'ตรวจสอบไม่ได้')}}
  function download(){
   try{const payload=reviewExamDraft(draft);if(!window.confirm('ดาวน์โหลดข้อสอบจำลองพร้อมเฉลยเป็นไฟล์ส่วนตัว?'))return;
@@ -30,7 +32,7 @@ export default function ExamManager(){
    <label>เวลาทำข้อสอบ (นาที)<input type="number" min="1" max="180" value={duration} onChange={e=>setDuration(e.target.value)}/></label>
    <label className="exam-manager-check"><input type="checkbox" checked={shuffleQuestions} onChange={e=>setShuffleQuestions(e.target.checked)}/>วางแผนสุ่มลำดับข้อสอบ</label>
    <label className="exam-manager-check"><input type="checkbox" checked={shuffleOptions} onChange={e=>setShuffleOptions(e.target.checked)}/>วางแผนสุ่มตัวเลือก</label>
-  </div><small>การตั้งค่าสุ่มยังเป็นเพียงตัวเลือกในฉบับร่าง ไม่ได้สร้างข้อสอบสำหรับนักเรียน</small></section>
+  </div><small>ทดลองสุ่มได้ในหน้าตรวจสอบฉบับร่างเท่านั้น ไม่ได้เผยแพร่ให้นักเรียน</small></section>
   <section className="exam-manager-section"><h2>คลังคำถาม · {questions.length} ข้อ</h2><p>คะแนนดิบรวม {questions.reduce((sum,q)=>sum+q.points,0)} · คะแนนเต็มปลายทาง {max||'—'}</p>
    {questions.map((q,i)=><fieldset key={q.id}><legend>ข้อ {i+1}</legend><label>คำถาม<textarea maxLength={1000} value={q.prompt} onChange={e=>changeQuestion(q.id,{prompt:e.target.value})}/></label>
     {q.options.map((option,j)=><label key={j}>ตัวเลือก {String.fromCharCode(65+j)}<input maxLength={300} value={option} onChange={e=>changeQuestion(q.id,{options:q.options.map((v,k)=>k===j?e.target.value:v)})}/></label>)}
@@ -42,7 +44,7 @@ export default function ExamManager(){
   <section className="exam-manager-section"><h2>ตรวจสอบก่อนเผยแพร่</h2>
    {errors.length>0&&<ul>{errors.map((e,i)=><li key={i}>{e}</li>)}</ul>}
    <button type="button" className="primary" disabled={errors.length>0} onClick={inspect}>ตรวจสอบฉบับร่าง</button>
-   {review&&<><p>ข้อสอบ {review.exam.questions.length} ข้อ · คะแนนดิบ {review.rawMax} · คะแนนเต็ม {review.exam.targetMax} · สถานะจำลอง {examWindow(review.exam,Date.now())==='open'?'อยู่ในช่วงเวลาเปิด':examWindow(review.exam,Date.now())==='scheduled'?'ยังไม่ถึงเวลาเปิด':'ปิดแล้ว'}</p><button type="button" onClick={download}>ดาวน์โหลดฉบับร่าง (มีเฉลย)</button></>}
+   {review&&<><p>ข้อสอบ {review.exam.questions.length} ข้อ · คะแนนดิบ {review.rawMax} · คะแนนเต็ม {review.exam.targetMax} · สถานะจำลอง {examWindow(review.exam,Date.now())==='open'?'อยู่ในช่วงเวลาเปิด':examWindow(review.exam,Date.now())==='scheduled'?'ยังไม่ถึงเวลาเปิด':'ปิดแล้ว'}</p><button type="button" onClick={download}>ดาวน์โหลดฉบับร่าง (มีเฉลย)</button><label>เลขชุดทดลอง<input type="number" min="1" max="4294967295" value={seed} onChange={e=>{setSeed(e.target.value);setForm(null)}}/></label><button type="button" onClick={()=>{try{setForm(buildSyntheticExamForm(review.exam,Number(seed),review.exam.opensAt).form);setMessage('สร้างชุดทดลองแล้ว · จำลอง ณ เวลาเปิดสอบ')}catch(e){setMessage(e instanceof Error?e.message:'สร้างชุดไม่ได้')}}}>ทดลองสุ่มข้อสอบ</button></>}{form&&<section aria-label="ตัวอย่างข้อสอบที่สุ่ม"><h3>ตัวอย่างมุมมองนักเรียน · ชุด {seed}</h3>{form.questions.map((q,i)=><fieldset key={q.id}><legend>{i+1}. {q.prompt} ({q.points} คะแนน)</legend>{q.options.map((o,j)=><p key={o.id}>{String.fromCharCode(65+j)}. {o.text}</p>)}</fieldset>)}<small>ไม่แสดงเฉลยในตัวอย่าง · ยังไม่มีการส่งข้อสอบหรือบันทึกคำตอบ</small></section>}
    <p role="status">{message}</p><small>ไม่มีการเผยแพร่ข้อสอบจริง · รีเฟรชแล้วฉบับร่างจะหาย · ห้ามส่งไฟล์ที่มีเฉลยให้นักเรียน</small>
   </section>
  </main>
