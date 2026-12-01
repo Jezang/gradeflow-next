@@ -1,0 +1,2 @@
+# Sakura World demo
+In-memory synthetic wallet, fixed catalog, deterministic practice rewards, duplicate claim/purchase guards, insufficient balance and owned-item equipment checks. Separate free avatar visual preview and demo shop inventory; no production wallet, account storage, server authority, real assignment reward or grade integration. No real money or random rewards. Before release replace demo transitions with authorized server-side transactions, idempotent evidence-based missions, account-scoped avatar and inventory, and mobile tests.
