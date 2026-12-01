@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {academicPreview,ACADEMIC_HEADERS,sgsClipboardPlan,sgsMockRows,sgsMockFill,SGS_MOCK_KEYS,sgsMockPaginatedFill,sgsMockEnglishCharacterFill,sgsNumberedSlotPlan,sgsStandardPlan} from '../lib/academic-bridge.ts';
+import test from 'node:test';import assert from 'node:assert/strict';import {academicPreview,ACADEMIC_HEADERS,sgsClipboardPlan,sgsMockRows,sgsMockFill,SGS_MOCK_KEYS,sgsMockPaginatedFill,sgsMockEnglishCharacterFill,sgsNumberedSlotPlan,sgsStandardPlan,sgsScoreSnapshot} from '../lib/academic-bridge.ts';
 const scores=[{weight:30,earned:28,possible:30,complete:true},{weight:20,earned:18,possible:20,complete:true},{weight:30,earned:20,possible:30,complete:true},{weight:20,earned:13.5,possible:20,complete:true}];
 const base={scope:{course:'demo',term:'2/2569',subject:'TEST',room:'demo'},rows:[{id:'00001',name:'Synthetic',scores,percent:79.5}],bonusEnabled:true,bonuses:{'00001':{mid:'5',final:'1'}},policy:{mode:'nearest',decimals:0,threshold:.5},criteria:'80,75,70,65,60,55,50'};
 test('standard four parts stay separate from actual applied bonus and final rounding',()=>{const p=academicPreview(base);assert.equal(p.ready,1);assert.deepEqual(p.rows[0].cells,['00001','Synthetic',28,18,4,50,20,13.5,1,34.5,79.5,84.5,85,'4','พร้อมตรวจทาน']);assert.deepEqual(p.table[4],ACADEMIC_HEADERS)});
@@ -126,4 +126,20 @@ test('SGS custom field selection and changed-student filter preserve scope, orde
 test('changed filter refuses to export a newly missing current score instead of treating it as zero',()=>{
  const data=academicPreview({...base,rows:[{...base.rows[0],percent:null,scores:scores.map((s,i)=>i===1?{...s,complete:false}:s)}]});
  assert.throws(()=>sgsStandardPlan(data,'00001','mid',undefined,['midExam'],'00001\t28\t18\t20\t13.5'));
+});
+
+test('SGS reusable snapshot distinguishes missing from zero and compares changed and unchanged selections',()=>{
+ const data=academicPreview({...base,rows:[base.rows[0],{...base.rows[0],id:'00002',name:'Synthetic Two',scores:scores.map((s,i)=>i===1?{...s,earned:0}:s)},{...base.rows[0],id:'00003',name:'Synthetic Three'}]});
+ const snapshot=sgsScoreSnapshot(data);
+ assert.equal(snapshot,'00001\t28\t18\t20\t13.5\n00002\t28\t0\t20\t13.5\n00003\t28\t18\t20\t13.5');
+ const prior=snapshot.replace('00002\t28\t0','00002\t28\t18'),ids='00003\n00002\n00001';
+ const updated=sgsStandardPlan(data,ids,'mid',undefined,['beforeMid','midExam'],prior);
+ assert.equal(updated.changedCount,1);assert.equal(updated.unchangedCount,2);
+ assert.deepEqual(updated.rows[0].changed,[false,true]);assert.deepEqual(updated.rows[0].previous,[28,18]);
+ const same=sgsStandardPlan(data,ids,'mid',undefined,['midExam'],prior,'unchanged');
+ assert.deepEqual(same.rows.map(r=>r.id),['00003','00001']);assert.deepEqual(same.rows[0].changed,[false]);
+ assert.equal(sgsStandardPlan(data,ids,'mid',undefined,['midExam'],snapshot).rows.length,0);
+ assert.throws(()=>sgsStandardPlan(data,ids,'mid',undefined,['midExam'],undefined,'unchanged'));
+ const incomplete=academicPreview({...base,rows:[{...base.rows[0],percent:null,scores:scores.map((s,i)=>i===3?{...s,complete:false}:s)}]});
+ assert.equal(sgsScoreSnapshot(incomplete),'00001\t28\t18\t20\t');
 });
