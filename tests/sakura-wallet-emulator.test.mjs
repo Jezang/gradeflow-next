@@ -250,3 +250,57 @@ test('private Sakura Life starter home garden and sharing consent persist with r
   await assert.rejects(read());await assert.rejects(home(12,{kind:'reset'}));
  }finally{if(conn)await conn.close();await env.cleanup()}
 });
+
+test('owned Sakura furniture and house persist with teacher gift authorization, reserved balance and recovery ledger',async()=>{
+ const project='demo-gf-wallet-'+randomUUID().slice(0,8),sid='demo-1',uid='owned-student',tid='owned-teacher';
+ let conn=openWalletEmulator(project),target=openWalletEmulator('demo-gf-wallet-'+randomUUID().slice(0,8));
+ let db=conn.db;
+ try{
+  const course='teachingAssignments/demo-wallet-course',batch=db.batch();
+  for(const [path,data] of [
+   ['portalConfig/student',{enabled:true}],[course,{teacherUid:tid,active:true}],
+   [course+'/roster/'+sid,{studentId:sid,active:true}],['students/'+sid,{active:true}],
+   ['studentPortalBindings/'+uid,{uid,studentId:sid,active:true,credentialVersion:'v1',minAuthTime:0}],
+   ['studentPortalOwners/'+sid,{uid,studentId:sid}],['profiles/'+tid,{role:'teacher',active:true}],
+   ['profiles/other-teacher',{role:'teacher',active:true}]
+  ])batch.set(db.doc(path),data);
+  await batch.commit();
+  const identities={student:{uid,firebase:{sign_in_provider:'custom'},gradeflowStudentSession:'v1',auth_time:100},teacher:{uid:tid,email_verified:true},other:{uid:'other-teacher',email_verified:true}};
+  const verifier={async verifyIdToken(t,revoked){assert.equal(revoked,true);if(!identities[t])throw Error('Invalid token');return identities[t]}};
+  const act=(action,token='student',student=sid)=>authorizedWalletOperation(db,verifier,token,student,action);
+  const control={kind:'life-gift-control',item:'mushroom-chair'},claim={kind:'life-gift-claim',item:'mushroom-chair'},house={kind:'house',item:'witch'};
+  const wallet=()=>db.doc('sakuraWalletRehearsal/'+sid);
+  await assert.rejects(act(control));await assert.rejects(act(control,'other'));
+  await assert.rejects(act(claim));await assert.rejects(act(house));
+  await act({kind:'attendance',token:sampleQr,at:1000});
+  await act({kind:'request',id:'owned-request-1',category:'before',points:1});
+  await assert.rejects(act(house));await assert.rejects(act({kind:'furniture',item:'moon-lamp'}));
+  await act(control,'teacher');await assert.rejects(act(claim,'teacher'));
+  await assert.rejects(act(claim,'student','demo-2'));
+  const gifts=await Promise.all([act(claim),act(claim)]);
+  assert.equal(gifts.filter(x=>!x.replayed).length,1);
+  assert.equal((await wallet().get()).get('balance'),5);assert.equal((await wallet().get()).get('reserved'),5);
+  await act({kind:'life-gift-control',item:null},'teacher');
+  assert.equal((await act(claim)).replayed,true);
+  await assert.rejects(act({kind:'furniture',item:'mushroom-chair'}));
+  await act({kind:'review',id:'owned-request-1',decision:'rejected',reason:'Synthetic rejection'},'teacher');
+  const houses=await Promise.all([act(house),act(house)]);
+  assert.equal(houses.filter(x=>!x.replayed).length,1);
+  assert.equal((await wallet().get()).get('balance'),0);
+  assert.deepEqual((await wallet().get()).get('owned').sort(),['mushroom-chair','witch']);
+  await act({kind:'life-home',revision:0,change:{kind:'shape',shape:'witch'}});
+  const saved=await act({kind:'life-home',revision:1,change:{kind:'place',slot:2,item:'mushroom-chair'}});
+  assert.equal(saved.home.shape,'witch');assert.equal(saved.home.slots[2],'mushroom-chair');
+  await assert.rejects(act({kind:'life-home',revision:2,change:{kind:'place',slot:3,item:'moon-lamp'}}));
+  assert.equal((await wallet().collection('events').get()).size,5);
+  await conn.close();conn=null;conn=openWalletEmulator(project);db=conn.db;
+  assert.deepEqual(await act({kind:'life-read'}),saved);
+  const {exportWalletSnapshot,restoreWalletSnapshot}=await import('../scripts/sakura-wallet-recovery.mjs');
+  const snapshot=await exportWalletSnapshot(db,sid);
+  assert.equal((await restoreWalletSnapshot(target.db,sid,JSON.parse(JSON.stringify(snapshot)))).replayed,false);
+  assert.deepEqual(await exportWalletSnapshot(target.db,sid),snapshot);
+  assert.equal((await restoreWalletSnapshot(target.db,sid,snapshot)).replayed,true);
+  await db.doc('portalConfig/student').update({enabled:false});
+  await assert.rejects(act(claim));await assert.rejects(act(house));await assert.rejects(act(control,'teacher'));
+ }finally{if(conn)await conn.close();await target.close()}
+});

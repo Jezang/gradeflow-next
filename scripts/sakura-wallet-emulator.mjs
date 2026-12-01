@@ -31,10 +31,11 @@ export async function applyWalletDemo(db,actor,student,action,authorize){
  if(action.kind==='attendance'){
   const [mark]=checkIn(DEMO_QR_SESSION,action.token,student,action.at,[]);
   key='attendance:'+mark.id;delta=mark.status==='present'?5:2;kind='attendance';
- }else if(action.kind==='costume'){
-  const entry=COSTUME_CATALOG.find(i=>i.id===action.item&&i.cost>0);
+ }else if(['costume','furniture','house'].includes(action.kind)){
+  const catalog=action.kind==='costume'?COSTUME_CATALOG:action.kind==='furniture'?ROOM_ITEMS:HOUSE_CATALOG;
+  const entry=catalog.find(i=>i.id===action.item&&i.cost>0);
   if(!entry)throw Error('Unknown paid item');
-  key='costume:'+entry.id;delta=-entry.cost;kind='costume';item=entry.id;
+  key=action.kind+':'+entry.id;delta=-entry.cost;kind=action.kind;item=entry.id;
  }else throw Error('Unsupported operation');
  const id=createHash('sha256').update(key).digest('hex');
  const wallet=db.doc('sakuraWalletRehearsal/'+student),event=wallet.collection('events').doc(id);
@@ -95,7 +96,7 @@ export async function authorizedWalletOperation(db,verifier,token,student,action
  if(typeof token!=='string'||!token||token.length>8192||!action||typeof action!=='object')throw Error('Invalid request');
  const identity=await verifier.verifyIdToken(token,true);
  if(!safeUid(identity?.uid))throw Error('Invalid identity');
- const uid=identity.uid,review=action.kind==='review';
+ const uid=identity.uid,review=action.kind==='review'||action.kind==='life-gift-control';
  const authorize=async tx=>{
   const course=db.doc('teachingAssignments/'+COURSE);
   const [gate,assignment,roster,record]=await tx.getAll(db.doc('portalConfig/student'),course,course.collection('roster').doc(student),db.doc('students/'+student));
@@ -112,9 +113,10 @@ export async function authorizedWalletOperation(db,verifier,token,student,action
  };
  if(['life-read','life-home','life-garden','life-sharing'].includes(action.kind))return lifeOperation(db,student,action,authorize);
  if(['profile-read','profile-animal','profile-equip','profile-reset'].includes(action.kind))return profileOperation(db,student,action,authorize);
+ if(action.kind==='life-gift-control'||action.kind==='life-gift-claim')return lifeGiftOperation(db,student,action,authorize);
  if(review)return reviewWalletScore(db,TEACHER,student,action.id,action.decision,action.reason,authorize);
  if(action.kind==='request')return requestWalletScore(db,student,student,action.id,action.category,action.points,authorize);
- if(action.kind==='attendance'||action.kind==='costume')return applyWalletDemo(db,student,student,action,authorize);
+ if(['attendance','costume','furniture','house'].includes(action.kind))return applyWalletDemo(db,student,student,action,authorize);
  throw Error('Unsupported operation');
 }
 
@@ -161,13 +163,12 @@ async function profileOperation(db,student,action,authorize){
  });
 }
 
-// Phase 1: private free home/pet/garden and consent only. Paid items/gifts and
-// shared village reads require their own audited ownership and policy transactions.
-function lifeView(snapshot,student){
+// Private life record; paid or gifted decor is derived from the same wallet ledger.
+function lifeView(snapshot,student,owned=[]){
  const raw=snapshot.exists?snapshot.data():{revision:0,home:newHome(),garden:newGardens()[student],shared:false};
  const {revision,home:h,garden:g,shared}=raw;
  if(!Number.isSafeInteger(revision)||revision<0||typeof shared!=='boolean'||!h||!g)throw Error('Invalid life record');
- if(!HOUSE_CATALOG.some(x=>x.id===h.shape&&x.cost===0)||!ROOM_THEMES.includes(h.theme)||!PETS.includes(h.pet)||!Array.isArray(h.slots)||h.slots.length!==6||h.slots.some(x=>x!==null&&!ROOM_ITEMS.some(i=>i.id===x&&i.cost===0))||new Set(h.slots.filter(x=>x!==null)).size!==h.slots.filter(x=>x!==null).length)throw Error('Invalid free home');
+ if(!HOUSE_CATALOG.some(x=>x.id===h.shape&&(x.cost===0||owned.includes(x.id)))||!ROOM_THEMES.includes(h.theme)||!PETS.includes(h.pet)||!Array.isArray(h.slots)||h.slots.length!==6||h.slots.some(x=>x!==null&&!ROOM_ITEMS.some(i=>i.id===x&&(i.cost===0||owned.includes(i.id))))||new Set(h.slots.filter(x=>x!==null)).size!==h.slots.filter(x=>x!==null).length)throw Error('Invalid or unowned home');
  if(!['full','clean','happy','rest'].every(k=>[60,80,100].includes(h[k])))throw Error('Invalid pet meters');
  const seed=x=>SEEDS.some(s=>s.id===x);
  if(!Array.isArray(g.plots)||g.plots.length!==3||g.plots.some(x=>x!==null&&(!x||!seed(x.seed)||![0,1,2,3].includes(x.growth)))||!Array.isArray(g.collection)||g.collection.some(x=>!seed(x))||new Set(g.collection).size!==g.collection.length)throw Error('Invalid garden');
@@ -178,18 +179,44 @@ async function lifeOperation(db,student,action,authorize){
  if(action.kind!=='life-read'&&(!Number.isSafeInteger(action.revision)||action.revision<0))throw Error('Expected life revision required');
  const ref=db.doc('sakuraLifeRehearsal/'+student);
  return db.runTransaction(async tx=>{
-  const actor=await authorize(tx),snapshot=await tx.get(ref),current=lifeView(snapshot,student);
+  const actor=await authorize(tx),[snapshot,w]=await tx.getAll(ref,db.doc('sakuraWalletRehearsal/'+student)),owned=storedWallet(w).owned,current=lifeView(snapshot,student,owned);
   if(action.kind==='life-read')return current;
   if(action.revision!==current.revision)throw Error('Stale life revision');
   const next={...current};
-  if(action.kind==='life-home')next.home=changeLife({[student]:current.home},student,action.change,[])[student];
+  if(action.kind==='life-home')next.home=changeLife({[student]:current.home},student,action.change,owned)[student];
   else if(action.kind==='life-garden')next.garden=changeGarden({[student]:current.garden},student,action.change)[student];
   else if(action.kind==='life-sharing'){if(typeof action.enabled!=='boolean')throw Error('Explicit consent required');next.shared=action.enabled}
   else throw Error('Unknown life action');
   if(JSON.stringify(next)===JSON.stringify(current))return current;
   next.revision++;
-  const view=lifeView({exists:true,data:()=>next},student);
+  const view=lifeView({exists:true,data:()=>next},student,owned);
   tx.set(ref,{...view,updatedBy:actor,updatedAt:FieldValue.serverTimestamp()});
   return view;
+ });
+}
+
+// Fixed classroom fixture, teacher controls are authorized in the same transaction.
+async function lifeGiftOperation(db,student,action,authorize){
+ guardWallet(db,student);
+ const item=action.item;
+ if(item!==null&&!ROOM_ITEMS.some(x=>x.id===item&&x.cost>0))throw Error('Unknown premium furniture gift');
+ const policy=db.doc('sakuraLifeGiftRehearsal/'+COURSE);
+ return db.runTransaction(async tx=>{
+  const actor=await authorize(tx);
+  const config=await tx.get(policy);
+  if(action.kind==='life-gift-control'){
+   if(config.exists&&config.get('item')===item)return {item,replayed:true};
+   tx.set(policy,{item,updatedBy:actor,updatedAt:FieldValue.serverTimestamp()});
+   return {item,replayed:false};
+  }
+  if(item===null)throw Error('Gift item required');
+  const operation='furniture-gift:'+item,id=createHash('sha256').update(operation).digest('hex');
+  const wallet=db.doc('sakuraWalletRehearsal/'+student),event=wallet.collection('events').doc(id);
+  const [w,e]=await tx.getAll(wallet,event),current=storedWallet(w);
+  if(e.exists){if(!current.owned.includes(item)||e.get('operation')!==operation)throw Error('Gift ledger mismatch');return {balance:current.balance,replayed:true}}
+  if(!config.exists||config.get('item')!==item||current.owned.includes(item))throw Error('Gift unavailable or already owned');
+  const next={...current,owned:[...current.owned,item]};
+  tx.set(wallet,next);tx.create(event,{kind:'furniture-gift',delta:0,item,student,actor,operation,at:FieldValue.serverTimestamp()});
+  return {balance:next.balance,replayed:false};
  });
 }
