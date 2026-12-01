@@ -31,3 +31,46 @@ export function suggestColumnMappings(works:readonly {id:string;title:string;max
  });
  return result.map(w=>({...w,suggested:w.candidates.length===1&&result.filter(x=>x.candidates.includes(w.candidates[0])).length===1?w.candidates[0]:null}));
 }
+
+// Portable review drafts are local review notes, never an authorization to write grades.
+export type ReviewChoice='web'|'sheet';
+export type ReviewRow={studentId:string;row:number;webScore:number|null;sheetScore:unknown;state:Decision['state']};
+type ReviewEntry={studentId:string;row:number;web:number;sheet:number;choice:ReviewChoice};
+const maxDraftBytes=256*1024;
+export const reviewDraftMaxBytes=maxDraftBytes;
+function conflictEntry(row:ReviewRow,choice:unknown):ReviewEntry{
+ if(row.state!=='conflict'||(choice!=='web'&&choice!=='sheet')||
+    typeof row.webScore!=='number'||!Number.isFinite(row.webScore)||row.webScore<0||
+    typeof row.sheetScore!=='number'||!Number.isFinite(row.sheetScore)||row.sheetScore<0||
+    row.webScore===row.sheetScore||!row.studentId||!Number.isInteger(row.row)||row.row<5)throw Error('รายการขัดแย้งไม่ตรงกับข้อมูลล่าสุด');
+ return {studentId:row.studentId,row:row.row,web:row.webScore,sheet:row.sheetScore,choice};
+}
+export function buildReviewDraft(scope:string,rows:readonly ReviewRow[],choices:Readonly<Record<string,ReviewChoice>>):string{
+ const entries=Object.entries(choices).map(([id,choice])=>{
+  const matches=rows.filter(row=>row.studentId===id);
+  if(matches.length!==1)throw Error('รหัสนักเรียนไม่ตรงกับข้อมูลล่าสุด');
+  return conflictEntry(matches[0],choice);
+ });
+ if(!scope||!entries.length||entries.length>500)throw Error('กรุณาเลือกคะแนนที่ขัดแย้งก่อนบันทึกฉบับร่าง');
+ const raw=JSON.stringify({version:1,scope,entries});
+ if(new TextEncoder().encode(raw).length>maxDraftBytes)throw Error('ฉบับร่างมีขนาดเกินกำหนด');
+ return raw;
+}
+export function restoreReviewDraft(raw:string,scope:string,rows:readonly ReviewRow[]):Record<string,ReviewChoice>{
+ if(!scope||new TextEncoder().encode(raw).length>maxDraftBytes)throw Error('ฉบับร่างไม่ถูกต้อง');
+ let draft:unknown;
+ try{draft=JSON.parse(raw)}catch{throw Error('ไฟล์ฉบับร่างไม่ถูกต้อง')}
+ if(!draft||typeof draft!=='object')throw Error('ไฟล์ฉบับร่างไม่ถูกต้อง');
+ const {version,scope:savedScope,entries}=draft as {version?:unknown;scope?:unknown;entries?:unknown};
+ if(version!==1||savedScope!==scope||!Array.isArray(entries)||!entries.length||entries.length>500)throw Error('ฉบับร่างไม่ตรงกับบัญชี รายวิชา งาน หรือรายชื่อที่ยืนยันล่าสุด');
+ const seen=new Set<string>(),choices:[string,ReviewChoice][]=[];
+ for(const entry of entries){
+  if(!entry||typeof entry!=='object'||typeof entry.studentId!=='string'||seen.has(entry.studentId))throw Error('รายการฉบับร่างไม่ถูกต้องหรือซ้ำกัน');
+  const matches=rows.filter(row=>row.studentId===entry.studentId);
+  if(matches.length!==1)throw Error('รหัสนักเรียนไม่ตรงกับข้อมูลล่าสุด');
+  const current=conflictEntry(matches[0],entry.choice);
+  if(current.row!==entry.row||current.web!==entry.web||current.sheet!==entry.sheet)throw Error('คะแนนหรือแถวในฉบับร่างเปลี่ยนแล้ว กรุณาเปรียบเทียบใหม่');
+  seen.add(current.studentId);choices.push([current.studentId,current.choice]);
+ }
+ return Object.fromEntries(choices);
+}
