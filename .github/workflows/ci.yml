@@ -29,7 +29,7 @@ jobs:
           npm run test:backup
           npm run test:line
           npm run test:portal
-          node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/sheet-two-way.test.mjs tests/sakura-quests.test.mjs tests/sakura-share.test.mjs tests/sakura-garden.test.mjs tests/student-world-demo.test.mjs tests/avatar-studio.test.mjs tests/evolution-ui.test.mjs tests/behavior-merit.test.mjs tests/timetable.test.mjs tests/class-attendance.test.mjs tests/exam-entry.test.mjs tests/smart-criteria.test.mjs tests/bulk-bonus.test.mjs tests/term-total-preview.test.mjs tests/score-rounding.test.mjs tests/zipgrade-import.test.mjs tests/exam-import-preview.test.mjs tests/gradebook-previews.test.mjs tests/score-export-xlsx.test.mjs tests/school-import-export.test.mjs tests/work-tracking.test.mjs
+          node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/sheet-two-way.test.mjs tests/world-manager-demo.test.mjs tests/sakura-quests.test.mjs tests/sakura-share.test.mjs tests/sakura-garden.test.mjs tests/student-world-demo.test.mjs tests/avatar-studio.test.mjs tests/evolution-ui.test.mjs tests/behavior-merit.test.mjs tests/timetable.test.mjs tests/class-attendance.test.mjs tests/exam-entry.test.mjs tests/smart-criteria.test.mjs tests/bulk-bonus.test.mjs tests/term-total-preview.test.mjs tests/score-rounding.test.mjs tests/zipgrade-import.test.mjs tests/exam-import-preview.test.mjs tests/gradebook-previews.test.mjs tests/score-export-xlsx.test.mjs tests/school-import-export.test.mjs tests/work-tracking.test.mjs
   firestore:
     runs-on: ubuntu-latest
     timeout-minutes: 20
