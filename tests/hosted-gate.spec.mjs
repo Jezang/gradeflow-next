@@ -108,7 +108,7 @@ if(allowed){
    const before=await mock.locator('tbody').innerText();
    await confirm.check();await fill.click();
    await expect(mock.getByRole('alert')).toBeVisible();
-   await expect(mock.locator('tbody')).toHaveText(before);
+   await expect.poll(()=>mock.locator('tbody').innerText()).toBe(before);
    await expect(fill).toBeDisabled();
   }
   await noOverflow(page);
