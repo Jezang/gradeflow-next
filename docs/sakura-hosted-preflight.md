@@ -1,0 +1,5 @@
+# Hosted preview preflight — release HOLD
+Baseline PR #110 e814f902cbe8f0d3767f1e39c8378166df4ca93f: 10/10 workflows, 28/28 mobile browser tests, mergeable. No deployment found for exact SHA at inspection.
+Vercel git deployment configuration disables automatic non-main deployments. Existing staging config metadata was found on feat/sakura-evolution-integration, not rc/sakura-evolution-integrated; do not copy credentials or assume staging identity.
+Eight synthetic staging routes now require hosted preview mode, explicit demo opt-in, isolated Firebase web configuration, and all five academic write pilot flags false. Missing/malformed configuration returns notFound. Local test harnesses remain separate.
+Configuration validation does not prove actual Firebase project ownership, cloud credentials, IAM permissions, rules, portal gate, or data isolation. Before hosted acceptance, verify the staging project with an authorized operator and scope preview-only configuration to the reviewed branch. No production credentials, student data, SGS, or real score writes. Keep the baseline and this change as drafts until exact SHA CI and acceptance complete.
