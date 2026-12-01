@@ -349,3 +349,45 @@ if(allowed){
   expect(blocked).toEqual([]);
  });
 }
+
+if(allowed){
+ test('teacher village controls preserve opt-in and furniture gifts do not spend Petals',async({page})=>{
+  const blocked=await forbidNetworkMutation(page);
+  await page.goto('/staging/merit-approval');
+  await page.getByRole('navigation',{name:'เมนู Sakura Studio'}).getByRole('button',{name:'บ้าน',exact:true}).click();
+  const life=page.getByRole('region',{name:'Sakura Life'}),student=page.getByLabel('นักเรียน',{exact:true}),mode=life.getByRole('navigation',{name:'เมนู Sakura Life'});
+  await mode.getByRole('button',{name:'หมู่บ้าน',exact:true}).click();
+  const manager=life.getByRole('region',{name:'จัดการหมู่บ้านจำลอง'}),teacher=manager.getByLabel('โหมดครูจำลอง');
+  await expect(manager.getByLabel('เทศกาลประจำห้อง')).toHaveCount(0);
+  await student.selectOption('demo-2');await life.getByLabel('เปิดบ้านให้เพื่อนชม').check();
+  await student.selectOption('demo-1');
+  const visit=life.getByRole('button',{name:'เยี่ยมบ้านเพื่อน 2',exact:true});
+  await expect(visit).toBeEnabled();await visit.click();
+  await teacher.check();
+  await expect(life.getByRole('region',{name:'บ้านที่กำลังเยี่ยม'})).toHaveCount(0);
+  await manager.getByLabel('เทศกาลประจำห้อง').selectOption('christmas');
+  await manager.getByLabel('อนุญาตเยี่ยมบ้านและส่งหัวใจ').uncheck();
+  await manager.getByLabel('ของขวัญประจำห้อง').selectOption('mushroom-chair');
+  await teacher.uncheck();
+  await expect(visit).toBeDisabled();
+  const festival=life.getByRole('region',{name:'เทศกาลหมู่บ้าน',exact:true});
+  await expect(festival.getByLabel('เทศกาลหมู่บ้าน',{exact:true})).toBeDisabled();
+  await expect(festival.locator('.festival-scene')).toHaveAttribute('data-festival','christmas');
+  await manager.getByRole('button',{name:'รับของขวัญฟรี'}).click();
+  await expect(manager.getByRole('button',{name:'มีของขวัญนี้แล้ว'})).toBeDisabled();
+  await teacher.check();
+  await manager.getByLabel('ของขวัญประจำห้อง').selectOption('');
+  await manager.getByLabel('อนุญาตเยี่ยมบ้านและส่งหัวใจ').check();
+  await teacher.uncheck();
+  await expect(visit).toBeEnabled();
+  await expect(life.getByRole('button',{name:'เยี่ยมบ้านเพื่อน 3',exact:true})).toBeDisabled();
+  await mode.getByRole('button',{name:'บ้านของฉัน',exact:true}).click();
+  const shop=life.getByRole('region',{name:'ร้านเฟอร์นิเจอร์'});
+  await expect(shop.getByText('คงเหลือ 12 Petals · สำรอง 0 · ใช้ซื้อได้ 12',{exact:true})).toBeVisible();
+  await expect(life.getByRole('button',{name:'เก้าอี้เห็ด มีแล้ว',exact:true})).toBeVisible();
+  await student.selectOption('demo-2');
+  await expect(life.getByRole('button',{name:'เก้าอี้เห็ด มีแล้ว',exact:true})).toHaveCount(0);
+  await noOverflow(page);
+  expect(blocked).toEqual([]);
+ });
+}
