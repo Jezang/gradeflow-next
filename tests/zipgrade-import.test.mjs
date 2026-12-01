@@ -1,0 +1,8 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {ZIPGRADE_HEADERS,normalizeZipRoom,zipMetadata,previewZipGrade} from '../lib/zipgrade-import.ts';
+const row=(room,external,score,name='Synthetic')=>['Demo Quiz',room,name,'','123456',external,score,'2.5','0','demo','demo','A'];
+const file={headers:[...ZIPGRADE_HEADERS],rows:[row('M.3/2','1','2.5'),row('M.3/4','1','0'),row('M.3/2','2','0'),row('M.3/2','','1'),row('M.3/2','99','1')]};
+const roster=[{id:'00001',no:1,name:'Synthetic One',score:null,submitted:false},{id:'00002',no:2,name:'Synthetic Two',score:1,submitted:true}];
+const base={file,room:'ม.3/2',mode:'roll',roster,targetMax:5,decimals:2,confirmed:true,numberingReady:true};
+test('actual export column layout, decimal maximum and room alias',()=>{assert.equal(normalizeZipRoom(' M.3/2 '),'3/2');assert.equal(zipMetadata(file).rawMax,2.5);const r=previewZipGrade(base);assert.deepEqual(r.results.map(x=>[x.state,x.proposed]),[['proposed',5],['conflict',0]]);assert.equal(r.outside,1);assert.equal(r.unmatched.length,2)});
+test('no guessed matches or duplicate selection',()=>{assert.throws(()=>previewZipGrade({...base,confirmed:false}));assert.throws(()=>previewZipGrade({...base,numberingReady:false}));assert.throws(()=>previewZipGrade({...base,room:'3/9'}));assert.throws(()=>previewZipGrade({...base,roster:[roster[0],{...roster[1],no:1}]}));const r=previewZipGrade({...base,file:{...file,rows:[...file.rows,row('3/2','01','1')]}});assert.equal(r.results[0].state,'duplicate');assert.equal(previewZipGrade({...base,mode:'id'}).results[0].state,'missing')});
+test('mixed maxima and quiz identity rejected',()=>{const invalid=[...file.rows[0]];invalid[7]='3';assert.throws(()=>zipMetadata({...file,rows:[...file.rows,invalid]}));});

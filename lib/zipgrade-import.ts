@@ -1,0 +1,44 @@
+import {previewExam,type ExamRoster} from './exam-import-preview.ts';
+export const ZIPGRADE_HEADERS=['QuizName','Class','FirstName','LastName','ZipGradeID','ExternalID','EarnedPoints','PossiblePoints','PercentCorrect','QuizCreated','DataExported','KeyVersion'] as const;
+export type ZipFile={headers:string[];rows:string[][]};
+export type ZipRoster=ExamRoster&{no?:number;name?:string};
+export function isZipGrade(f:ZipFile){return ZIPGRADE_HEADERS.every(h=>f.headers.includes(h))}
+export function normalizeZipRoom(raw:string){
+ const s=raw.normalize('NFKC').trim().replace(/\s+/g,'').toLowerCase();
+ const m=s.match(/^(?:ม\.?|m\.?)?(\d{1,2})\/(\d{1,2})$/);
+ return m&&Number(m[1])>0&&Number(m[2])>0?Number(m[1])+'/'+Number(m[2]):null;
+}
+export function zipMetadata(f:ZipFile){
+ if(!isZipGrade(f))throw Error('ไม่ใช่หัวตาราง ZipGrade ที่รองรับ');
+ const col=(h:string)=>f.headers.indexOf(h);
+ const groups=new Map<string,number>();const quizzes=new Set<string>();const maxima=new Set<number>();
+ for(const row of f.rows){
+  const room=normalizeZipRoom(row[col('Class')]??''),quiz=(row[col('QuizName')]??'').trim(),raw=(row[col('PossiblePoints')]??'').trim(),max=Number(raw);
+  if(!room||!quiz||!/^\d+(?:\.\d+)?$/.test(raw)||!Number.isFinite(max)||max<=0||max>10000)throw Error('ชื่อห้อง ชื่อข้อสอบ หรือคะแนนเต็มไม่ถูกต้อง');
+  groups.set(room,(groups.get(room)??0)+1);quizzes.add(quiz);maxima.add(max);
+ }
+ if(quizzes.size!==1||maxima.size!==1)throw Error('ไฟล์มีหลายข้อสอบหรือคะแนนเต็มไม่ตรงกัน กรุณาแยกไฟล์');
+ return {quiz:[...quizzes][0],rawMax:[...maxima][0],rooms:[...groups].map(([room,count])=>({room,count}))};
+}
+export function previewZipGrade(input:{file:ZipFile;room:string;mode:'roll'|'id';roster:ZipRoster[];targetMax:number;decimals:number;confirmed:boolean;numberingReady:boolean}){
+ const {file,mode,roster,targetMax,decimals,confirmed,numberingReady}=input;
+ const meta=zipMetadata(file),room=normalizeZipRoom(input.room);
+ if(!confirmed||!room||!meta.rooms.some(r=>r.room===room)||!['roll','id'].includes(mode))throw Error('ต้องยืนยันห้องเรียนและวิธีจับคู่ก่อน');
+ const col=(h:string)=>file.headers.indexOf(h),byNo=new Map<number,string>();
+ if(mode==='roll'){
+  if(!numberingReady)throw Error('ยังไม่ได้ตรวจสอบเลขที่จากทะเบียนห้อง');
+  for(const r of roster){if(r.no===undefined)continue;if(!Number.isSafeInteger(r.no)||r.no<1||r.no>500||byNo.has(r.no))throw Error('เลขที่ในทะเบียนไม่ถูกต้องหรือซ้ำ');byNo.set(r.no,r.id)}
+  if(!byNo.size)throw Error('กรุณากำหนดเลขที่ใน GradeFlow ก่อน');
+ }
+ const ids=new Set(roster.map(r=>r.id)),rows:string[][]=[],matched=new Map<string,string[]>(),unmatched:{external:string;name:string;reason:string}[]=[];
+ let outside=0;
+ for(const row of file.rows){
+  if(normalizeZipRoom(row[col('Class')])!==room){outside++;continue}
+  const external=row[col('ExternalID')].trim(),name=[row[col('FirstName')],row[col('LastName')]].map(x=>x.trim()).filter(Boolean).join(' ');
+  const id=mode==='roll'?(/^\d{1,3}$/.test(external)?byNo.get(Number(external)):undefined):(/^\d{5}$/.test(external)&&ids.has(external)?external:undefined);
+  if(!id){unmatched.push({external,name,reason:external?'ไม่พบเลขที่/รหัสในทะเบียน':'ExternalID ว่าง'});continue}
+  rows.push([id,row[col('EarnedPoints')]]);const names=matched.get(id)??[];names.push(name);matched.set(id,names);
+ }
+ const result=previewExam({rows,idCol:0,scoreCol:1,rawMax:meta.rawMax,targetMax,decimals,roster});
+ return {...result,outside,unmatched,meta,results:result.results.map(r=>({...r,sourceNames:matched.get(r.id)??[],name:roster.find(x=>x.id===r.id)?.name??'',no:roster.find(x=>x.id===r.id)?.no}))};
+}
