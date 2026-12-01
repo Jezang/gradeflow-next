@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Sakura SGS Assistant — Rehearsal",
+  "version": "0.1.0",
+  "description": "Offline synthetic SGS rehearsal. No access to external websites.",
+  "action": {
+    "default_title": "Sakura SGS Rehearsal",
+    "default_popup": "popup.html"
+  },
+  "permissions": [],
+  "host_permissions": []
+}
