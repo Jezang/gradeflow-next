@@ -1,0 +1,2 @@
+# Smart Exam pilot
+Read-only CSV preview, manual column mapping until an anonymized ZipGrade export confirms the actual format. Strict five-digit roster IDs, explicit raw/target maximums and decimal rounding. Never select duplicate attempt automatically or overwrite existing differing score. No upload or persistent storage. Future release: verify real file format, student registry IDs, quiz/room scope, transaction/audit and projection sync, approval, retake policy and undo. No production changes.
