@@ -254,3 +254,57 @@ if(allowed){
   expect(blocked).toEqual([]);
  });
 }
+
+if(allowed){
+ test('hosted house exteriors respect ownership and privacy without modifying interiors',async({page})=>{
+  const blocked=await forbidNetworkMutation(page);
+  await page.goto('/staging/merit-approval');
+  const nav=page.getByRole('navigation',{name:'เมนู Sakura Studio'}),student=page.getByLabel('นักเรียน',{exact:true});
+  await page.getByRole('button',{name:'เริ่มจำลองจากศูนย์',exact:true}).click();
+  await page.getByRole('button',{name:'สแกนเข้ากระเป๋ากลาง',exact:true}).click();
+  await nav.getByRole('button',{name:'บ้าน',exact:true}).click();
+  const life=page.getByRole('region',{name:'Sakura Life'}),houses=life.getByRole('region',{name:'แบบบ้าน',exact:true});
+  const preview=houses.locator('.life-house-preview svg');
+  await expect(preview).toHaveAttribute('data-house-shape','cottage');
+  await houses.getByRole('button',{name:'เลือก บ้านเห็ด',exact:true}).click();
+  await expect(preview).toHaveAttribute('data-house-shape','mushroom');
+  await life.getByRole('button',{name:'ตำแหน่ง 3 · ว่าง',exact:true}).click();
+  await life.getByRole('button',{name:'โคมไฟดาว ฟรี',exact:true}).click();
+  await life.getByLabel('สัตว์เลี้ยง').selectOption('rabbit');
+  await houses.getByRole('button',{name:'เลือก บ้านต้นไม้',exact:true}).click();
+  await expect(preview).toHaveAttribute('data-house-shape','treehouse');
+  await expect(life.getByRole('button',{name:'ตำแหน่ง 3 · โคมไฟดาว',exact:true})).toBeVisible();
+  await expect(life.getByLabel('สัตว์เลี้ยง')).toHaveValue('rabbit');
+  await expect(houses.getByRole('button',{name:'ซื้อ ปราสาทเวทมนตร์',exact:true})).toBeDisabled();
+  await nav.getByRole('button',{name:'แลกคะแนน',exact:true}).click();
+  await page.getByRole('button',{name:'ส่งคำขอจำลอง',exact:true}).click();
+  await nav.getByRole('button',{name:'บ้าน',exact:true}).click();
+  const buy=houses.getByRole('button',{name:'ซื้อ บ้านแม่มด',exact:true});
+  await expect(buy).toBeDisabled();
+  await nav.getByRole('button',{name:'แลกคะแนน',exact:true}).click();
+  await page.getByLabel('เหตุผลการตรวจสอบ').fill('Synthetic rejection');
+  await page.getByRole('button',{name:'ปฏิเสธ นักเรียนจำลอง 1',exact:true}).click();
+  await nav.getByRole('button',{name:'บ้าน',exact:true}).click();
+  await buy.click();
+  await houses.getByRole('button',{name:'เลือก บ้านแม่มด',exact:true}).click();
+  await expect(preview).toHaveAttribute('data-house-shape','witch');
+  await expect(life.getByRole('region',{name:'ร้านเฟอร์นิเจอร์'}).getByText('คงเหลือ 0 Petals · สำรอง 0 · ใช้ซื้อได้ 0',{exact:true})).toBeVisible();
+  const mode=life.getByRole('navigation',{name:'เมนู Sakura Life'});
+  await mode.getByRole('button',{name:'หมู่บ้าน',exact:true}).click();
+  await student.selectOption('demo-2');
+  const card=life.getByRole('button',{name:'เยี่ยมบ้านเพื่อน 1',exact:true}).locator('..');
+  await expect(card.locator('svg')).toHaveAttribute('data-house-shape','cottage');
+  await student.selectOption('demo-1');
+  await life.getByLabel('เปิดบ้านให้เพื่อนชม').check();
+  await student.selectOption('demo-2');
+  await expect(card.locator('svg')).toHaveAttribute('data-house-shape','witch');
+  await mode.getByRole('button',{name:'บ้านของฉัน',exact:true}).click();
+  await expect(preview).toHaveAttribute('data-house-shape','cottage');
+  await student.selectOption('demo-1');
+  await life.getByRole('button',{name:'คืนบ้านเริ่มต้น',exact:true}).click();
+  await expect(preview).toHaveAttribute('data-house-shape','cottage');
+  await expect(houses.getByRole('button',{name:'เลือก บ้านแม่มด',exact:true})).toBeEnabled();
+  await noOverflow(page);
+  expect(blocked).toEqual([]);
+ });
+}
