@@ -148,3 +148,37 @@ if(allowed){
   expect(blocked).toEqual([]);
  });
 }
+
+if(allowed){
+ test('hosted Sakura Village requires opt-in and permits only read-only visits and a single heart',async({page})=>{
+  const blocked=await forbidNetworkMutation(page);
+  await page.goto('/staging/merit-approval');
+  await page.getByRole('navigation',{name:'เมนู Sakura Studio'}).getByRole('button',{name:'บ้าน',exact:true}).click();
+  const life=page.getByRole('region',{name:'Sakura Life'}),student=page.getByLabel('นักเรียน',{exact:true});
+  await life.getByRole('navigation',{name:'เมนู Sakura Life'}).getByRole('button',{name:'หมู่บ้าน',exact:true}).click();
+  const visit=life.getByRole('button',{name:'เยี่ยมบ้านเพื่อน 2',exact:true});
+  await expect(visit).toBeDisabled();
+  await student.selectOption('demo-2');
+  await life.getByLabel('เปิดบ้านให้เพื่อนชม').check();
+  await student.selectOption('demo-1');
+  await expect(visit).toBeEnabled();
+  await visit.click();
+  const guest=life.getByRole('region',{name:'บ้านที่กำลังเยี่ยม'});
+  await expect(guest).toBeVisible();
+  await expect(guest.getByRole('button')).toHaveCount(2);
+  await expect(guest.getByRole('progressbar')).toHaveCount(0);
+  await guest.getByRole('button',{name:'ส่งหัวใจให้เพื่อน'}).click();
+  await expect(guest.getByRole('button',{name:'ส่งหัวใจแล้ว'})).toBeDisabled();
+  await guest.getByRole('button',{name:'กลับหมู่บ้าน'}).click();
+  await visit.click();
+  await expect(guest.getByRole('button',{name:'ส่งหัวใจแล้ว'})).toBeDisabled();
+  await student.selectOption('demo-2');
+  await expect(guest).toHaveCount(0);
+  await life.getByLabel('เปิดบ้านให้เพื่อนชม').uncheck();
+  await student.selectOption('demo-1');
+  await expect(visit).toBeDisabled();
+  await expect(guest).toHaveCount(0);
+  await noOverflow(page);
+  expect(blocked).toEqual([]);
+ });
+}
