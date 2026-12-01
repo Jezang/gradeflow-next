@@ -25,3 +25,15 @@ test('exam rehearsal bounds retained events and reports dropped events',()=>{
  for(let i=1;i<=250;i++)s=recordExamSignal(s,{kind:i%2?'hidden':'visible',at:i});
  assert.equal(s.events.length,200);assert.equal(s.dropped,50);
 });
+
+test('return notice records observed duration and deduplicates lifecycle events',()=>{
+ let s=startExamRehearsal(1000,60);
+ s=recordExamSignal(s,{kind:'hidden',at:2000});
+ s=recordExamSignal(s,{kind:'hidden',at:2100});
+ s=recordExamSignal(s,{kind:'visible',at:4500});
+ assert.deepEqual(s.lastReturn,{count:1,hiddenAt:2000,returnedAt:4500,durationMs:2500});
+ s=recordExamSignal(s,{kind:'visible',at:4600});assert.equal(s.lastReturn.count,1);
+ s=recordExamSignal(s,{kind:'hidden',at:5000});s=recordExamSignal(s,{kind:'visible',at:5000});
+ assert.equal(s.lastReturn.count,2);assert.equal(s.lastReturn.durationMs,0);
+ assert.equal(summarizeExamSignals(s).visibility,2);
+});
