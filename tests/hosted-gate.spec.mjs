@@ -391,3 +391,42 @@ if(allowed){
   expect(blocked).toEqual([]);
  });
 }
+
+if(allowed){
+ test('hosted life postcard exports Story and Post locally and clears old student previews',async({page})=>{
+  const blocked=await forbidNetworkMutation(page);
+  await page.goto('/staging/merit-approval');
+  await page.getByRole('navigation',{name:'เมนู Sakura Studio'}).getByRole('button',{name:'บ้าน',exact:true}).click();
+  const life=page.getByRole('region',{name:'Sakura Life'}),mode=life.getByRole('navigation',{name:'เมนู Sakura Life'}),student=page.getByLabel('นักเรียน',{exact:true});
+  await life.getByRole('region',{name:'แบบบ้าน',exact:true}).getByRole('button',{name:'เลือก บ้านเห็ด',exact:true}).click();
+  await life.getByLabel('สัตว์เลี้ยง').selectOption('rabbit');
+  await mode.getByRole('button',{name:'สวนดอกไม้',exact:true}).click();
+  const garden=life.getByRole('region',{name:'สวนซากุระส่วนตัว'});
+  const plot=garden.getByRole('article',{name:'แปลง 1',exact:true});
+  await plot.getByRole('button',{name:'ปลูกเมล็ด'}).click();
+  await plot.getByRole('button',{name:'รดน้ำ'}).click();
+  await mode.getByRole('button',{name:'แชร์ภาพบ้าน',exact:true}).click();
+  const share=life.getByRole('region',{name:'แชร์ภาพบ้านและสัตว์เลี้ยง'});
+  await share.locator('summary').click();
+  await expect(share.locator('.life-share-house svg')).toHaveAttribute('data-house-shape','mushroom');
+  await expect(share.locator('.life-share-garden svg')).toHaveCount(3);
+  await share.getByRole('button',{name:'สร้างภาพ PNG',exact:true}).click();
+  const preview=share.getByRole('img',{name:'ภาพตัวอย่างสำหรับแชร์'});
+  await expect(preview).toBeVisible();
+  await expect.poll(()=>preview.evaluate(e=>[e.naturalWidth,e.naturalHeight])).toEqual([1080,1920]);
+  await expect(share.getByRole('link',{name:'บันทึก PNG'})).toHaveAttribute('download','sakura-life-story.png');
+  await share.getByLabel('ขนาดภาพ').selectOption('post');
+  await expect(preview).toHaveCount(0);
+  await share.getByRole('button',{name:'สร้างภาพ PNG',exact:true}).click();
+  await expect(preview).toBeVisible();
+  await expect.poll(()=>preview.evaluate(e=>[e.naturalWidth,e.naturalHeight])).toEqual([1080,1080]);
+  await expect(share.getByRole('link',{name:'บันทึก PNG'})).toHaveAttribute('download','sakura-life-post.png');
+  await student.selectOption('demo-2');
+  await expect(preview).toHaveCount(0);
+  await expect(share.getByRole('link',{name:'บันทึก PNG'})).toHaveCount(0);
+  await share.locator('summary').click();
+  await expect(share.locator('.life-share-house svg')).toHaveAttribute('data-house-shape','cottage');
+  await noOverflow(page);
+  expect(blocked).toEqual([]);
+ });
+}
