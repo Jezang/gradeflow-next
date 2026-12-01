@@ -610,3 +610,19 @@
  .teacher-hub .sakura-scanner .checking-card .checking-mark{align-self:center;flex:none}
  .teacher-hub .sakura-scanner .score-mobile-hint{display:block;font-size:12px;margin:4px 0}
 }
+
+/* Exam lab: touch-friendly controls, Safari dynamic viewport and safe areas. */
+.online-exam-mobile{box-sizing:border-box;width:calc(100% - 24px);max-width:760px;margin:12px auto;padding:20px;background:var(--garden-card,#fff8fb);color:var(--garden-ink,#34483f);overflow:auto;min-height:80vh;min-height:80dvh}
+.online-exam-mobile:fullscreen,.online-exam-mobile:-webkit-full-screen{width:100%;max-width:none;height:100%;margin:0}
+.online-exam-mobile .filters{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+.online-exam-mobile button{min-height:44px;max-width:100%;font-size:16px;white-space:normal}
+.online-exam-mobile fieldset{min-width:0;border:1px solid #e3d1db}
+.online-exam-mobile .exam-touch-option{display:flex;align-items:center;gap:10px;padding:10px;min-height:44px;font-size:16px;line-height:1.45;border-radius:10px;cursor:pointer}
+.online-exam-mobile .exam-touch-option input[type=radio]{width:20px;height:20px;min-height:0;flex:none;accent-color:#963e61}
+.online-exam-mobile .exam-touch-option:has(input:checked){background:var(--sakura-soft,#f8e4ed)}
+@media(max-width:600px){
+ .online-exam-mobile{width:100%;margin:0;padding:16px;padding-left:max(16px,env(safe-area-inset-left));padding-right:max(16px,env(safe-area-inset-right));padding-bottom:calc(20px + env(safe-area-inset-bottom));min-height:100vh;min-height:100dvh;border-radius:0}
+ .online-exam-mobile h1{font-size:24px;line-height:1.25}
+ .online-exam-mobile .filters>*{min-width:0}
+ .online-exam-mobile button.primary{width:100%}
+}
