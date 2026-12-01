@@ -137,3 +137,25 @@ test('seasonal collections offer free presets and premium rewards with shared ba
  assert.throws(()=>purchaseCostume(pending,'demo-1','christmas-starlight'));
  assert.equal(costumeSummary(equipCostume(pending,'demo-1','christmas-cozy'),'demo-1').reserved,10);
 });
+
+import {chooseProfileAnimal,profilePreview} from '../lib/merit-approval-rehearsal.ts';
+test('profile reflects owned outfits, free animal changes and isolates decorative share fields',()=>{
+ const initial=newMeritState();
+ const free=equipCostume(initial,'demo-1','starter-school');
+ const changed=chooseProfileAnimal(free,'demo-1','rabbit');
+ const p=profilePreview(changed,'demo-1');
+ assert.equal(p.config.animal,'rabbit');assert.equal(p.config.outfit,'uniform');
+ assert.equal(walletSummary(changed,'demo-1').balance,12);
+ assert.equal(profilePreview(changed,'demo-2').config.animal,'cat');
+ assert.deepEqual(Object.keys(p).sort(),['config','hasRoyalCostume','ownedCount','writeStatus']);
+ assert.throws(()=>chooseProfileAnimal(changed,'demo-1','unknown'));
+ assert.throws(()=>profilePreview(changed,'unknown'));
+ assert.equal(p.hasRoyalCostume,false);
+ const owned=purchaseCostume(changed,'demo-1','champion-royal');
+ assert.equal(profilePreview(owned,'demo-1').hasRoyalCostume,true);
+ assert.equal(profilePreview(owned,'demo-2').hasRoyalCostume,false);
+ const dressed=equipCostume(owned,'demo-1','champion-royal');
+ assert.equal(profilePreview(dressed,'demo-1').config.hat,'crown');
+ assert.equal(profilePreview(dressed,'demo-1').config.animal,'rabbit');
+ assert.equal(p.writeStatus,'not-written');
+});
