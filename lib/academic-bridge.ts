@@ -154,10 +154,17 @@ export function sgsNumberedSlotPlan(input:{sourceIds:readonly string[];assignmen
  * independently before the other half is complete. No bonus redistribution. */
 export const SGS_STANDARD_STAGES=['mid','final','all'] as const;
 export type SgsStandardStage=typeof SGS_STANDARD_STAGES[number];
-export function sgsStandardPlan(data:ReturnType<typeof academicPreview>,targetIds:string,stage:SgsStandardStage){
+export function sgsStandardPlan(data:ReturnType<typeof academicPreview>,targetIds:string,stage:SgsStandardStage,selectedIds?:readonly string[]){
  if(!SGS_STANDARD_STAGES.includes(stage))throw Error('เลือกช่วงคะแนนให้ถูกต้อง');
+ // Even selected mode requires verification of the complete destination roster.
+ if(typeof targetIds!=='string'||targetIds.length>5000)throw Error('รายการรหัสไม่ถูกต้อง');
+ const ids=targetIds.trim().split(/\r?\n/).map(v=>v.trim()),sourceIds=data.rows.map(r=>String(r.cells[0]));
+ if(!ids.length||ids.length>500||ids.length!==sourceIds.length||new Set(ids).size!==ids.length||new Set(sourceIds).size!==sourceIds.length||ids.some(id=>!/^\d{5}$/.test(id)||!sourceIds.includes(id)))throw Error('ต้องตรวจรหัสนักเรียนปลายทางให้ครบทั้งห้องและไม่ซ้ำ');
+ if(selectedIds!==undefined&&(!selectedIds.length||new Set(selectedIds).size!==selectedIds.length||selectedIds.some(id=>!ids.includes(id))))throw Error('เลือกนักเรียนอย่างน้อยหนึ่งคนจากรายชื่อที่ตรงกัน');
+ const chosen=selectedIds===undefined?ids:ids.filter(id=>selectedIds.includes(id));
+ const chosenSet=new Set(chosen),subset={...data,rows:data.rows.filter(r=>chosenSet.has(String(r.cells[0])))};
  const keys=stage==='mid'?SGS_MOCK_KEYS.slice(0,2):stage==='final'?SGS_MOCK_KEYS.slice(2):SGS_MOCK_KEYS;
- const plans=keys.map(key=>sgsClipboardPlan(data,targetIds,key,true));
+ const plans=keys.map(key=>sgsClipboardPlan(subset,chosen.join('\n'),key,true));
  const rows=plans[0].rows.map((row,i)=>({id:row.id,name:row.name,values:plans.map(plan=>plan.rows[i].value)}));
  return {fields:plans.map(plan=>plan.field),rows,keyed:rows.map(row=>[row.id,...row.values].join('\t')).join('\n')};
 }
