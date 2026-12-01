@@ -45,3 +45,5 @@ jobs:
       - run: npm install --no-audit --no-fund
       - name: Test rules with local emulator only
         run: npx --yes firebase-tools@14 emulators:exec --only firestore --project demo-gradeflow "npm run test:rules && npm run test:recovery"
+      - name: Test wallet with isolated local Auth and Firestore emulators
+        run: npx --yes firebase-tools@14 emulators:exec --config firebase.wallet-emulator.json --only auth,firestore --project demo-gf-wallet-a17a0001 "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/sakura-wallet-auth-emulator.test.mjs"
