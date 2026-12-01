@@ -1,5 +1,5 @@
 import {collection,doc,getDocFromServer,runTransaction,serverTimestamp,type Firestore} from 'firebase/firestore';
-import {defaultGradingProfile,gradingProfileFromStored,gradingProfileWritePlan,type StoredGradingProfile,type GradingProfile} from './grading-profile';
+import {defaultGradingProfile,gradingProfileFromStored,gradingProfileWritePlan,type StoredGradingProfile,type GradingProfile} from './grading-profile.ts';
 function reference(db:Firestore,cid:string){if(!cid||cid.includes('/')||cid==='.'||cid==='..')throw Error('รหัสรายวิชาไม่ถูกต้อง');return doc(db,'teachingAssignments',cid,'gradingSettings','profile')}
 export async function loadGradingProfile(db:Firestore,cid:string){
  const snap=await getDocFromServer(reference(db,cid));
