@@ -1,0 +1,9 @@
+# GradeFlow Version 2.0 — Sakura Evolution
+Master plan, not a release announcement. Keep current grades and version intact until release gates pass.
+- First: PR #90 read-only Sheets preview; separate Viewer service account and synthetic pilot, then write journal/baseline/conflicts/backup. No automatic grade overwrites or production credentials for staging.
+- Exam: ZipGrade CSV import from anonymized fixture, strict ID mapping, raw/target maxima, duplicates, exam date/round, missing distinct from zero, preview/confirm/audit; SGS export first, browser assistant only with school authorization and verified current UI.
+- UX: preserve original 3 themes; add Forest, Lavender, Magic Academy; shared settings, reduced-motion, responsive grouping. Initial visual settings per browser; account persistence and full teacher/student profile inventory future work.
+- Student World: avatar layers, free teacher customization, coins/XP, deterministic rewards and inventory, pets, garden, passport, quests, festival, yearbook, share PNG Story/Post without names/IDs/grades by default. No real money or random paid rewards.
+- Timetable: teacher schedule and room-scoped student schedule from source provided by owner; attendance/QR modes and timetable integration; dedupe session; separate work submission and attendance. Merit/behavior criteria versioned and approved by teacher under school policy, not automatic grade increases; students see published criteria, grade thresholds and score progress.
+- Recovery: 0/ร/มส per school policy, private case tracking, retakes, approvals, evidence and audit. PLC/research aggregated with privacy. What's New separates plans from released items.
+- Release: branch + CI + synthetic data + role/access tests + mobile review + verified deployment; never publish unfinished score-writing capabilities.

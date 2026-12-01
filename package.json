@@ -29,7 +29,8 @@
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "4.10.38",
     "jszip": "^3.10.1",
-    "firebase-admin": "^13.4.0"
+    "firebase-admin": "^13.4.0",
+    "google-auth-library": "^9.15.1"
   },
   "devDependencies": {
     "typescript": "^5.8.0",

@@ -1,10 +1,13 @@
 'use client';
 import {useRef,useState} from 'react';
+import {firebaseServices} from '../../lib/firebase';
+import type {LiveSheet} from '../../lib/sheet-live-preview';
+import {decideTwoWay,suggestColumnMappings} from '../../lib/sheet-two-way';
 import type {Workbook,Worksheet} from 'exceljs';
 import type {advisorPreview} from '../../lib/advisor-preview';
 import {planSheetGradeSync,reviewSheetMatches,sheetScoreColumns,type SyncDirection,type SheetGrade,type SheetColumn} from '../../lib/sheet-grade-sync';
 type Report=ReturnType<typeof advisorPreview>;
-type Snapshot={name:string;columns:SheetColumn[];rows:{row:number;name:string;studentId?:string}[];sheet:Worksheet};
+type Snapshot={name:string;columns:SheetColumn[];rows:{row:number;name:string;studentId?:string}[];read:(row:number,column:number)=>{value:unknown;formula:boolean}};
 const hasFormula=(value:unknown)=>!!value&&typeof value==='object'&&('formula' in value||'sharedFormula' in value);
 function readTab(sheet:Worksheet):Snapshot{
  if(sheet.rowCount>2000||sheet.columnCount>100)throw Error('ไฟล์เกินขอบเขต 2,000 แถว / 100 คอลัมน์');
@@ -24,16 +27,17 @@ function readTab(sheet:Worksheet):Snapshot{
   for(let c=4;c<=sheet.columnCount;c++)if(hasFormula(sheet.getCell(r,c).value))blocked.add(c);
  }
  if(!rows.length||rows.length>500)throw Error('ต้องมีรายชื่อนักเรียน 1–500 คน');
- return {name:sheet.name,rows,columns:sheetScoreColumns(headers,[...blocked]),sheet};
+ return {name:sheet.name,rows,columns:sheetScoreColumns(headers,[...blocked]),read:(r,c)=>{const value=sheet.getCell(r,c).value;return {value,formula:hasFormula(value)}}};
 }
 function letter(n:number){let out='';while(n){n--;out=String.fromCharCode(65+n%26)+out;n=Math.floor(n/26)}return out}
 const stateLabel={protected:'สูตร (ไม่แก้ไข)',invalid:'ข้อมูลไม่ถูกต้อง',same:'ตรงกัน',conflict:'คะแนนต่างกัน ต้องตรวจสอบ',reviewImport:'เสนอให้นำเข้า',reviewExport:'เสนอให้ส่งออก',skip:'ข้าม'};
-export default function SheetSyncPreview({report}:{report:Report}){
+export default function SheetSyncPreview({report,courseId}:{report:Report;courseId:string}){
  const [book,setBook]=useState<Workbook|null>(null),[tabs,setTabs]=useState<string[]>([]),[snapshot,setSnapshot]=useState<Snapshot|null>(null),[fileName,setFileName]=useState(''),[busy,setBusy]=useState(false),[status,setStatus]=useState('');
- const [work,setWork]=useState(''),[column,setColumn]=useState(''),[direction,setDirection]=useState<SyncDirection>('import'),[confirmed,setConfirmed]=useState(false),[plan,setPlan]=useState<ReturnType<typeof planSheetGradeSync>|null>(null);
+ const [work,setWork]=useState(''),[column,setColumn]=useState(''),[direction,setDirection]=useState<SyncDirection|'both'>('both'),[confirmed,setConfirmed]=useState(false),[plan,setPlan]=useState<ReturnType<typeof planSheetGradeSync>|null>(null);
+ const [twoWay,setTwoWay]=useState<{studentId:string;row:number;webScore:number|null;sheetScore:unknown;state:ReturnType<typeof decideTwoWay>['state'];proposed?:number}[]|null>(null);
  const [manual,setManual]=useState<Record<string,number>>({});
  const lock=useRef(false);
- function reset(){setPlan(null);setConfirmed(false);setManual({})}
+ function reset(){setPlan(null);setTwoWay(null);setConfirmed(false);setManual({})}
  async function load(file:File){
   if(lock.current)return;
   lock.current=true;setBusy(true);setBook(null);setSnapshot(null);setTabs([]);setFileName('');reset();setWork('');setColumn('');setStatus('กำลังอ่านไฟล์บนอุปกรณ์');
@@ -47,6 +51,20 @@ export default function SheetSyncPreview({report}:{report:Report}){
   }catch(e){setStatus(e instanceof Error?e.message:'อ่านไฟล์ไม่ได้')}
   finally{lock.current=false;setBusy(false)}
  }
+ async function loadLive(){
+  if(lock.current)return;
+  lock.current=true;setBusy(true);setBook(null);setSnapshot(null);setTabs([]);setFileName('');reset();setWork('');setColumn('');setStatus('กำลังอ่านชีตนำร่อง…');
+  try{
+   const auth=firebaseServices().auth,user=auth.currentUser;if(!user)throw Error('กรุณาเข้าสู่ระบบ');
+   const bearer=await user.getIdToken();
+   const res=await fetch('/api/sheets/pilot-preview',{method:'POST',headers:{Authorization:'Bearer '+bearer,'Content-Type':'application/json'},body:JSON.stringify({courseId}),cache:'no-store',signal:AbortSignal.timeout(30000)});
+   if(!res.ok||auth.currentUser?.uid!==user.uid)throw Error('ยังไม่ได้เปิดหรือกำหนดชีตนำร่องสำหรับรายวิชานี้');
+   const live:LiveSheet=await res.json();
+   if(auth.currentUser?.uid!==user.uid)throw Error('บัญชีเปลี่ยน');
+   setSnapshot({name:live.name,columns:live.columns,rows:live.rows.map(({row,name,studentId})=>({row,name,studentId})),read:(r,c)=>live.rows.find(x=>x.row===r)?.cells[c-1]??{value:null,formula:true}});
+   setFileName('Google Sheets · '+live.name);setStatus('อ่านข้อมูลสำเร็จ · ไม่เขียนคะแนน · '+live.warnings.join(' · '));
+  }catch(e){setStatus(e instanceof Error?e.message:'อ่านชีตไม่ได้')}finally{lock.current=false;setBusy(false)}
+ }
  function chooseTab(name:string){
   setSnapshot(null);setColumn('');reset();setStatus('');
   if(!name||!book)return;
@@ -57,34 +75,43 @@ export default function SheetSyncPreview({report}:{report:Report}){
  let review:ReturnType<typeof reviewSheetMatches>|null=null,matchError='';
  if(snapshot){try{review=reviewSheetMatches(report.students.map(s=>({studentId:s.id,name:s.name})),snapshot.rows,manual)}catch(e){matchError=e instanceof Error?e.message:'จับคู่ไม่ได้'}}
  const matches=review?.complete?review.matches:null;
+ const suggestions=snapshot?suggestColumnMappings(report.works,snapshot.columns):[];
+ const suggested=suggestions.find(s=>s.workId===work)?.suggested;
  const w=report.works.find(x=>x.id===work),c=snapshot?.columns.find(x=>String(x.column)===column);
  function compare(){
-  setPlan(null);
+  setPlan(null);setTwoWay(null);
   if(!snapshot||!matches||!confirmed||!w||!c)return;
   try{
-   const rows:SheetGrade[]=snapshot.rows.map(s=>{const cell=snapshot.sheet.getCell(s.row,c.column);return {...s,value:cell.value,formula:hasFormula(cell.value)}});
+   const rows:SheetGrade[]=snapshot.rows.map(s=>{const cell=snapshot.read(s.row,c.column);return {...s,...cell}});
    const web=report.students.map(s=>{const cell=s.cells.find(x=>x.workId===w.id);if(!cell)throw Error('ข้อมูลเว็บไม่ครบ');return {studentId:s.id,name:s.name,score:cell.score,submitted:cell.state!=='missing'}});
-   setPlan(planSheetGradeSync({direction,webMax:w.maxScore,sheetMax:c.maxScore,web,sheet:rows,matches}));setStatus('เปรียบเทียบสำเร็จ · ไม่มีการบันทึกคะแนน');
+   if(direction==='both'){
+    // Reuse the existing complete roster and identity validation before proposing any changes.
+    const checked=planSheetGradeSync({direction:'import',webMax:w.maxScore,sheetMax:c.maxScore,web,sheet:rows,matches});
+    setTwoWay(checked.map(row=>({...row,...decideTwoWay({web:row.webScore,sheet:row.sheetScore,webSubmitted:web.find(x=>x.studentId===row.studentId)!.submitted,formula:row.state==='protected',max:w.maxScore})})));
+   }else setPlan(planSheetGradeSync({direction,webMax:w.maxScore,sheetMax:c.maxScore,web,sheet:rows,matches}));setStatus('เปรียบเทียบสำเร็จ · ไม่มีการบันทึกคะแนน');
   }catch(e){setStatus(e instanceof Error?e.message:'เปรียบเทียบไม่ได้')}
  }
- return <details className="panel checking-tools"><summary>Smart Google Sheets Sync · ทดลองจับคู่คะแนน</summary>
- <p>ดาวน์โหลด Google Sheets เป็น Microsoft Excel (.xlsx) แล้วเลือกไฟล์ที่นี่ ระบบอ่านบนอุปกรณ์เท่านั้น ยังไม่เชื่อม API หรือเขียนข้อมูลจริง รองรับหัวตาราง 4 แถว ชื่อในคอลัมน์ B และรายชื่อเริ่มแถว 5 · ไฟล์ต้นแบบใหม่ตรวจรหัสในคอลัมน์ C เพิ่มเติม</p>
+ return <details className="panel checking-tools"><summary>Sakura Smart Sync · ทดลองซิงก์สองทาง</summary>
+ <p>ดาวน์โหลด Google Sheets เป็น Microsoft Excel (.xlsx) แล้วเลือกไฟล์ที่นี่ ระบบอ่านบนอุปกรณ์เท่านั้น หรืออ่านชีตนำร่องที่กำหนดไว้ใน Preview เท่านั้น · ไม่เขียนข้อมูลจริง · การเปรียบเทียบสองทางรอบแรกไม่มีประวัติซิงก์ จึงไม่เลือกคะแนนที่ต่างกันให้เอง รองรับหัวตาราง 4 แถว ชื่อในคอลัมน์ B และรายชื่อเริ่มแถว 5 · ไฟล์ต้นแบบใหม่ตรวจรหัสในคอลัมน์ C เพิ่มเติม</p>
+ {process.env.NEXT_PUBLIC_VERCEL_ENV==='preview'&&<button type="button" disabled={busy} onClick={()=>void loadLive()}>อ่าน Google Sheets นำร่อง (อ่านอย่างเดียว)</button>}
  <label>ไฟล์คะแนน<input type="file" accept=".xlsx" disabled={busy} onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void load(f)}}/></label>
  {fileName&&<small>{fileName}</small>}
  {book&&<label>แท็บคะแนน<select value={snapshot?.name??''} onChange={e=>chooseTab(e.target.value)}><option value="">เลือกแท็บ</option>{tabs.map(t=><option key={t}>{t}</option>)}</select></label>}
  {snapshot&&<><p>{matchError||'จับคู่แล้ว '+(review?.matches.length??0)+' / '+report.students.length+' คน · รายชื่อในไฟล์ '+snapshot.rows.length+' คน'}</p>
- {review&&<><div className="score-table-scroll"><table><thead><tr><th>รหัสในเว็บ</th><th>ชื่อในเว็บ</th><th>ชื่อในไฟล์ / แถว</th></tr></thead><tbody>{review.matches.map(m=><tr key={m.studentId}><td>{m.studentId}</td><td>{m.name}</td><td>{m.sheetName} · {m.row}{manual[m.studentId]!==undefined&&<button type="button" onClick={()=>{setManual(old=>{const next={...old};delete next[m.studentId];return next});setConfirmed(false);setPlan(null)}}>ยกเลิกการจับคู่</button>}</td></tr>)}</tbody></table></div>
- {review.unresolved.length>0&&<><p role="alert">ยังไม่ตรง {review.unresolved.length} คน · ตรวจชื่อและเลือกแถวของนักเรียนคนเดียวกันเท่านั้น</p>{review.unresolved.map(s=><label key={s.studentId}>{s.name} ({s.studentId})<select value="" onChange={e=>{if(!e.target.value)return;setManual(old=>({...old,[s.studentId]:Number(e.target.value)}));setConfirmed(false);setPlan(null)}}><option value="">เลือกชื่อในไฟล์</option>{review.unused.filter(r=>r.studentId===undefined||r.studentId===s.studentId).map(r=><option key={r.row} value={r.row}>{r.name} · แถว {r.row}</option>)}</select></label>)}</>}
+ {review&&<><div className="score-table-scroll"><table><thead><tr><th>รหัสในเว็บ</th><th>ชื่อในเว็บ</th><th>ชื่อในไฟล์ / แถว</th></tr></thead><tbody>{review.matches.map(m=><tr key={m.studentId}><td>{m.studentId}</td><td>{m.name}</td><td>{m.sheetName} · {m.row}{manual[m.studentId]!==undefined&&<button type="button" onClick={()=>{setManual(old=>{const next={...old};delete next[m.studentId];return next});setConfirmed(false);setPlan(null);setTwoWay(null)}}>ยกเลิกการจับคู่</button>}</td></tr>)}</tbody></table></div>
+ {review.unresolved.length>0&&<><p role="alert">ยังไม่ตรง {review.unresolved.length} คน · ตรวจชื่อและเลือกแถวของนักเรียนคนเดียวกันเท่านั้น</p>{review.unresolved.map(s=><label key={s.studentId}>{s.name} ({s.studentId})<select value="" onChange={e=>{if(!e.target.value)return;setManual(old=>({...old,[s.studentId]:Number(e.target.value)}));setConfirmed(false);setPlan(null);setTwoWay(null)}}><option value="">เลือกชื่อในไฟล์</option>{review.unused.filter(r=>r.studentId===undefined||r.studentId===s.studentId).map(r=><option key={r.row} value={r.row}>{r.name} · แถว {r.row}</option>)}</select></label>)}</>}
  {review.unused.length>0&&<p>แถวในไฟล์ที่ยังไม่จับคู่: {review.unused.map(r=>r.row+' '+r.name).join(' · ')}</p>}
  {snapshot.rows.length!==report.students.length&&<p role="alert">จำนวนรายชื่อไม่เท่ากัน กรุณาตรวจห้องและแท็บคะแนน</p>}
- {matches&&<label><input type="checkbox" checked={confirmed} onChange={e=>{setConfirmed(e.target.checked);setPlan(null)}}/> ตรวจยืนยันรายชื่อทั้งสองฝั่งและขอบเขตห้องนี้แล้ว</label>}</>}
+ {matches&&<label><input type="checkbox" checked={confirmed} onChange={e=>{setConfirmed(e.target.checked);setPlan(null);setTwoWay(null)}}/> ตรวจยืนยันรายชื่อทั้งสองฝั่งและขอบเขตห้องนี้แล้ว</label>}</>}
  <div className="filters">
- <label>งานใน GradeFlow<select value={work} onChange={e=>{setWork(e.target.value);setPlan(null)}}><option value="">เลือกงาน</option>{report.works.map(x=><option key={x.id} value={x.id}>{x.title} ({x.maxScore})</option>)}</select></label>
- <label>คอลัมน์คะแนนในไฟล์<select value={column} onChange={e=>{setColumn(e.target.value);setPlan(null)}}><option value="">เลือกคอลัมน์</option>{snapshot.columns.map(x=><option key={x.column} value={x.column}>{letter(x.column)} · {x.label} ({x.maxScore})</option>)}</select></label>
- <label>ทิศทาง<select value={direction} onChange={e=>{setDirection(e.target.value as SyncDirection);setPlan(null)}}><option value="import">จากชีตเข้าเว็บ</option><option value="export">จากเว็บไปชีต</option></select></label>
+ <label>งานใน GradeFlow<select value={work} onChange={e=>{setWork(e.target.value);setPlan(null);setTwoWay(null)}}><option value="">เลือกงาน</option>{report.works.map(x=><option key={x.id} value={x.id}>{x.title} ({x.maxScore})</option>)}</select></label>
+ <label>คอลัมน์คะแนนในไฟล์<select value={column} onChange={e=>{setColumn(e.target.value);setPlan(null);setTwoWay(null)}}><option value="">เลือกคอลัมน์</option>{snapshot.columns.map(x=><option key={x.column} value={x.column}>{letter(x.column)} · {x.label} ({x.maxScore})</option>)}</select></label>
+ {suggested!==null&&suggested!==undefined&&<button type="button" onClick={()=>{setColumn(String(suggested));setPlan(null);setTwoWay(null)}}>ใช้คอลัมน์ที่แนะนำ {letter(suggested)}</button>}
+ <label>ทิศทาง<select value={direction} onChange={e=>{setDirection(e.target.value as SyncDirection|'both');setPlan(null);setTwoWay(null)}}><option value="both">สองทาง · ตรวจตัวอย่าง</option><option value="import">จากชีตเข้าเว็บ</option><option value="export">จากเว็บไปชีต</option></select></label>
  <button type="button" className="primary" disabled={!confirmed||!matches||!w||!c||w.maxScore!==c.maxScore} onClick={compare}>ตรวจตัวอย่างคะแนน</button>
  </div>{w&&c&&w.maxScore!==c.maxScore&&<p role="alert">คะแนนเต็มไม่ตรงกัน รุ่นแรกยังไม่แปลงสัดส่วน</p>}</>}
  <p role="status" aria-live="polite">{status}</p>
+ {twoWay&&<><h3>ผลตรวจซิงก์สองทาง · ไม่มีการเขียนคะแนน</h3><p>ตรงกัน {twoWay.filter(x=>x.state==='same').length} · เข้าเว็บ {twoWay.filter(x=>x.state==='toWeb').length} · ไปชีต {twoWay.filter(x=>x.state==='toSheet').length} · ขัดแย้ง {twoWay.filter(x=>x.state==='conflict').length} · ป้องกัน/ตรวจสอบ {twoWay.filter(x=>['invalid','protected','clearReview'].includes(x.state)).length}</p><div className="score-table-scroll"><table><thead><tr><th>รหัส</th><th>แถว</th><th>เว็บ</th><th>ชีต</th><th>ผลตรวจ</th></tr></thead><tbody>{twoWay.map(x=><tr key={x.studentId}><td>{x.studentId}</td><td>{x.row}</td><td>{x.webScore??'—'}</td><td>{typeof x.sheetScore==='number'||typeof x.sheetScore==='string'?String(x.sheetScore)||'—':'—'}</td><td>{({same:'ตรงกัน',toWeb:'เสนอเข้าเว็บ',toSheet:'เสนอไปชีต',conflict:'รอครูเลือก',protected:'ป้องกันสูตร',invalid:'ข้อมูลไม่ถูกต้อง',clearReview:'ตรวจสอบช่องว่าง'})[x.state]}</td></tr>)}</tbody></table></div><small>คะแนน 0 ไม่ใช่ช่องว่าง · คะแนนต่างกันไม่ถูกเขียนทับ · รุ่นนี้ยังไม่บันทึก baseline หรือเขียนข้อมูลจริง</small></>}
  {plan&&<><p>เสนอเปลี่ยน {plan.filter(x=>x.state==='reviewImport'||x.state==='reviewExport').length} · คะแนนต่าง {plan.filter(x=>x.state==='conflict').length} · ไม่ถูกต้อง {plan.filter(x=>x.state==='invalid').length} · ตรงกัน {plan.filter(x=>x.state==='same').length}</p><div className="score-table-scroll"><table><thead><tr><th>รหัส</th><th>แถว</th><th>เว็บ</th><th>ชีต</th><th>ผลตรวจ</th></tr></thead><tbody>{plan.map(x=><tr key={x.studentId}><td>{x.studentId}</td><td>{x.row}</td><td>{x.webScore??'—'}</td><td>{typeof x.sheetScore==='number'||typeof x.sheetScore==='string'?String(x.sheetScore)||'—':'—'}</td><td>{stateLabel[x.state]}</td></tr>)}</tbody></table></div><small>ตัวอย่างเท่านั้น ไม่สามารถยืนยันเขียนคะแนนได้ในรุ่นนี้ · ใช้ไฟล์ล่าสุดและโหลดรายงานเว็บใหม่ก่อนเปรียบเทียบ</small></>}
  </details>
 }
