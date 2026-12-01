@@ -114,3 +114,23 @@ test('mobile exam manager adds a bank question and previews a shuffled form', as
  await expect(preview.getByLabel('เฉลย')).toHaveCount(0);
  await noPageOverflow(page);
 });
+
+test('opt-in exam autosave restores selected answers after a same-tab reload',async({page})=>{
+ await page.goto('/local/mobile-rehearsal');
+ await expect(page.locator('[data-mobile-ready="true"]')).toBeVisible();
+ await page.getByRole('button',{name:'สอบออนไลน์ทดลอง'}).click();
+ await page.getByRole('checkbox',{name:/ทดลอง Auto Save/}).check();
+ await page.getByRole('button',{name:'เริ่มข้อสอบทดลอง 3 นาที'}).click();
+ await page.getByText('She goes to school.',{exact:true}).click();
+ await expect.poll(()=>page.evaluate(()=>JSON.parse(sessionStorage.getItem('gradeflow:synthetic-exam-lab:v1')||'{}').answers?.['0'])).toBe(0);
+ const deadline=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('gradeflow:synthetic-exam-lab:v1')).session.deadline);
+ await page.reload();
+ await expect(page.locator('[data-mobile-ready="true"]')).toBeVisible();
+ await page.getByRole('button',{name:'สอบออนไลน์ทดลอง'}).click();
+ await page.getByRole('button',{name:'เปิดฉบับร่างเดิม'}).click();
+ const notice=page.getByRole('dialog',{name:'ตรวจพบการออกจากหน้าสอบ'});
+ if(await notice.isVisible())await notice.getByRole('button',{name:'รับทราบและทำข้อสอบต่อ'}).click();
+ await expect(page.getByRole('radio',{name:'She goes to school.'})).toBeChecked();
+ await expect.poll(()=>page.evaluate(()=>JSON.parse(sessionStorage.getItem('gradeflow:synthetic-exam-lab:v1')).session.deadline)).toBe(deadline);
+ await noPageOverflow(page);
+});
