@@ -139,3 +139,28 @@ test('smart grading restores categories, profile and bonus after refresh',async(
  await expect(panel.getByLabel('คะแนนเสริมปลายภาค 00001',{exact:true})).toHaveValue('');
  expect((await db.doc(course+'/work/demo-work-1/submissions/00001').get()).data().score).toBe(28);
 });
+
+
+// Real CSS regression, synthetic names only. No Firebase reads or writes in this test.
+test('mobile five-column score table keeps status and actions readable without page overflow',async({page})=>{
+ const {readFile}=await import('node:fs/promises');
+ const css=await readFile(new URL('../app/workspace/garden.css',import.meta.url),'utf8');
+ for(const width of [320,390,430]){
+  await page.setViewportSize({width,height:844});
+  await page.setContent('<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>*,*::before,*::after{box-sizing:border-box}body{margin:0;padding:12px}button,input,select{font:inherit}</style></head><body><main class="teacher-hub hybrid-workspace"><div class="sakura-scanner teaching-grid"><section class="panel"><div class="filters score-search-filters"><label>ค้นหานักเรียน<input value="Synthetic"></label><label>สถานะ<select><option>ทั้งหมด</option></select></label></div><div class="score-table-scroll" role="region"><table class="sakura-score-table current-score-table"><caption>ตารางคะแนน</caption><thead><tr><th>เลขที่</th><th>นักเรียน</th><th>คะแนน / 5</th><th>สถานะ</th><th>จัดการ</th></tr></thead><tbody><tr><td>1</td><td>Synthetic Student</td><td>4</td><td><span class="checking-status">ตรวจแล้ว</span></td><td><div class="score-row-actions"><button>แก้คะแนน</button><button>ยกเลิกส่ง</button></div></td></tr></tbody></table></div></section></div></main></body></html>');
+  await page.addStyleTag({content:css});
+  const geometry=await page.evaluate(()=>{
+   const wrap=document.querySelector('.score-table-scroll'),table=document.querySelector('.current-score-table'),status=table.querySelector('th:nth-child(4)'),actions=table.querySelector('th:nth-child(5)'),button=table.querySelector('button'),input=document.querySelector('.score-search-filters input');
+   wrap.scrollLeft=wrap.scrollWidth;
+   return {page:document.documentElement.scrollWidth,viewport:innerWidth,wrap:wrap.clientWidth,scroll:wrap.scrollWidth,position:wrap.scrollLeft,status:status.getBoundingClientRect().width,actions:actions.getBoundingClientRect().width,button:button.getBoundingClientRect().height,whiteSpace:getComputedStyle(button).whiteSpace,input:input.getBoundingClientRect().width};
+  });
+  expect(geometry.page).toBeLessThanOrEqual(geometry.viewport+1);
+  expect(geometry.scroll).toBeGreaterThan(geometry.wrap);
+  expect(geometry.position).toBeGreaterThan(0);
+  expect(geometry.status).toBeGreaterThanOrEqual(106);
+  expect(geometry.actions).toBeGreaterThanOrEqual(145);
+  expect(geometry.button).toBeGreaterThanOrEqual(44);
+  expect(geometry.whiteSpace).toBe('nowrap');
+  expect(geometry.input).toBeLessThanOrEqual(width);
+ }
+});
