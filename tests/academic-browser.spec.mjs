@@ -31,11 +31,21 @@ test('mobile assessment saves explicit zero, reloads, and auto-saves with audit'
   const url=new URL(route.request().url());
   return ['127.0.0.1','localhost'].includes(url.hostname)?route.continue():route.abort();
  });
+ // Keep diagnostics limited to synthetic UI status, endpoint category and HTTP status.
+ const events=[];
+ function category(raw){try{const u=new URL(raw);if(u.hostname!=='127.0.0.1'&&u.hostname!=='localhost')return '';return u.port==='9099'?'auth':u.port==='8080'?'firestore':''}catch{return ''}}
+ page.on('response',response=>{const kind=category(response.url());if(kind)events.push(kind+':'+response.status())});
+ page.on('requestfailed',request=>{const kind=category(request.url());if(kind)events.push(kind+':failed')});
+ page.on('pageerror',()=>events.push('page-error'));
  await page.goto(base+'/login/teacher');
+ // Wait for client hydration and initial Auth observer, not just server-rendered form.
+ await expect(page.locator('.login-status')).toHaveText('ยินดีต้อนรับคุณครู',{timeout:30000});
  await page.getByLabel('อีเมล',{exact:true}).fill(email);
  await page.getByLabel('รหัสผ่าน',{exact:true}).fill(password);
  await page.getByRole('button',{name:'เข้าสู่ระบบ',exact:true}).click();
- await expect(page.getByText('บัญชีได้รับอนุญาตแล้ว',{exact:true})).toBeVisible({timeout:30000});
+ try{await expect(page.locator('.login-status')).toHaveText('บัญชีได้รับอนุญาตแล้ว',{timeout:30000})}
+ catch(e){console.error('Synthetic login status:',await page.locator('.login-status').textContent().catch(()=> 'missing'));console.error('Local endpoint results:',events.slice(-30).join(', '));throw e}
+
  const open=async()=>{
   await page.goto(base+'/local/academic-rehearsal');
   await page.getByRole('button',{name:'ผลประเมิน ปพ.5',exact:true}).click();
