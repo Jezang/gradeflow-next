@@ -193,3 +193,18 @@ test('browser rehearsal requires no external permissions and supports selected c
  assert.throws(()=>rehearse(raw,rows,[]));assert.throws(()=>rehearse(raw,rows,[keys[0],keys[0]]));
  for(const invalid of [{...packet,scope:{...packet.scope,course:'real-course'}},{...packet,cells:[packet.cells[0],packet.cells[0]]},{...packet,cells:[{...packet.cells[0],next:31}]},{...packet,cells:[{...packet.cells[0],next:null}]},{...packet,cells:[{...packet.cells[0],field:'__proto__'}]},{...packet,cells:[{...packet.cells[0],id:'99999'}]}])assert.throws(()=>parsePacket(JSON.stringify(invalid)));
 });
+
+test('English browser assessment rehearsal validates integer levels and preserves unselected criteria',async()=>{
+ const {mockRows,assessmentPacket,parsePacket,rehearse,demoPacket,ASSESS_FIELDS}=await import('../extensions/sgs-rehearsal/core.mjs');
+ assert.deepEqual(Object.keys(ASSESS_FIELDS),['character2','character4','character5','reading2','reading4','reading5']);
+ const p=assessmentPacket(),raw=JSON.stringify(p),rows=mockRows('assessment'),before=JSON.stringify(rows),keys=p.cells.map(c=>c.id+'-'+c.field);
+ const selected=rehearse(raw,rows,keys.filter(k=>k.includes('character')),'assessment');
+ assert.equal(selected.filled,3);assert.equal(selected.rows[1].values.character5,0);assert.equal(selected.rows[2].values.reading2,1);
+ assert.ok(selected.rows.every(r=>r.values.character1===3&&r.values.reading1===2));
+ const result=rehearse(raw,selected.rows,keys,'assessment');assert.equal(result.filled,3);assert.equal(result.already,3);
+ assert.equal(rehearse(raw,result.rows,keys,'assessment').filled,0);assert.equal(JSON.stringify(rows),before);
+ const conflict=mockRows('assessment');conflict[2].values.reading2=2;const snapshot=JSON.stringify(conflict);
+ assert.throws(()=>rehearse(raw,conflict,keys,'assessment'));assert.equal(JSON.stringify(conflict),snapshot);
+ assert.throws(()=>parsePacket(raw));assert.throws(()=>parsePacket(JSON.stringify(demoPacket()),'assessment'));
+ for(const cell of [{...p.cells[0],field:'character1'},{...p.cells[0],field:'reading3'},{...p.cells[0],next:4},{...p.cells[0],next:1.5},{...p.cells[0],next:null},{...p.cells[0],previous:1.5}])assert.throws(()=>parsePacket(JSON.stringify({...p,cells:[cell]}),'assessment'));
+});
