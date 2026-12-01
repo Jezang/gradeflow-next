@@ -1,6 +1,6 @@
 'use client';
 import {useLayoutEffect,useRef,useState} from 'react';
-import {academicPreview,ACADEMIC_HEADERS,sgsClipboardPlan,SGS_COPY_FIELDS,type AcademicScope,type AcademicRow} from '../../lib/academic-bridge';
+import {academicPreview,ACADEMIC_HEADERS,sgsClipboardPlan,SGS_COPY_FIELDS,sgsMockRows,sgsMockFill,SGS_MOCK_KEYS,type SgsMockKey,type AcademicScope,type AcademicRow} from '../../lib/academic-bridge';
 import {scoreExportXlsx} from '../../lib/score-export-xlsx';
 import AssessmentReview from './assessment-review';
 import type {RoundingPolicy} from '../../lib/score-rounding';
@@ -11,7 +11,7 @@ export default function AcademicBridge(props:Props){
  const identity=data?JSON.stringify(data.table):null;
  const [snapshot,setSnapshot]=useState({identity,version:0});
  if(snapshot.identity!==identity)setSnapshot({identity,version:snapshot.version+1});
- return data?<><Review key={snapshot.version} scope={props.scope} data={data}/><SgsClipboard key={'sgs-'+snapshot.version} scope={props.scope} data={data}/><AssessmentReview key={'assessment-'+snapshot.version} scope={props.scope} data={data}/></>:<p role="alert">Academic Bridge: {error}</p>;
+ return data?<><Review key={snapshot.version} scope={props.scope} data={data}/><SgsClipboard key={'sgs-'+snapshot.version} scope={props.scope} data={data}/><SgsRehearsal key={'rehearsal-'+snapshot.version}/><AssessmentReview key={'assessment-'+snapshot.version} scope={props.scope} data={data}/></>:<p role="alert">Academic Bridge: {error}</p>;
 }
 function Review({scope,data}:{scope:AcademicScope;data:ReturnType<typeof academicPreview>}){
  const [open,setOpen]=useState(false),[approved,setApproved]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
@@ -50,4 +50,15 @@ function SgsClipboard({scope,data}:{scope:AcademicScope;data:ReturnType<typeof a
  <label><input type="checkbox" checked={reviewed} disabled={busy} onChange={e=>{setReviewed(e.target.checked);setMessage('')}}/> ตรวจสอบรายวิชา ห้อง ภาคเรียน ลำดับรหัสทุกคน ช่องคะแนน และรูปแบบทศนิยมของปลายทางแล้ว</label>
  {reviewed&&<><div className="filters"><button type="button" disabled={busy} onClick={()=>void copy(false)}>คัดลอกคะแนน 1 คอลัมน์</button><button type="button" disabled={busy} onClick={()=>void copy(true)}>คัดลอกรหัส + คะแนน (TSV)</button></div><label>ตัวอย่างคะแนน 1 คอลัมน์ (ใช้เฉพาะเมื่อปลายทางรองรับการวางหลายแถว)<textarea readOnly rows={4} value={plan.values}/></label></>}
  </>}<p role="status">{message}</p></details>
+}
+
+function SgsRehearsal(){
+ const [rows,setRows]=useState(()=>sgsMockRows()),[fields,setFields]=useState<SgsMockKey[]>([...SGS_MOCK_KEYS]),[confirmed,setConfirmed]=useState(false),[message,setMessage]=useState(''),[failed,setFailed]=useState(false);
+ function reset(scenario:Parameters<typeof sgsMockRows>[0]){setRows(sgsMockRows(scenario));setConfirmed(false);setMessage('');setFailed(false)}
+ function fill(){if(!confirmed||!fields.length)return;try{const result=sgsMockFill(rows,fields);setRows(result.rows);setMessage('กรอกจำลอง '+result.filled+' ช่อง · ตรงเดิม '+result.unchanged+' ช่อง');setFailed(false)}catch(e){setMessage(e instanceof Error?e.message:'ทดสอบไม่สำเร็จ');setFailed(true)}finally{setConfirmed(false)}}
+ return <details className="panel"><summary>Sakura SGS Assistant · ห้องทดลอง Auto Fill</summary><p>ใช้ข้อมูลสมมติ 3 คนเท่านั้น · ไม่ใช่หน้าจอ SGS จริง · ไม่มีการส่งข้อมูลออกหรือบันทึกคะแนนจริง</p>
+ <div className="filters"><button type="button" onClick={()=>reset('normal')}>เริ่มใหม่ · สลับลำดับรหัส</button><button type="button" onClick={()=>reset('conflict')}>ทดสอบคะแนนเดิมไม่ตรง</button><button type="button" onClick={()=>reset('duplicate')}>ทดสอบรหัสซ้ำ</button><button type="button" onClick={()=>reset('missing')}>ทดสอบรายชื่อไม่ครบ</button></div>
+ <fieldset><legend>เลือกหมวดคะแนนจำลอง</legend>{SGS_MOCK_KEYS.map(k=><label key={k}><input type="checkbox" checked={fields.includes(k)} onChange={e=>{setFields(old=>e.target.checked?[...old,k]:old.filter(x=>x!==k));setConfirmed(false);setMessage('');setFailed(false)}}/>{SGS_COPY_FIELDS.find(f=>f.key===k)?.label}</label>)}</fieldset>
+ <div className="score-table-scroll" style={{overflow:'auto'}}><table className="sakura-score-table"><thead><tr><th>รหัสจำลอง</th>{SGS_MOCK_KEYS.map(k=><th key={k}>{SGS_COPY_FIELDS.find(f=>f.key===k)?.label}</th>)}</tr></thead><tbody>{rows.map((row,i)=><tr key={row.id+'-'+i}><td>{row.id}</td>{SGS_MOCK_KEYS.map(k=><td key={k}>{row.values[k]===''?'—':row.values[k]}</td>)}</tr>)}</tbody></table></div>
+ <label><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> ยืนยันว่าต้องการทดลองกรอกเฉพาะข้อมูลสมมติ</label><button type="button" disabled={!confirmed||!fields.length} onClick={fill}>ทดลอง Auto Fill</button><p role={failed?'alert':'status'}>{message}</p><p>เครื่องหมาย — คือช่องว่าง ไม่ใช่ 0 · หากพบคะแนนเดิมไม่ตรง รหัสซ้ำ หรือรายชื่อไม่ครบ จะไม่แก้ไขช่องใด</p></details>
 }
