@@ -1,3 +1,4 @@
+import {prepareBonusSaveBatch} from '../lib/bonus-persistence.ts';
 import {restoreWorkCategories,changedWorkCategories,workCategoryWritePlan,validateWorkCategory} from '../lib/assignment-memory.ts';
 import {gradingProfileToStored,gradingProfileFromStored,gradingProfileWritePlan} from '../lib/grading-profile.ts';
 import {blankBonus,bonusToStored,bonusFromStored,bonusWritePlan} from '../lib/bonus-persistence.ts';
@@ -136,4 +137,18 @@ test('assignment memory restores only active work IDs and never infers categorie
  assert.throws(()=>restoreWorkCategories(['a','a'],saved));assert.throws(()=>restoreWorkCategories(['a/b'],saved));
  assert.throws(()=>changedWorkCategories(['a'],{a:4},saved));
  const special=restoreWorkCategories(['__proto__'],JSON.parse('{"__proto__":0}'));assert.equal(Object.getPrototypeOf(special),Object.prototype);assert.equal(special['__proto__'],0);
+});
+
+test('bonus autosave batch preflight requires loaded revisions and validates all drafts before writing',()=>{
+ const drafts={a:{mid:'1.25',final:'0'},b:{mid:'',final:'2'}},revisions={a:0,b:3};
+ const batch=prepareBonusSaveBatch(['a','b'],drafts,revisions);
+ assert.deepEqual(batch,[{id:'a',revision:0,draft:{mid:'1.25',final:'0'}},{id:'b',revision:3,draft:{mid:'',final:'2'}}]);
+ drafts.a.mid='4';assert.equal(batch[0].draft.mid,'1.25');
+ assert.deepEqual(prepareBonusSaveBatch(['b'],{},revisions),[{id:'b',revision:3,draft:{mid:'',final:''}}]);
+ assert.throws(()=>prepareBonusSaveBatch(['a','new'],drafts,revisions));
+ assert.throws(()=>prepareBonusSaveBatch(['a','b'],{...drafts,b:{mid:'51',final:''}},revisions));
+ assert.throws(()=>prepareBonusSaveBatch(['a','a'],drafts,revisions));
+ assert.throws(()=>prepareBonusSaveBatch([],drafts,revisions));
+ assert.throws(()=>prepareBonusSaveBatch(['a'],drafts,{a:-1}));
+ assert.throws(()=>prepareBonusSaveBatch(Array.from({length:51},(_,i)=>String(i)),{},{}));
 });
