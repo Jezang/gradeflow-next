@@ -6,7 +6,7 @@ export type MeritCategory='before'|'after';
 export type RequestStatus='pending'|'approved'|'rejected';
 export type MeritPolicy={rate:number;cap:number;before:number;after:number};
 export type MeritRequest={id:string;student:string;category:MeritCategory;points:number;cost:number;status:RequestStatus;reason:string;reviewer:string|null};
-export type MeritState={policy:MeritPolicy;requests:MeritRequest[];nextId:number; purchases:CostumePurchase[]; furniturePurchases:CostumePurchase[]; housePurchases:CostumePurchase[]; life:LifeState; outfits:Record<string,AvatarConfig>; events:DemoEvent[]; eventClaims:DemoEventClaim[]; nextEventId:number; attendance:DemoCheckin[]; opening:'fixture'|'zero'};
+export type MeritState={policy:MeritPolicy;requests:MeritRequest[];nextId:number; purchases:CostumePurchase[]; furniturePurchases:CostumePurchase[]; furnitureGift:string|null; furnitureGifts:{student:string;item:string}[]; housePurchases:CostumePurchase[]; life:LifeState; outfits:Record<string,AvatarConfig>; events:DemoEvent[]; eventClaims:DemoEventClaim[]; nextEventId:number; attendance:DemoCheckin[]; opening:'fixture'|'zero'};
 const balances:Readonly<Record<string,number>>={'demo-1':12,'demo-2':7,'demo-3':5};
 export const TEACHER='demo-teacher';
 export const DEFAULT_MERIT_POLICY:MeritPolicy={rate:5,cap:2,before:2,after:2};
@@ -15,7 +15,7 @@ export function validMeritPolicy(p:MeritPolicy){
 }
 export function newMeritState(policy=DEFAULT_MERIT_POLICY,opening:'fixture'|'zero'='fixture'):MeritState{
  if(!validMeritPolicy(policy)||!['fixture','zero'].includes(opening))throw Error('Invalid policy or opening balance');
- return {policy:{...policy},requests:[],nextId:1,purchases:[],furniturePurchases:[],housePurchases:[],life:newLife(),outfits:{},events:[],eventClaims:[],nextEventId:1,attendance:[],opening};
+ return {policy:{...policy},requests:[],nextId:1,purchases:[],furniturePurchases:[],furnitureGift:null,furnitureGifts:[],housePurchases:[],life:newLife(),outfits:{},events:[],eventClaims:[],nextEventId:1,attendance:[],opening};
 }
 export function walletSummary(state:MeritState,student:string){
  if(!DEMO_IDS.some(id=>id===student))throw Error('Unknown demo student');
@@ -136,7 +136,7 @@ export function recordMeritCheckin(state:MeritState,token:string,student:string,
 
 export function furnitureSummary(state:MeritState,student:string){
  const wallet=costumeSummary(state,student);
- const owned=[...ROOM_ITEMS.filter(i=>i.cost===0).map(i=>i.id),...state.furniturePurchases.filter(p=>p.student===student).map(p=>p.item)];
+ const owned=[...ROOM_ITEMS.filter(i=>i.cost===0).map(i=>i.id),...state.furniturePurchases.filter(p=>p.student===student).map(p=>p.item),...state.furnitureGifts.filter(p=>p.student===student).map(p=>p.item)];
  return {balance:wallet.balance,reserved:wallet.reserved,available:wallet.available,owned};
 }
 export function purchaseFurniture(state:MeritState,student:string,itemId:string):MeritState{
@@ -157,4 +157,14 @@ export function purchaseHouse(state:MeritState,student:string,id:string):MeritSt
  const item=HOUSE_CATALOG.find(i=>i.id===id),w=houseSummary(state,student);
  if(!item||w.owned.includes(id)||item.cost>w.available)throw Error('House not available or insufficient unreserved Petals');
  return {...state,housePurchases:[...state.housePurchases,{student,item:item.id,cost:item.cost}]};
+}
+
+export function setFurnitureGift(state:MeritState,actor:string,item:string|null):MeritState{
+ if(actor!==TEACHER||(item!==null&&!ROOM_ITEMS.some(x=>x.id===item&&x.cost>0)))throw Error('Invalid synthetic gift policy');
+ return {...state,furnitureGift:item};
+}
+export function claimFurnitureGift(state:MeritState,student:string):MeritState{
+ const item=state.furnitureGift,w=furnitureSummary(state,student);
+ if(!item||!ROOM_ITEMS.some(x=>x.id===item&&x.cost>0)||w.owned.includes(item))throw Error('Gift unavailable or already owned');
+ return {...state,furnitureGifts:[...state.furnitureGifts,{student,item}]};
 }
