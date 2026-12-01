@@ -123,7 +123,7 @@ export async function authorizedWalletOperation(db,verifier,token,student,action
 // Local emulator profile storage; it never changes wallet balances or grades.
 // Store catalog provenance for each equipped slot, not arbitrary avatar values.
 const avatarSlots=Object.keys(DEFAULT_AVATAR).filter(k=>k!=='animal');
-function profileView(snapshot,owned){
+export function profileView(snapshot,owned){
  const raw=snapshot.exists?snapshot.data():{revision:0,animal:DEFAULT_AVATAR.animal,slots:{}};
  if(!Number.isSafeInteger(raw.revision)||raw.revision<0||!AVATAR_CHOICES.animal.includes(raw.animal)||!raw.slots||typeof raw.slots!=='object'||Array.isArray(raw.slots))throw Error('Invalid stored profile');
  const config={...DEFAULT_AVATAR,animal:raw.animal};
@@ -164,7 +164,7 @@ async function profileOperation(db,student,action,authorize){
 }
 
 // Private life record; paid or gifted decor is derived from the same wallet ledger.
-function lifeView(snapshot,student,owned=[]){
+export function lifeView(snapshot,student,owned=[]){
  const raw=snapshot.exists?snapshot.data():{revision:0,home:newHome(),garden:newGardens()[student],shared:false};
  const {revision,home:h,garden:g,shared}=raw;
  if(!Number.isSafeInteger(revision)||revision<0||typeof shared!=='boolean'||!h||!g)throw Error('Invalid life record');
