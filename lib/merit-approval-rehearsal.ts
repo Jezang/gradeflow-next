@@ -1,6 +1,6 @@
 // Pure, in-memory teacher approval rehearsal. Never writes grades or balances to storage.
 import {DEMO_IDS,previewExchange} from './qr-merit-rehearsal.ts';
-import {DEFAULT_AVATAR,type AvatarConfig} from './avatar-studio.ts';
+import {DEFAULT_AVATAR,AVATAR_CHOICES,type AvatarConfig} from './avatar-studio.ts';
 export type MeritCategory='before'|'after';
 export type RequestStatus='pending'|'approved'|'rejected';
 export type MeritPolicy={rate:number;cap:number;before:number;after:number};
@@ -87,4 +87,15 @@ export function equipCostume(state:MeritState,student:string,itemId:string):Meri
 export function resetCostume(state:MeritState,student:string):MeritState{
  costumeSummary(state,student);
  return {...state,outfits:{...state.outfits,[student]:{...DEFAULT_AVATAR}}};
+}
+
+export function chooseProfileAnimal(state:MeritState,student:string,animal:AvatarConfig['animal']):MeritState{
+ const w=costumeSummary(state,student);
+ if(!AVATAR_CHOICES.animal.includes(animal))throw Error('Unknown avatar animal');
+ return {...state,outfits:{...state.outfits,[student]:{...w.config,animal}}};
+}
+// Derive the decorative public card from the current wardrobe, never from grades or personal information.
+export function profilePreview(state:MeritState,student:string){
+ const w=costumeSummary(state,student);
+ return {config:{...w.config},ownedCount:w.owned.length,hasRoyalCostume:w.owned.includes('champion-royal'),writeStatus:'not-written' as const};
 }
