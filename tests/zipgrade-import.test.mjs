@@ -34,3 +34,24 @@ test('review identity changes on new scores, rounding or roster changes',()=>{
  const changed=previewZipGrade({...base,roster:[{...roster[0],score:2,submitted:true},roster[1]]});
  assert.notEqual(zipReviewKey(changed,'3/2',5,'roll',policy),key);
 });
+
+import {validateZipExamTarget,buildScopedZipReview} from '../lib/zipgrade-import.ts';
+const examTarget={courseId:'synthetic-course',workId:'synthetic-midterm',subject:'English',term:'2/2569',room:'3/2',title:'สอบกลางภาค',period:'midterm',max:5};
+test('ZipGrade review carries the selected work, exam period, and separate bonus policy',()=>{
+ const p=previewZipGrade(base);
+ const r=buildScopedZipReview(p,['00001','00002'],examTarget,true);
+ assert.equal(r.target.workId,'synthetic-midterm');
+ assert.equal(r.target.period,'midterm');
+ assert.equal(r.bonusPolicy,'separate-term-bonus-not-imported');
+ assert.equal(r.entries[1].proposed,0);
+ assert.equal(r.writeStatus,'not-written');
+ assert.equal(validateZipExamTarget({...examTarget,room:'ม.3/2'},'3/2',5,'Demo Quiz').room,'3/2');
+});
+test('ZipGrade exam bridge rejects incorrect room, maximum, exam title and recognizable opposite exam',()=>{
+ for(const target of [{...examTarget,room:'3/4'},{...examTarget,max:20},{...examTarget,title:'สอบปลายภาค'},{...examTarget,workId:''}]){
+  assert.throws(()=>validateZipExamTarget(target,'3/2',5,'Demo Quiz'));
+ }
+ assert.throws(()=>validateZipExamTarget(examTarget,'3/2',5,'สอบปลายภาค'));
+ assert.throws(()=>validateZipExamTarget({...examTarget,period:'final',title:'สอบปลายภาค'},'3/2',5,'Midterm Exam'));
+ assert.equal(validateZipExamTarget({...examTarget,period:null,title:'Quiz 1'},'3/2',5,'Demo Quiz').period,null);
+});
