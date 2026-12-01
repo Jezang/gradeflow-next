@@ -36,6 +36,8 @@ export default function SheetSyncPreview({report,courseId}:{report:Report;course
  const [work,setWork]=useState(''),[column,setColumn]=useState(''),[direction,setDirection]=useState<SyncDirection|'both'>('both'),[confirmed,setConfirmed]=useState(false),[plan,setPlan]=useState<ReturnType<typeof planSheetGradeSync>|null>(null);
  const [twoWay,setTwoWay]=useState<{studentId:string;row:number;webScore:number|null;sheetScore:unknown;state:ReturnType<typeof decideTwoWay>['state'];proposed?:number}[]|null>(null);
  const [manual,setManual]=useState<Record<string,number>>({});
+ const [reviewFilter,setReviewFilter]=useState<'all'|'changes'|'conflict'|'blocked'|'same'>('all');
+ const [conflictChoices,setConflictChoices]=useState<Record<string,'web'|'sheet'>>({});
  const lock=useRef(false);
  function reset(){setPlan(null);setTwoWay(null);setConfirmed(false);setManual({})}
  async function load(file:File){
@@ -79,7 +81,7 @@ export default function SheetSyncPreview({report,courseId}:{report:Report;course
  const suggested=suggestions.find(s=>s.workId===work)?.suggested;
  const w=report.works.find(x=>x.id===work),c=snapshot?.columns.find(x=>String(x.column)===column);
  function compare(){
-  setPlan(null);setTwoWay(null);
+  setPlan(null);setTwoWay(null);setReviewFilter('all');setConflictChoices({});
   if(!snapshot||!matches||!confirmed||!w||!c)return;
   try{
    const rows:SheetGrade[]=snapshot.rows.map(s=>{const cell=snapshot.read(s.row,c.column);return {...s,...cell}});
@@ -91,6 +93,9 @@ export default function SheetSyncPreview({report,courseId}:{report:Report;course
    }else setPlan(planSheetGradeSync({direction,webMax:w.maxScore,sheetMax:c.maxScore,web,sheet:rows,matches}));setStatus('เปรียบเทียบสำเร็จ · ไม่มีการบันทึกคะแนน');
   }catch(e){setStatus(e instanceof Error?e.message:'เปรียบเทียบไม่ได้')}
  }
+ const visibleTwoWay=twoWay?.filter(row=>reviewFilter==='all'||(reviewFilter==='changes'&&['toWeb','toSheet'].includes(row.state))||(reviewFilter==='blocked'&&['invalid','protected','clearReview'].includes(row.state))||row.state===reviewFilter)??[];
+ const conflicts=twoWay?.filter(row=>row.state==='conflict')??[];
+ const resolved=conflicts.filter(row=>conflictChoices[row.studentId]!==undefined).length;
  return <details className="panel checking-tools"><summary>Sakura Smart Sync · ทดลองซิงก์สองทาง</summary>
  <p>ดาวน์โหลด Google Sheets เป็น Microsoft Excel (.xlsx) แล้วเลือกไฟล์ที่นี่ ระบบอ่านบนอุปกรณ์เท่านั้น หรืออ่านชีตนำร่องที่กำหนดไว้ใน Preview เท่านั้น · ไม่เขียนข้อมูลจริง · การเปรียบเทียบสองทางรอบแรกไม่มีประวัติซิงก์ จึงไม่เลือกคะแนนที่ต่างกันให้เอง รองรับหัวตาราง 4 แถว ชื่อในคอลัมน์ B และรายชื่อเริ่มแถว 5 · ไฟล์ต้นแบบใหม่ตรวจรหัสในคอลัมน์ C เพิ่มเติม</p>
  {process.env.NEXT_PUBLIC_VERCEL_ENV==='preview'&&<button type="button" disabled={busy} onClick={()=>void loadLive()}>อ่าน Google Sheets นำร่อง (อ่านอย่างเดียว)</button>}
@@ -111,7 +116,13 @@ export default function SheetSyncPreview({report,courseId}:{report:Report;course
  <button type="button" className="primary" disabled={!confirmed||!matches||!w||!c||w.maxScore!==c.maxScore} onClick={compare}>ตรวจตัวอย่างคะแนน</button>
  </div>{w&&c&&w.maxScore!==c.maxScore&&<p role="alert">คะแนนเต็มไม่ตรงกัน รุ่นแรกยังไม่แปลงสัดส่วน</p>}</>}
  <p role="status" aria-live="polite">{status}</p>
- {twoWay&&<><h3>ผลตรวจซิงก์สองทาง · ไม่มีการเขียนคะแนน</h3><p>ตรงกัน {twoWay.filter(x=>x.state==='same').length} · เข้าเว็บ {twoWay.filter(x=>x.state==='toWeb').length} · ไปชีต {twoWay.filter(x=>x.state==='toSheet').length} · ขัดแย้ง {twoWay.filter(x=>x.state==='conflict').length} · ป้องกัน/ตรวจสอบ {twoWay.filter(x=>['invalid','protected','clearReview'].includes(x.state)).length}</p><div className="score-table-scroll"><table><thead><tr><th>รหัส</th><th>แถว</th><th>เว็บ</th><th>ชีต</th><th>ผลตรวจ</th></tr></thead><tbody>{twoWay.map(x=><tr key={x.studentId}><td>{x.studentId}</td><td>{x.row}</td><td>{x.webScore??'—'}</td><td>{typeof x.sheetScore==='number'||typeof x.sheetScore==='string'?String(x.sheetScore)||'—':'—'}</td><td>{({same:'ตรงกัน',toWeb:'เสนอเข้าเว็บ',toSheet:'เสนอไปชีต',conflict:'รอครูเลือก',protected:'ป้องกันสูตร',invalid:'ข้อมูลไม่ถูกต้อง',clearReview:'ตรวจสอบช่องว่าง'})[x.state]}</td></tr>)}</tbody></table></div><small>คะแนน 0 ไม่ใช่ช่องว่าง · คะแนนต่างกันไม่ถูกเขียนทับ · รุ่นนี้ยังไม่บันทึก baseline หรือเขียนข้อมูลจริง</small></>}
+ {twoWay&&<><h3>ผลตรวจซิงก์สองทาง · ไม่มีการเขียนคะแนน</h3>
+ <p>ตรงกัน {twoWay.filter(x=>x.state==='same').length} · เข้าเว็บ {twoWay.filter(x=>x.state==='toWeb').length} · ไปชีต {twoWay.filter(x=>x.state==='toSheet').length} · ขัดแย้ง {conflicts.length} · ป้องกัน/ตรวจสอบ {twoWay.filter(x=>['invalid','protected','clearReview'].includes(x.state)).length}</p>
+ <div className="filters"><label>กรองผลเปรียบเทียบ<select value={reviewFilter} onChange={e=>setReviewFilter(e.target.value as typeof reviewFilter)}><option value="all">ทั้งหมด</option><option value="changes">เสนอเปลี่ยนคะแนน</option><option value="conflict">คะแนนขัดแย้ง</option><option value="blocked">ป้องกัน / ตรวจสอบ</option><option value="same">คะแนนตรงกัน</option></select></label><small>แสดง {visibleTwoWay.length}/{twoWay.length} คน · เลือกแล้ว {resolved}/{conflicts.length} รายการขัดแย้ง</small></div>
+ <div className="score-table-scroll"><table><thead><tr><th>รหัส</th><th>แถว</th><th>เว็บ</th><th>ชีต</th><th>ผลตรวจ</th><th>เลือกคะแนน (ฉบับร่าง)</th></tr></thead><tbody>{visibleTwoWay.map(x=><tr key={x.studentId}><td>{x.studentId}</td><td>{x.row}</td><td>{x.webScore??'—'}</td><td>{typeof x.sheetScore==='number'||typeof x.sheetScore==='string'?String(x.sheetScore)||'—':'—'}</td><td>{({same:'ตรงกัน',toWeb:'เสนอเข้าเว็บ',toSheet:'เสนอไปชีต',conflict:'รอครูเลือก',protected:'ป้องกันสูตร',invalid:'ข้อมูลไม่ถูกต้อง',clearReview:'ตรวจสอบช่องว่าง'})[x.state]}</td><td>{x.state==='conflict'?<select aria-label={'เลือกคะแนนสำหรับ '+x.studentId} value={conflictChoices[x.studentId]??''} onChange={e=>{const choice=e.target.value;setConflictChoices(old=>{const next={...old};if(choice==='web'||choice==='sheet')next[x.studentId]=choice;else delete next[x.studentId];return next})}}><option value="">ยังไม่เลือก</option><option value="web">ใช้คะแนนเว็บ ({x.webScore??'—'})</option><option value="sheet">ใช้คะแนนชีต ({typeof x.sheetScore==='number'?x.sheetScore:'—'})</option></select>:'—'}</td></tr>)}</tbody></table></div>
+ {visibleTwoWay.length===0&&<p>ไม่พบรายการในตัวกรองนี้</p>}
+ <small>คะแนน 0 ไม่ใช่ช่องว่าง · คะแนนต่างกันไม่ถูกเขียนทับ · การเลือกคะแนนเป็นฉบับร่างชั่วคราวในหน้านี้เท่านั้น จะล้างเมื่อเปรียบเทียบใหม่ · รุ่นนี้ยังไม่บันทึก baseline หรือเขียนข้อมูลจริง</small></>}
+
  {plan&&<><p>เสนอเปลี่ยน {plan.filter(x=>x.state==='reviewImport'||x.state==='reviewExport').length} · คะแนนต่าง {plan.filter(x=>x.state==='conflict').length} · ไม่ถูกต้อง {plan.filter(x=>x.state==='invalid').length} · ตรงกัน {plan.filter(x=>x.state==='same').length}</p><div className="score-table-scroll"><table><thead><tr><th>รหัส</th><th>แถว</th><th>เว็บ</th><th>ชีต</th><th>ผลตรวจ</th></tr></thead><tbody>{plan.map(x=><tr key={x.studentId}><td>{x.studentId}</td><td>{x.row}</td><td>{x.webScore??'—'}</td><td>{typeof x.sheetScore==='number'||typeof x.sheetScore==='string'?String(x.sheetScore)||'—':'—'}</td><td>{stateLabel[x.state]}</td></tr>)}</tbody></table></div><small>ตัวอย่างเท่านั้น ไม่สามารถยืนยันเขียนคะแนนได้ในรุ่นนี้ · ใช้ไฟล์ล่าสุดและโหลดรายงานเว็บใหม่ก่อนเปรียบเทียบ</small></>}
  </details>
 }
