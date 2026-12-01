@@ -136,7 +136,7 @@ test('verified session and assigned teacher scope gate every wallet operation in
 
 test('synthetic profile persists owned slots and rejects stale revision, cross-student and client writes',async()=>{
  const project='demo-gf-wallet-'+randomUUID().slice(0,8),sid='demo-1',uid='profile-student',teacher='profile-teacher';
- const m=/^(127\\.0\\.0\\.1|localhost):(\\d{1,5})$/.exec(process.env.FIRESTORE_EMULATOR_HOST||'');
+ const m=/^(127\.0\.0\.1|localhost):(\d{1,5})$/.exec(process.env.FIRESTORE_EMULATOR_HOST||'');
  assert.ok(m&&Number(m[2])>=1&&Number(m[2])<=65535);
  const env=await initializeTestEnvironment({projectId:project,firestore:{host:m[1],port:Number(m[2]),rules:"rules_version = '2'; service cloud.firestore { match /databases/{database}/documents { match /{path=**} { allow read, write: if false; } } }"}});
  let conn;
