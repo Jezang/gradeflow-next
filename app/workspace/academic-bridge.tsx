@@ -3,6 +3,7 @@ import {useLayoutEffect,useRef,useState} from 'react';
 import {academicPreview,ACADEMIC_HEADERS,sgsClipboardPlan,SGS_COPY_FIELDS,sgsMockRows,sgsMockFill,SGS_MOCK_KEYS,sgsNumberedSlotPlan,sgsStandardPlan,sgsScoreSnapshot,sgsReferenceFile,readSgsReferenceFile,sgsDeltaPlan,type SgsStandardStage,type SgsSlotRow,type SgsMockKey,type AcademicScope,type AcademicRow} from '../../lib/academic-bridge';
 import {scoreExportXlsx} from '../../lib/score-export-xlsx';
 import AssessmentReview from './assessment-review';
+import {assessmentRosterKey} from '../../lib/assessment-review';
 import type {RoundingPolicy} from '../../lib/score-rounding';
 type Props={scope:AcademicScope;rows:AcademicRow[];bonusEnabled:boolean;bonuses:Record<string,{mid:string;final:string}>;policy:RoundingPolicy;criteria:string};
 export default function AcademicBridge(props:Props){
@@ -18,14 +19,14 @@ export default function AcademicBridge(props:Props){
   <div className="academic-bridge-nav" role="group" aria-label="เลือกเครื่องมือวิชาการ">
    {([{id:'scores',label:'คะแนนและ SGS'},{id:'assessment',label:'ผลประเมิน ปพ.5'},{id:'rehearsal',label:'ห้องทดลอง'}] as const).map(item=><button key={item.id} type="button" aria-pressed={view===item.id} onClick={()=>setView(item.id)}>{item.label}</button>)}
   </div>
-  <p className="academic-note">สลับเมนูได้โดยไม่ปิดฉบับร่างในหน้านี้ · ก่อนเปลี่ยนรายวิชาหรือโหลดคะแนนใหม่ ให้บันทึกผลประเมินก่อน</p>
+  <p className="academic-note">สลับเมนูและอัปเดตคะแนนโดยคงฉบับร่างเมื่อรายชื่อเดิม · บันทึกก่อนเปลี่ยนห้อง รายชื่อ หรือออกจากหน้านี้</p>
   <div className="academic-view" hidden={view!=='scores'}>
    <Review key={snapshot.version} scope={props.scope} data={data}/>
    <SgsStandardClipboard key={'standard-'+snapshot.version} scope={props.scope} data={data}/>
    <details className="panel"><summary>ตัวเลือก SGS ขั้นสูง · คัดลอกรายช่อง</summary><SgsClipboard key={'sgs-'+snapshot.version} scope={props.scope} data={data}/></details>
   </div>
   <div className="academic-view" hidden={view!=='assessment'}>
-   <AssessmentReview key={'assessment-'+snapshot.version} scope={props.scope} data={data}/>
+   <AssessmentReview key={assessmentRosterKey(props.scope,data)} scope={props.scope} data={data}/>
   </div>
   <div className="academic-view" hidden={view!=='rehearsal'}>
    <p>ข้อมูลสมมติเท่านั้น · ไม่เชื่อมระบบ SGS จริง</p>
