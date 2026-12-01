@@ -8,7 +8,7 @@ import {claimDailyDemo} from '../../lib/sakura-quests';
 import {GARDEN_ITEMS,buyGardenItem,equipGarden} from '../../lib/sakura-garden';
 import {AVATAR_CHOICES,DEFAULT_AVATAR,type AvatarConfig} from '../../lib/avatar-studio';
 import {SHOP_ITEMS,DEMO_MISSIONS,newWorld,worldLevel,buyDemoItem,claimDemoMission,canEquip,equipDemo,type AvatarField} from '../../lib/student-world-demo';
-const labels:Record<string,string>={animal:'ตัวละคร',hat:'หมวก',outfit:'ชุด',accessory:'เครื่องประดับ',background:'ฉากหลัง',frame:'กรอบ',pet:'สัตว์เลี้ยง',cat:'แมว',rabbit:'กระต่าย',bear:'หมี',panda:'แพนด้า',none:'ไม่ใส่',flower:'ซากุระ',wizard:'นักเวท',crown:'มงกุฎ',beret:'เบเรต์',mint:'มิ้นต์',rose:'ชมพู',lavender:'ลาเวนเดอร์',star:'ดาว',book:'หนังสือ',wand:'ไม้กายสิทธิ์',sakura:'สวนซากุระ',forest:'ป่ามัทฉะ',magic:'Magic Academy',gold:'ทอง',moon:'พระจันทร์',cloud:'เมฆ',slime:'สไลม์'};
+const labels:Record<string,string>={animal:'ตัวละคร',hat:'หมวก',outfit:'ชุด',accessory:'เครื่องประดับ',background:'ฉากหลัง',frame:'กรอบ',pet:'สัตว์เลี้ยง',cat:'แมว',rabbit:'กระต่าย',bear:'หมี',panda:'แพนด้า',none:'ไม่ใส่',flower:'ซากุระ',wizard:'นักเวท',uniform:'ชุดนักเรียน',hoodie:'เสื้อฮู้ด',royal:'ชุดราชวงศ์',crown:'มงกุฎ',beret:'เบเรต์',mint:'มิ้นต์',rose:'ชมพู',lavender:'ลาเวนเดอร์',star:'ดาว',book:'หนังสือ',wand:'ไม้กายสิทธิ์',sakura:'สวนซากุระ',forest:'ป่ามัทฉะ',magic:'Magic Academy',gold:'ทอง',moon:'พระจันทร์',cloud:'เมฆ',slime:'สไลม์'};
 const label=(v:string)=>labels[v]??v;
 export default function StudentWorldDemo(){
  const [state,setState]=useState(newWorld),[tab,setTab]=useState<'mission'|'shop'|'inventory'|'garden'|'passport'|'share'|'quest'|'yearbook'>('mission'),[filter,setFilter]=useState('all'),[message,setMessage]=useState('');
