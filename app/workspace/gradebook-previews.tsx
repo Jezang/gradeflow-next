@@ -2,6 +2,8 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {firebaseServices} from '../../lib/firebase';
+import {loadWorkCategory,saveWorkCategory} from '../../lib/assignment-memory-firestore';
+import {restoreWorkCategories,changedWorkCategories,validateWorkCategory,type WorkCategory} from '../../lib/assignment-memory';
 import {loadGradingProfile,saveGradingProfile} from '../../lib/grading-profile-firestore';
 import {gradingProfileToStored} from '../../lib/grading-profile';
 import {loadBonus,saveBonus} from '../../lib/bonus-firestore';
@@ -148,6 +150,49 @@ export function WeightedGradePreview({ students, works, scope }: {
   catch(e){if(generation===bonusGeneration.current)setProfileMessage(e instanceof Error?e.message:'บันทึกเกณฑ์ไม่ได้')}
   finally{profileLock.current=false;if(generation===bonusGeneration.current)setProfileBusy(false)}
  }
+ const persistentMemory=persistentProfile;
+ const workIds=works.map(w=>w.id);
+ const workSignature=JSON.stringify([...workIds].sort());
+ const [memory,setMemory]=useState<{course:string;signature:string;actor:string;revisions:Record<string,number>;saved:Record<string,WorkCategory>}|null>(null),[memoryBusy,setMemoryBusy]=useState(false),[memoryMessage,setMemoryMessage]=useState('');
+ const memoryLock=useRef(false),memoryGeneration=useRef(0);
+ useLayoutEffect(()=>()=>{memoryGeneration.current++},[scope?.course,workSignature]);
+ const readyMemory=memory&&memory.course===scope?.course&&memory.signature===workSignature?memory:null;
+ let dirtyMemory:string[]=[];
+ if(standard&&readyMemory){try{dirtyMemory=changedWorkCategories(workIds,assignments,readyMemory.saved)}catch{}}
+ async function loadMemory(){
+  if(!scope||!persistentMemory||!standard||memoryLock.current||profileBusy||bonusBusy)return;
+  if(!window.confirm('โหลดหมวดงานที่บันทึกไว้และแทนที่การจัดหมวดฉบับร่าง? งานใหม่จะยังไม่ถูกจัดหมวด'))return;
+  const {db,auth}=firebaseServices(),actor=auth.currentUser?.uid;if(!actor){setMemoryMessage('กรุณาเข้าสู่ระบบใหม่');return}
+  memoryLock.current=true;setMemoryBusy(true);const generation=memoryGeneration.current;
+  try{
+   restoreWorkCategories(workIds,{});
+   const saved:Record<string,WorkCategory>={},revisions:Record<string,number>={};
+   for(let i=0;i<workIds.length;i+=12){
+    const ids=workIds.slice(i,i+12),results=await Promise.all(ids.map(id=>loadWorkCategory(db,scope.course,id)));
+    if(generation!==memoryGeneration.current||auth.currentUser?.uid!==actor)return;
+    ids.forEach((id,j)=>{Object.defineProperty(saved,id,{value:results[j].category,enumerable:true,writable:true,configurable:true});Object.defineProperty(revisions,id,{value:results[j].revision,enumerable:true,writable:true,configurable:true})});
+   }
+   const restored=restoreWorkCategories(workIds,saved);setAssignments(restored);setMemory({course:scope.course,signature:workSignature,actor,revisions,saved});setMemoryMessage('โหลดหมวด '+Object.keys(restored).length+'/'+workIds.length+' งาน · ตรวจงานที่ยังไม่จัดหมวด');
+  }catch(e){if(generation===memoryGeneration.current){setMemory(null);setMemoryMessage(e instanceof Error?e.message:'โหลดหมวดงานไม่ได้')}}
+  finally{memoryLock.current=false;if(generation===memoryGeneration.current)setMemoryBusy(false)}
+ }
+ async function saveMemory(){
+  if(!scope||!persistentMemory||!standard||!readyMemory||!dirtyMemory.length||memoryLock.current||profileBusy||bonusBusy)return;
+  if(!window.confirm('บันทึกหมวดที่เปลี่ยน '+dirtyMemory.length+' งาน? ไม่แก้คะแนนหรือตัวงาน'))return;
+  const {db,auth}=firebaseServices();if(auth.currentUser?.uid!==readyMemory.actor){setMemoryMessage('บัญชีเปลี่ยน กรุณาโหลดใหม่');return}
+  memoryLock.current=true;setMemoryBusy(true);const generation=memoryGeneration.current;
+  const revisions={...readyMemory.revisions},saved={...readyMemory.saved};let done=0;
+  try{
+   for(const id of dirtyMemory){
+    if(generation!==memoryGeneration.current||auth.currentUser?.uid!==readyMemory.actor)break;
+    const category=validateWorkCategory(Object.hasOwn(assignments,id)?assignments[id]:null);
+    const result=await saveWorkCategory(db,scope.course,id,readyMemory.actor,revisions[id],category);
+    Object.defineProperty(revisions,id,{value:result.revision,enumerable:true,writable:true,configurable:true});Object.defineProperty(saved,id,{value:category,enumerable:true,writable:true,configurable:true});done++;
+   }
+   if(generation===memoryGeneration.current)setMemoryMessage('บันทึกหมวดงาน '+done+'/'+dirtyMemory.length+' งาน');
+  }catch(e){if(generation===memoryGeneration.current)setMemoryMessage('บันทึกได้ '+done+'/'+dirtyMemory.length+' งาน · หยุดเมื่อพบข้อผิดพลาด: '+(e instanceof Error?e.message:'ตรวจสอบสิทธิ์'))}
+  finally{memoryLock.current=false;if(generation===memoryGeneration.current){setMemory({...readyMemory,revisions,saved});setMemoryBusy(false)}}
+ }
  const display=(n:number|null|undefined)=>n==null?'—':n.toLocaleString('th-TH',{maximumFractionDigits:6});
  function setBonus(id:string,part:'mid'|'final',value:string){setBonuses(old=>({...old,[id]:{...(Object.hasOwn(old,id)?old[id]:{mid:'',final:''}),[part]:value}}))}
  const criteria = parseCriteria(draft);
@@ -162,8 +207,8 @@ export function WeightedGradePreview({ students, works, scope }: {
   <h3>Smart Criteria · ตัวอย่างเกรดถ่วงน้ำหนัก</h3>
   <p>ปรับหมวด น้ำหนัก และเกณฑ์สำหรับรายวิชานี้ · ฉบับร่าง ยังไม่บันทึกหรือเผยแพร่ให้นักเรียน และไม่เปลี่ยนคะแนนจริง</p>
   <p>แม่แบบหลัก 30 / 20 / 30 / 20 รวม 100 คะแนน · เลือกหมวดของงานแต่ละรายการก่อนคำนวณ ไม่ย้ายงานหรือเปลี่ยนคะแนนเดิม</p>
-  {persistentProfile&&<section className="panel"><h4>Smart Grading Profile · ฉบับร่าง 30–20–30–20</h4><div className="filters"><button type="button" disabled={profileBusy||bonusBusy} onClick={()=>void loadProfile()}>โหลดเกณฑ์ประจำวิชา</button><button type="button" disabled={profileBusy||bonusBusy||!standard||profileState?.course!==scope?.course||!profileState} onClick={()=>void saveProfile()}>บันทึกเกณฑ์ประจำวิชา</button></div><p>เก็บเกณฑ์ตัดเกรด การปัด และตัวเลือกคะแนนเสริม · ยังไม่เก็บการจัดหมวดรายงาน · ไม่ประกาศเกรด</p><p role="status">{profileMessage}</p></section>}
-  <fieldset disabled={profileBusy} style={{border:0,padding:0,minWidth:0}}>
+  {persistentProfile&&<section className="panel"><h4>Smart Grading Profile · ฉบับร่าง 30–20–30–20</h4><div className="filters"><button type="button" disabled={profileBusy||bonusBusy||memoryBusy} onClick={()=>void loadProfile()}>โหลดเกณฑ์ประจำวิชา</button><button type="button" disabled={profileBusy||bonusBusy||memoryBusy||!standard||profileState?.course!==scope?.course||!profileState} onClick={()=>void saveProfile()}>บันทึกเกณฑ์ประจำวิชา</button></div><p>เก็บเกณฑ์ตัดเกรด การปัด และตัวเลือกคะแนนเสริม · การจัดหมวดงานบันทึกแยกใน Smart Assignment Memory · ไม่ประกาศเกรด</p><p role="status">{profileMessage}</p></section>}
+  <fieldset disabled={profileBusy||memoryBusy} style={{border:0,padding:0,minWidth:0}}>
   <button type="button" onClick={()=>{if(window.confirm('คืนค่าแม่แบบ 30/20/30/20 และล้างการจัดหมวดฉบับร่าง?')){setCategories(standardCourseCategories());setAssignments({})}}}>ใช้แม่แบบ 30/20/30/20</button>
   {!works.length ? <p>ยังไม่มีงานที่เปิดใช้งาน</p> : <>
    {categories.map((category, index) => <div className="filters" key={index}>
@@ -176,6 +221,7 @@ export function WeightedGradePreview({ students, works, scope }: {
    </div>)}
    <button type="button" disabled={categories.length >= 10}
     onClick={() => setCategories(previous => [...previous, { name: '', weight: '0' }])}>เพิ่มหมวด</button>
+   {persistentMemory&&<section className="panel"><h4>Smart Assignment Memory</h4><div className="filters"><button type="button" disabled={!standard||bonusBusy} onClick={()=>void loadMemory()}>โหลดหมวดงานเดิม</button><button type="button" disabled={!standard||!readyMemory||!dirtyMemory.length||bonusBusy} onClick={()=>void saveMemory()}>บันทึกหมวดงาน {dirtyMemory.length} งาน</button></div><p>{readyMemory?'เปลี่ยนหมวดที่ยังไม่บันทึก '+dirtyMemory.length+' งาน':'โหลดหมวดงานก่อนบันทึก · ถ้ารายการงานเปลี่ยนให้โหลดใหม่'} · งานที่ยังไม่จัดหมวด {works.filter(w=>!Object.hasOwn(assignments,w.id)).length} งาน</p><p role="status">{memoryMessage}</p></section>}
    {works.map(work => <label key={work.id}>หมวดของ {work.title} ({work.maxScore} คะแนน)
     <select value={assignments[work.id] ?? ''} onChange={event=>{
      const value=event.target.value;
