@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import {randomUUID} from 'node:crypto';
 import {initializeTestEnvironment,assertFails} from '@firebase/rules-unit-testing';
 import {doc,getDoc,setDoc} from 'firebase/firestore';
-import {openWalletEmulator,applyWalletDemo,sampleQr,requestWalletScore,reviewWalletScore} from '../scripts/sakura-wallet-emulator.mjs';
+import {openWalletEmulator,applyWalletDemo,sampleQr,requestWalletScore,reviewWalletScore,authorizedWalletOperation} from '../scripts/sakura-wallet-emulator.mjs';
 test('wallet emulator persists atomic credits and debits, rejects replays and denies client access',async()=>{
  const project='demo-gf-wallet-'+randomUUID().slice(0,8);
  const host=process.env.FIRESTORE_EMULATOR_HOST||'';
@@ -83,4 +83,53 @@ test('score reservations and teacher review are atomic, replay-safe and separate
   assert.equal((await second.get()).data().balance,3);
   assert.deepEqual((await second.get()).data().approved,{before:0,after:0});
  }finally{await connection.close();await env.cleanup()}
+});
+
+test('verified session and assigned teacher scope gate every wallet operation including replay',async()=>{
+ const project='demo-gf-wallet-'+randomUUID().slice(0,8),connection=openWalletEmulator(project),db=connection.db;
+ const sid='demo-1',uid='fixture-student',tid='fixture-teacher',course='teachingAssignments/demo-wallet-course';
+ const token={uid,firebase:{sign_in_provider:'custom'},gradeflowStudentSession:'v1',auth_time:100};
+ const identities={student:token,old:{...token,auth_time:1},stale:{...token,gradeflowStudentSession:'v0'},google:{...token,firebase:{sign_in_provider:'google.com'}},teacher:{uid:tid,email_verified:true},other:{uid:'other-teacher',email_verified:true}};
+ const calls=[];
+ const verifier={async verifyIdToken(t,revoked){calls.push(revoked);if(!identities[t])throw Error('Invalid or revoked token');return identities[t]}};
+ const act=(t,s,a)=>authorizedWalletOperation(db,verifier,t,s,a);
+ const qr={kind:'attendance',token:sampleQr,at:1000},request={kind:'request',id:'request-auth-1',category:'before',points:1},review={kind:'review',id:request.id,decision:'approved',reason:'Reviewed'};
+ try{
+  const batch=db.batch();
+  for(const [path,data] of [
+   ['portalConfig/student',{enabled:true}],
+   [course,{teacherUid:tid,active:true}],
+   [course+'/roster/'+sid,{studentId:sid,active:true}],
+   ['students/'+sid,{active:true}],
+   ['studentPortalBindings/'+uid,{uid,studentId:sid,active:true,credentialVersion:'v1',minAuthTime:50}],
+   ['studentPortalOwners/'+sid,{uid,studentId:sid}],
+   ['profiles/'+tid,{role:'teacher',active:true}],
+   ['profiles/other-teacher',{role:'teacher',active:true}]
+  ])batch.set(db.doc(path),data);
+  await batch.commit();
+  for(const t of ['revoked','old','stale','google','teacher'])await assert.rejects(act(t,sid,qr));
+  await assert.rejects(act('student','demo-2',qr));
+  await act('student',sid,qr);
+  await act('student',sid,request);
+  await assert.rejects(act('student',sid,review));
+  await assert.rejects(act('other',sid,review));
+  await db.doc('profiles/'+tid).update({active:false});
+  await assert.rejects(act('teacher',sid,review));
+  await db.doc('profiles/'+tid).update({active:true});
+  await act('teacher',sid,review);
+  const wallet=db.doc('sakuraWalletRehearsal/'+sid);
+  assert.equal((await wallet.get()).data().balance,0);
+  assert.equal((await wallet.collection('requests').doc(request.id).get()).data().reviewer,tid);
+  assert.equal((await wallet.collection('events').get()).docs.filter(d=>d.get('actor')===uid).length,2);
+  await db.doc('portalConfig/student').update({enabled:false});
+  await assert.rejects(act('teacher',sid,review));
+  await assert.rejects(act('student',sid,qr));
+  await db.doc('portalConfig/student').update({enabled:true});
+  await db.doc('studentPortalBindings/'+uid).update({active:false});
+  await assert.rejects(act('student',sid,qr));
+  await db.doc(course+'/roster/'+sid).update({active:false});
+  await assert.rejects(act('teacher',sid,review));
+  assert.ok(calls.length>0&&calls.every(v=>v===true));
+  assert.equal((await wallet.collection('events').get()).size,3);
+ }finally{await connection.close()}
 });
