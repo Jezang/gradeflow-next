@@ -96,7 +96,7 @@ export async function authorizedWalletOperation(db,verifier,token,student,action
  if(typeof token!=='string'||!token||token.length>8192||!action||typeof action!=='object')throw Error('Invalid request');
  const identity=await verifier.verifyIdToken(token,true);
  if(!safeUid(identity?.uid))throw Error('Invalid identity');
- const uid=identity.uid,review=action.kind==='review'||action.kind==='life-gift-control';
+ const uid=identity.uid,review=['review','life-gift-control','village-control'].includes(action.kind);
  const authorize=async tx=>{
   const course=db.doc('teachingAssignments/'+COURSE);
   const [gate,assignment,roster,record]=await tx.getAll(db.doc('portalConfig/student'),course,course.collection('roster').doc(student),db.doc('students/'+student));
@@ -111,6 +111,7 @@ export async function authorizedWalletOperation(db,verifier,token,student,action
   }
   return uid;
  };
+ if(['village-control','village-read','village-visit','village-heart'].includes(action.kind))return villageOperation(db,student,action,authorize);
  if(['life-read','life-home','life-garden','life-sharing'].includes(action.kind))return lifeOperation(db,student,action,authorize);
  if(['profile-read','profile-animal','profile-equip','profile-reset'].includes(action.kind))return profileOperation(db,student,action,authorize);
  if(action.kind==='life-gift-control'||action.kind==='life-gift-claim')return lifeGiftOperation(db,student,action,authorize);
@@ -218,5 +219,44 @@ async function lifeGiftOperation(db,student,action,authorize){
   const next={...current,owned:[...current.owned,item]};
   tx.set(wallet,next);tx.create(event,{kind:'furniture-gift',delta:0,item,student,actor,operation,at:FieldValue.serverTimestamp()});
   return {balance:next.balance,replayed:false};
+ });
+}
+
+// One fixed synthetic classroom. No listing of private homes, names, balances or scores.
+const FESTIVALS=['sakura','christmas','halloween','magic'];
+function villagePolicy(snapshot){
+ const raw=snapshot.exists?snapshot.data():{revision:0,festival:null,visitsEnabled:true};
+ if(!Number.isSafeInteger(raw.revision)||raw.revision<0||typeof raw.visitsEnabled!=='boolean'||(raw.festival!==null&&!FESTIVALS.includes(raw.festival)))throw Error('Invalid village policy');
+ return {revision:raw.revision,festival:raw.festival,visitsEnabled:raw.visitsEnabled};
+}
+async function villageOperation(db,student,action,authorize){
+ guardWallet(db,student);
+ const peerAction=action.kind==='village-visit'||action.kind==='village-heart';
+ if(peerAction){guardWallet(db,action.owner);if(action.owner===student)throw Error('Self visit denied')}
+ const policy=db.doc('sakuraVillageRehearsal/'+COURSE),course=db.doc('teachingAssignments/'+COURSE);
+ return db.runTransaction(async tx=>{
+  const actor=await authorize(tx),current=villagePolicy(await tx.get(policy));
+  if(action.kind==='village-control'){
+   if(!Number.isSafeInteger(action.revision)||action.revision!==current.revision||typeof action.visitsEnabled!=='boolean'||(action.festival!==null&&!FESTIVALS.includes(action.festival)))throw Error('Invalid or stale village policy');
+   if(action.festival===current.festival&&action.visitsEnabled===current.visitsEnabled)return current;
+   const next={revision:current.revision+1,festival:action.festival,visitsEnabled:action.visitsEnabled};
+   if(!Number.isSafeInteger(next.revision))throw Error('Village revision limit');
+   tx.set(policy,{...next,updatedBy:actor,updatedAt:FieldValue.serverTimestamp()});return next;
+  }
+  if(action.kind==='village-read')return current;
+  if(!current.visitsEnabled)throw Error('Village visits closed');
+  const owner=action.owner;
+  const heart=policy.collection('hearts').doc(student+'_'+owner);
+  const [roster,record,life,wallet,existingHeart]=await tx.getAll(course.collection('roster').doc(owner),db.doc('students/'+owner),db.doc('sakuraLifeRehearsal/'+owner),db.doc('sakuraWalletRehearsal/'+owner),heart);
+  if(roster.get('active')!==true||roster.get('studentId')!==owner||record.get('active')!==true||!life.exists||life.get('shared')!==true)throw Error('Home unavailable');
+  const view=lifeView(life,owner,storedWallet(wallet).owned);
+  if(existingHeart.exists&&(existingHeart.get('from')!==student||existingHeart.get('to')!==owner))throw Error('Invalid heart record');
+  if(action.kind==='village-heart'){
+   if(existingHeart.exists)return {hearted:true,replayed:true};
+   tx.create(heart,{from:student,to:owner,actor,at:FieldValue.serverTimestamp()});
+   return {hearted:true,replayed:false};
+  }
+  const {shape,theme,slots,pet}=view.home;
+  return {home:{shape,theme,slots,pet},hearted:existingHeart.exists};
  });
 }
