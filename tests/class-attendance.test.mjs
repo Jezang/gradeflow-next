@@ -66,3 +66,33 @@ test('rejection preserves wallet and stale requests require re-review after poli
  assert.throws(()=>updateMeritPolicy(rejected,{rate:0,cap:2,before:2,after:2},TEACHER));
  assert.throws(()=>updateMeritPolicy(rejected,rejected.policy,'demo-2'));
 });
+
+import {costumeSummary,purchaseCostume,equipCostume,resetCostume} from '../lib/merit-approval-rehearsal.ts';
+test('costumes share score wallet, respect pending reservations, and equip only owned items',()=>{
+ const empty=newMeritState(),pending=requestMerit(empty,'demo-1','before',2);
+ assert.equal(costumeSummary(pending,'demo-1').available,2);
+ assert.throws(()=>purchaseCostume(pending,'demo-1','magic-academy'));
+ assert.throws(()=>equipCostume(empty,'demo-1','sakura-frame'));
+ const bought=purchaseCostume(pending,'demo-1','sakura-frame');
+ assert.equal(walletSummary(bought,'demo-1').balance,10);
+ assert.throws(()=>purchaseCostume(bought,'demo-1','sakura-frame'));
+ const done=decideMerit(bought,'demo-request-1','approved','OK',TEACHER);
+ assert.equal(walletSummary(done,'demo-1').balance,0);
+ const worn=equipCostume(done,'demo-1','sakura-frame');
+ assert.equal(costumeSummary(worn,'demo-1').config.frame,'rose');
+ assert.equal(costumeSummary(worn,'demo-2').config.frame,'none');
+ assert.equal(costumeSummary(resetCostume(worn,'demo-1'),'demo-1').config.frame,'none');
+ assert.equal(costumeSummary(resetCostume(worn,'demo-1'),'demo-1').owned.length,1);
+ assert.equal(walletSummary(empty,'demo-1').balance,12);
+});
+test('costume purchase reduces score eligibility and rejected request releases reserved petals',()=>{
+ const bought=purchaseCostume(newMeritState(),'demo-1','magic-academy');
+ assert.equal(costumeSummary(bought,'demo-1').available,4);
+ assert.throws(()=>requestMerit(bought,'demo-1','before',1));
+ const pending=requestMerit(newMeritState(),'demo-2','after',1);
+ assert.equal(costumeSummary(pending,'demo-2').available,2);
+ const rejected=decideMerit(pending,'demo-request-1','rejected','OK',TEACHER);
+ assert.equal(costumeSummary(rejected,'demo-2').available,7);
+ assert.throws(()=>purchaseCostume(rejected,'demo-2','unknown'));
+ assert.throws(()=>purchaseCostume(rejected,'unknown','star-buddy'));
+});
