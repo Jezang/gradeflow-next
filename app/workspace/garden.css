@@ -276,15 +276,14 @@
  .teacher-hub.night .champions-panel .rank .score{color:var(--sakura-accent)}
  .teacher-hub .sakura-score-table th,.teacher-hub .sakura-score-table td{overflow-wrap:anywhere}
  @media(max-width:550px){
-  .teacher-hub .sakura-scanner .sakura-score-table{min-width:0;table-layout:fixed;font-size:13px}
-  .teacher-hub .sakura-scanner .sakura-score-table th:first-child{width:35%}
-  .teacher-hub .sakura-scanner .sakura-score-table th:nth-child(2){width:33%}
-  .teacher-hub .sakura-scanner .sakura-score-table th:nth-child(3){width:32%}
-  .teacher-hub .sakura-scanner .sakura-score-table th,.teacher-hub .sakura-scanner .sakura-score-table td{padding:9px 5px}
-  .teacher-hub .sakura-scanner .score-inline-edit{min-width:0}
-  .teacher-hub .sakura-scanner .score-inline-edit input,.teacher-hub .sakura-scanner .score-inline-edit button{min-width:0;width:100%;padding:8px 4px;font-size:13px}
-  .teacher-hub .sakura-scanner .score-row-actions{display:grid;grid-template-columns:minmax(0,1fr)}
-  .teacher-hub .sakura-scanner .score-row-actions button{width:100%;padding:7px 4px;font-size:12px;white-space:normal;overflow-wrap:anywhere}
+  /* Native table scrolls locally; do not allocate 100% to the first three of five columns. */
+  .teacher-hub .sakura-scanner .sakura-score-table{min-width:570px;table-layout:auto;font-size:14px}
+  .teacher-hub .sakura-scanner .sakura-score-table th,.teacher-hub .sakura-scanner .sakura-score-table td{padding:9px 8px;overflow-wrap:normal;word-break:normal}
+  .teacher-hub .sakura-scanner .sakura-score-table th{white-space:nowrap}
+  .teacher-hub .sakura-scanner .score-inline-edit{min-width:145px}
+  .teacher-hub .sakura-scanner .score-inline-edit input,.teacher-hub .sakura-scanner .score-inline-edit button{width:100%;padding:8px;font-size:16px}
+  .teacher-hub .sakura-scanner .score-row-actions{display:flex;flex-wrap:wrap;min-width:140px}
+  .teacher-hub .sakura-scanner .score-row-actions button{min-width:64px;min-height:44px;padding:8px;font-size:14px;white-space:nowrap;overflow-wrap:normal}
   .teacher-hub .demo-student{align-items:flex-start;flex-direction:column;gap:4px}
   .teacher-hub .demo-score-state{white-space:normal;padding:5px 6px;font-size:12px}
  }
@@ -587,4 +586,27 @@
   .teacher-hub .assessment-student-nav label{min-width:0}
   .teacher-hub .assessment-level-buttons>button{font-size:16px}
  }
+}
+
+/* Mobile score review: keep the page contained and the five-column table readable. */
+.score-mobile-hint{display:none}
+@media(max-width:600px){
+ .teacher-hub .sakura-scanner,.teacher-hub .sakura-scanner>.panel{min-width:0;max-width:100%}
+ .teacher-hub .sakura-scanner .score-search-filters{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;align-items:stretch}
+ .teacher-hub .sakura-scanner .score-search-filters label{min-width:0;width:100%;max-width:100%}
+ .teacher-hub .sakura-scanner .score-search-filters input,.teacher-hub .sakura-scanner .score-search-filters select{box-sizing:border-box;min-width:0;width:100%;max-width:100%;font-size:16px;min-height:44px}
+ .teacher-hub .sakura-scanner .score-table-scroll{min-width:0;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
+ .teacher-hub .sakura-scanner .current-score-table{min-width:650px;table-layout:auto}
+ .teacher-hub .sakura-scanner .current-score-table th:nth-child(1){min-width:48px}
+ .teacher-hub .sakura-scanner .current-score-table th:nth-child(2){min-width:156px}
+ .teacher-hub .sakura-scanner .current-score-table th:nth-child(3){min-width:84px}
+ .teacher-hub .sakura-scanner .current-score-table th:nth-child(4){min-width:106px}
+ .teacher-hub .sakura-scanner .current-score-table th:nth-child(5){min-width:145px}
+ .teacher-hub .sakura-scanner .current-score-table .checking-status{white-space:nowrap;overflow-wrap:normal;word-break:normal}
+ .teacher-hub .sakura-scanner .current-score-table caption{white-space:normal}
+ .teacher-hub .sakura-scanner .checking-layout button{min-height:44px;flex:1;white-space:normal}
+ .teacher-hub .sakura-scanner .checking-cards{grid-template-columns:minmax(0,1fr)}
+ .teacher-hub .sakura-scanner .checking-card{flex-direction:row;align-items:center;padding:10px}
+ .teacher-hub .sakura-scanner .checking-card .checking-mark{align-self:center;flex:none}
+ .teacher-hub .sakura-scanner .score-mobile-hint{display:block;font-size:12px;margin:4px 0}
 }
