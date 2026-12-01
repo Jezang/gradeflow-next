@@ -134,3 +134,21 @@ test('opt-in exam autosave restores selected answers after a same-tab reload',as
  await expect.poll(()=>page.evaluate(()=>JSON.parse(sessionStorage.getItem('gradeflow:synthetic-exam-lab:v1')).session.deadline)).toBe(deadline);
  await noPageOverflow(page);
 });
+
+test('mobile teacher exam monitor filters review cues and simulates progress without a live connection',async({page})=>{
+ await page.goto('/local/mobile-rehearsal');
+ await expect(page.locator('[data-mobile-ready="true"]')).toBeVisible();
+ await page.getByRole('button',{name:'ติดตามสอบทดลอง'}).click();
+ await expect(page.getByRole('heading',{name:'Exam Monitor',exact:true})).toBeVisible();
+ await expect(page.locator('.exam-monitor-card')).toHaveCount(5);
+ await page.getByLabel('กรองสถานะ',{exact:true}).selectOption('review');
+ await expect(page.locator('.exam-monitor-card')).toHaveCount(2);
+ await page.getByRole('button',{name:'ดูเหตุการณ์ นักเรียนจำลอง 2'}).click();
+ await expect(page.getByRole('region',{name:'เหตุการณ์ นักเรียนจำลอง 2'}).getByText(/กลับเข้าหน้าสอบ/)).toBeVisible();
+ await page.getByLabel('ค้นหาชื่อหรือเลขที่').fill('5');
+ await expect(page.locator('.exam-monitor-card')).toHaveCount(1);
+ await page.getByRole('button',{name:'เริ่มจำลองใหม่'}).click();
+ await page.getByRole('button',{name:'จำลองความคืบหน้า'}).click();
+ await expect(page.locator('.exam-monitor-card').filter({hasText:'เลขที่ 1 ·'})).toContainText('16/20');
+ await noPageOverflow(page);
+});
