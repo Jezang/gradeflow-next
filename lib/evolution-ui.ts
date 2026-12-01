@@ -9,7 +9,7 @@ export const THEMES=[
 export type ThemeId=typeof THEMES[number]['id'];
 export function readTheme(value:unknown):ThemeId{return THEMES.find(t=>t.id===value)?.id??'sakura'}
 export const NAV_GROUPS=[
- {id:'daily',label:'งานประจำ',views:['home','scanner','exam','teaching','ranking','tracking']},
+ {id:'daily',label:'งานประจำ',views:['home','scanner','exam','attendance','teaching','ranking','tracking']},
  {id:'school',label:'จัดการโรงเรียน',views:['records','requests','score-window','advisor','contact']},
  {id:'tools',label:'เครื่องมือและรายงาน',views:['reports','migration','backup','line']},
  {id:'preferences',label:'ตั้งค่าและข่าวสาร',views:['settings','about']},

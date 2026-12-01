@@ -219,3 +219,13 @@ test('group metadata updates are scoped, audited, nondecreasing and preserve sco
  await assertFails(updateDoc(ref(teacher),{...change,maxScore:19}));
  await assertFails(updateDoc(doc(teacher,'teachingAssignments',cid,'work','shared-bulk-id'),change));
 });
+
+test('class attendance is course/roster scoped, separate from grades, and corrections require audit',async()=>{
+ const cid='class-attendance-pilot',session='2026-12-01_3',teacher=db('teacher'),other=db('candidate'),admin=db('admin');
+ await env.withSecurityRulesDisabled(async c=>{const d=c.firestore();await setDoc(doc(d,'teachingAssignments',cid),{teacherUid:'teacher',roomId:'R1',subjectId:'ENG',termId:'T1',active:true});await setDoc(doc(d,'teachingAssignments',cid,'roster','S1'),{studentId:'S1',name:'Example only',active:true});});
+ const mark=(d,sid='S1',key=session)=>doc(d,'teachingAssignments',cid,'attendanceSessions',key,'marks',sid);
+ const data={studentId:'S1',status:'present',updatedBy:'teacher',updatedAt:serverTimestamp()};
+ await assertFails(setDoc(mark(other),{...data,updatedBy:'candidate'}));await assertFails(setDoc(mark(teacher,'unknown'),{...data,studentId:'unknown'}));await assertFails(setDoc(mark(teacher,'S1','invalid'),data));await assertFails(setDoc(mark(teacher),{...data,score:5}));await assertSucceeds(setDoc(mark(teacher),data));await assertFails(setDoc(mark(teacher),data));await assertFails(getDoc(mark(other)));await assertSucceeds(getDoc(mark(admin)));await assertFails(updateDoc(mark(teacher),{status:'late',updatedAt:serverTimestamp()}));
+ const batch=writeBatch(teacher);batch.set(doc(mark(teacher),'history','edit1'),{before:'present',after:'late',actor:'teacher',at:serverTimestamp()});batch.set(mark(teacher),{...data,status:'late',auditId:'edit1'});await assertSucceeds(batch.commit());await assertFails(deleteDoc(mark(teacher)));await assertSucceeds(setDoc(mark(teacher,'S1','2026-12-01_4'),data));
+ await assertSucceeds(updateDoc(doc(admin,'teachingAssignments',cid),{active:false}));await assertFails(setDoc(mark(teacher,'S1','2026-12-01_5'),data));
+});

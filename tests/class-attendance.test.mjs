@@ -1,0 +1,5 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {classSessionKey,attendanceSummary,attendanceMeritPreview,validAttendance} from '../lib/class-attendance.ts';
+test('date/period scope is deterministic and invalid dates fail',()=>{assert.equal(classSessionKey('2026-12-01','3'),'2026-12-01_3');for(const [d,p] of [['2026-02-30','1'],['2026-12-01','0'],['2026-12-01','13'],['2026-12-01','01']])assert.equal(classSessionKey(d,p),null)});
+test('unmarked is not absent and duplicate roster IDs are counted once',()=>{assert.deepEqual(attendanceSummary(['a','a','b','c','d'],new Map([['a','present'],['b','leave'],['c','late'],['out','absent']])),{present:1,late:1,leave:1,absent:0,unmarked:1});assert.equal(validAttendance('constructor'),false)});
+test('merit preview bounded; leave is not awarded by attendance rule',()=>{assert.equal(attendanceMeritPreview('present',5,2),5);assert.equal(attendanceMeritPreview('late',5,2),2);assert.equal(attendanceMeritPreview('leave',5,2),0);assert.equal(attendanceMeritPreview('late',2,5),null);assert.equal(attendanceMeritPreview('present',101,2),null)});
