@@ -1,0 +1,39 @@
+name: Hosted preview gate rehearsal
+on:
+  pull_request:
+    paths:
+      - 'app/staging/**'
+      - 'lib/staging-demo-gate.ts'
+      - 'lib/firebase-environment.ts'
+      - 'next.config.mjs'
+      - 'playwright.hosted-gate.config.mjs'
+      - 'tests/hosted-gate.spec.mjs'
+      - '.github/workflows/hosted-gate.yml'
+      - 'package*.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: hosted-gate-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  local-hosted-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [valid-preview, missing-config, production-mode, write-pilot]
+    env:
+      GF_HOSTED_GATE_SCENARIO: ${{ matrix.scenario }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - run: npm install --no-save --package-lock=false --no-audit --no-fund @playwright/test@1.56.1
+      - run: npx playwright install --with-deps chromium webkit
+      - run: npx playwright test --config=playwright.hosted-gate.config.mjs
