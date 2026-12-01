@@ -1,6 +1,6 @@
 import {collection,doc,getDocFromServer,runTransaction,serverTimestamp,type Firestore} from 'firebase/firestore';
-import {assessmentFromStored,assessmentWritePlan,type StoredAssessment} from './assessment-persistence';
-import {blankAssessment,type AssessmentDraft} from './assessment-review';
+import {assessmentFromStored,assessmentWritePlan,type StoredAssessment} from './assessment-persistence.ts';
+import {blankAssessment,type AssessmentDraft} from './assessment-review.ts';
 function checkId(id:string){if(typeof id!=='string'||!id||id.length>1500||id.includes('/')||id==='.'||id==='..')throw Error('รหัสภายในระบบไม่ถูกต้อง');}
 function reference(db:Firestore,cid:string,sid:string){checkId(cid);checkId(sid);return doc(db,'teachingAssignments',cid,'qualitativeAssessments',sid)}
 export async function loadAssessment(db:Firestore,cid:string,sid:string){
