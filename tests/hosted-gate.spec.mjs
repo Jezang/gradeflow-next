@@ -182,3 +182,33 @@ if(allowed){
   expect(blocked).toEqual([]);
  });
 }
+
+if(allowed){
+ test('hosted Sakura Life garden grows and collects flowers without duplicate rewards or cross-student state',async({page})=>{
+  const blocked=await forbidNetworkMutation(page);
+  await page.goto('/staging/merit-approval');
+  await page.getByRole('navigation',{name:'เมนู Sakura Studio'}).getByRole('button',{name:'บ้าน',exact:true}).click();
+  const life=page.getByRole('region',{name:'Sakura Life'});
+  await life.getByRole('button',{name:'สวนดอกไม้',exact:true}).click();
+  const garden=life.getByRole('region',{name:'สวนซากุระส่วนตัว'});
+  const first=garden.getByRole('article',{name:'แปลง 1',exact:true});
+  await garden.getByLabel('เลือกเมล็ดพันธุ์').selectOption('lavender');
+  await first.getByRole('button',{name:'ปลูกเมล็ด'}).click();
+  await expect(first.getByRole('button',{name:'เก็บดอกไม้'})).toBeDisabled();
+  for(let i=0;i<3;i++)await first.getByRole('button',{name:'รดน้ำ'}).click();
+  await expect(first.getByRole('progressbar')).toHaveAttribute('value','3');
+  await expect(first.getByRole('button',{name:'รดน้ำ'})).toBeDisabled();
+  await first.getByRole('button',{name:'เก็บดอกไม้'}).click();
+  await expect(garden.getByRole('heading',{name:'สมุดสะสมดอกไม้ 1/3'})).toBeVisible();
+  await first.getByRole('button',{name:'ปลูกเมล็ด'}).click();
+  for(let i=0;i<3;i++)await first.getByRole('button',{name:'รดน้ำ'}).click();
+  await first.getByRole('button',{name:'เก็บดอกไม้'}).click();
+  await expect(garden.getByRole('heading',{name:'สมุดสะสมดอกไม้ 1/3'})).toBeVisible();
+  await page.getByLabel('นักเรียน',{exact:true}).selectOption('demo-2');
+  await expect(garden.getByRole('heading',{name:'สมุดสะสมดอกไม้ 0/3'})).toBeVisible();
+  await page.getByLabel('นักเรียน',{exact:true}).selectOption('demo-1');
+  await expect(garden.getByRole('heading',{name:'สมุดสะสมดอกไม้ 1/3'})).toBeVisible();
+  await noOverflow(page);
+  expect(blocked).toEqual([]);
+ });
+}
