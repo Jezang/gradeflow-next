@@ -1,7 +1,7 @@
 // Local emulator rehearsal only. Never import from application routes.
 import {createHash} from 'node:crypto';
 import {initializeApp,deleteApp} from 'firebase-admin/app';
-import {getFirestore} from 'firebase-admin/firestore';
+import {getFirestore,FieldValue} from 'firebase-admin/firestore';
 import {DEMO_IDS,DEMO_QR_SESSION,checkIn,demoQr} from '../lib/qr-merit-rehearsal.ts';
 import {COSTUME_CATALOG,TEACHER} from '../lib/merit-approval-rehearsal.ts';
 export function openWalletEmulator(project){
@@ -41,7 +41,7 @@ export async function applyWalletDemo(db,actor,student,action){
   if(e.exists)return {balance:current.balance,replayed:true};
   if(current.balance+delta<current.reserved||item&&current.owned.includes(item))throw Error('Insufficient balance or duplicate ownership');
   const next={...current,balance:current.balance+delta,owned:item?[...current.owned,item]:current.owned};
-  tx.set(wallet,next);tx.create(event,{kind,delta,item,student,actor,operation:key});
+  tx.set(wallet,next);tx.create(event,{kind,delta,item,student,actor,operation:key,at:FieldValue.serverTimestamp()});
   return {balance:next.balance,replayed:false};
  });
 }
@@ -57,8 +57,8 @@ export async function requestWalletScore(db,actor,student,id,category,points){
   if(r.exists){const old=r.data();if(old.category!==category||old.points!==points)throw Error('Conflicting request replay');return {replayed:true,status:old.status}}
   if(current.pending!==null||current.balance-current.reserved<cost||current.approved.before+current.approved.after+points>2)throw Error('Insufficient balance or cap');
   tx.set(wallet,{...current,reserved:cost,pending:id});
-  tx.create(request,{student,category,points,cost,status:'pending',reviewer:null,reason:'',writeStatus:'not-written'});
-  tx.create(wallet.collection('events').doc('request-'+id),{kind:'request',student,actor,delta:0,reserved:cost,requestId:id});
+  tx.create(request,{student,category,points,cost,status:'pending',reviewer:null,reason:'',writeStatus:'not-written',createdAt:FieldValue.serverTimestamp()});
+  tx.create(wallet.collection('events').doc('request-'+id),{kind:'request',student,actor,delta:0,reserved:cost,requestId:id,at:FieldValue.serverTimestamp()});
   return {replayed:false,status:'pending'};
  });
 }
@@ -75,8 +75,8 @@ export async function reviewWalletScore(db,actor,student,id,decision,reason){
   const debit=decision==='approved'?old.cost:0;
   const approved={...current.approved,[old.category]:current.approved[old.category]+(decision==='approved'?old.points:0)};
   tx.set(wallet,{...current,balance:current.balance-debit,reserved:0,pending:null,approved});
-  tx.update(request,{status:decision,reason:note,reviewer:actor});
-  tx.create(wallet.collection('events').doc('review-'+id),{kind:'review',student,actor,delta:-debit,requestId:id,decision,reason:note,writeStatus:'not-written'});
+  tx.update(request,{status:decision,reason:note,reviewer:actor,reviewedAt:FieldValue.serverTimestamp()});
+  tx.create(wallet.collection('events').doc('review-'+id),{kind:'review',student,actor,delta:debit===0?0:-debit,requestId:id,decision,reason:note,writeStatus:'not-written',at:FieldValue.serverTimestamp()});
   return {replayed:false,status:decision};
  });
 }
