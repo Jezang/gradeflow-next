@@ -175,3 +175,21 @@ test('SGS delta emits only changed cells with exact field keys and previous valu
  const incomplete=academicPreview({...base,rows:[{...base.rows[0],percent:null,scores:scores.map((s,i)=>i===1?{...s,complete:false}:s)}]});
  assert.throws(()=>sgsDeltaPlan(base.scope,incomplete,'00001','mid',sgsScoreSnapshot(academicPreview(base))));
 });
+
+test('browser rehearsal requires no external permissions and supports selected cells safely',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const manifest=JSON.parse(await readFile(new URL('../extensions/sgs-rehearsal/manifest.json',import.meta.url),'utf8'));
+ assert.equal(manifest.manifest_version,3);assert.deepEqual(manifest.permissions,[]);assert.deepEqual(manifest.host_permissions,[]);assert.equal(manifest.content_scripts,undefined);assert.equal(manifest.background,undefined);
+ const {mockRows,demoPacket,parsePacket,rehearse}=await import('../extensions/sgs-rehearsal/core.mjs');
+ const packet=demoPacket(),raw=JSON.stringify(packet),rows=mockRows(),before=JSON.stringify(rows);
+ const keys=packet.cells.map(c=>c.id+'-'+c.field);
+ assert.equal(parsePacket(raw).length,3);
+ const one=rehearse(raw,rows,[keys[1]]);assert.equal(one.filled,1);assert.equal(one.rows[1].values.midExam,0);assert.equal(one.rows[0].values.beforeMid,null);
+ assert.equal(JSON.stringify(rows),before);
+ const all=rehearse(raw,one.rows,keys);assert.equal(all.filled,2);assert.equal(all.already,1);assert.equal(rehearse(raw,all.rows,keys).filled,0);
+ const conflict=mockRows();conflict[2].values.midExam=16;const snapshot=JSON.stringify(conflict);
+ assert.throws(()=>rehearse(raw,conflict,keys));assert.equal(JSON.stringify(conflict),snapshot);
+ assert.throws(()=>rehearse(raw,[rows[0],rows[0],rows[2]],keys));
+ assert.throws(()=>rehearse(raw,rows,[]));assert.throws(()=>rehearse(raw,rows,[keys[0],keys[0]]));
+ for(const invalid of [{...packet,scope:{...packet.scope,course:'real-course'}},{...packet,cells:[packet.cells[0],packet.cells[0]]},{...packet,cells:[{...packet.cells[0],next:31}]},{...packet,cells:[{...packet.cells[0],next:null}]},{...packet,cells:[{...packet.cells[0],field:'__proto__'}]},{...packet,cells:[{...packet.cells[0],id:'99999'}]}])assert.throws(()=>parsePacket(JSON.stringify(invalid)));
+});
