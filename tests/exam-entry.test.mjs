@@ -37,3 +37,18 @@ test('return notice records observed duration and deduplicates lifecycle events'
  assert.equal(s.lastReturn.count,2);assert.equal(s.lastReturn.durationMs,0);
  assert.equal(summarizeExamSignals(s).visibility,2);
 });
+
+import {validateExamDraft,reviewExamDraft,examWindow} from '../lib/teacher-exam-draft.ts';
+const teacherDraft={title:'Synthetic Midterm',room:'DEMO',period:'midterm',opensAt:60000,closesAt:3660000,durationMinutes:30,targetMax:20,shuffleQuestions:true,shuffleOptions:true,questions:[{id:'q1',prompt:'Choose',options:['A','B','C','D'],correct:0,points:2}]};
+test('teacher exam draft validates schedule and scoring but never publishes',()=>{
+ assert.deepEqual(validateExamDraft(teacherDraft),[]);
+ const review=reviewExamDraft(teacherDraft);assert.equal(review.rawMax,2);assert.equal(review.writeStatus,'not-published');
+ review.exam.questions[0].points=9;assert.equal(teacherDraft.questions[0].points,2);
+ assert.equal(examWindow(teacherDraft,59999),'scheduled');assert.equal(examWindow(teacherDraft,60000),'open');assert.equal(examWindow(teacherDraft,3660000),'closed');
+});
+test('teacher exam draft rejects reversed windows, excessive duration, bad keys and duplicate questions',()=>{
+ const q=teacherDraft.questions[0];
+ for(const draft of [{...teacherDraft,closesAt:0},{...teacherDraft,durationMinutes:61},{...teacherDraft,targetMax:0},{...teacherDraft,questions:[{...q,correct:4}]},{...teacherDraft,questions:[{...q,options:['A','a','B','C']}]},{...teacherDraft,questions:[q,q]},{...teacherDraft,questions:[]}]){
+  assert.ok(validateExamDraft(draft).length>0);assert.throws(()=>reviewExamDraft(draft));
+ }
+});
