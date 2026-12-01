@@ -1,6 +1,6 @@
 'use client';
 import {useLayoutEffect,useRef,useState} from 'react';
-import {academicPreview,ACADEMIC_HEADERS,sgsClipboardPlan,SGS_COPY_FIELDS,sgsMockRows,sgsMockFill,SGS_MOCK_KEYS,sgsNumberedSlotPlan,sgsStandardPlan,sgsScoreSnapshot,sgsReferenceFile,readSgsReferenceFile,type SgsStandardStage,type SgsSlotRow,type SgsMockKey,type AcademicScope,type AcademicRow} from '../../lib/academic-bridge';
+import {academicPreview,ACADEMIC_HEADERS,sgsClipboardPlan,SGS_COPY_FIELDS,sgsMockRows,sgsMockFill,SGS_MOCK_KEYS,sgsNumberedSlotPlan,sgsStandardPlan,sgsScoreSnapshot,sgsReferenceFile,readSgsReferenceFile,sgsDeltaPlan,type SgsStandardStage,type SgsSlotRow,type SgsMockKey,type AcademicScope,type AcademicRow} from '../../lib/academic-bridge';
 import {scoreExportXlsx} from '../../lib/score-export-xlsx';
 import AssessmentReview from './assessment-review';
 import type {RoundingPolicy} from '../../lib/score-rounding';
@@ -94,6 +94,13 @@ function SgsStandardClipboard({scope,data}:{scope:AcademicScope;data:ReturnType<
  const revision=useRef(0);useLayoutEffect(()=>()=>{revision.current++},[]);
  let plan:ReturnType<typeof sgsStandardPlan>|null=null,error='';
  if(ids.trim()){try{if(filter!=='all'&&!baselineConfirmed)throw Error('ยืนยันข้อมูลคะแนนเดิมก่อนใช้ตัวกรอง');plan=sgsStandardPlan(data,ids,stage,selectedOnly?selected:undefined,fields,filter==='all'?undefined:baseline,filter==='unchanged'?'unchanged':'changed')}catch(e){error=e instanceof Error?e.message:'ตรวจสอบไม่ได้'}}
+ let delta:ReturnType<typeof sgsDeltaPlan>|null=null;
+ if(plan&&filter==='changed'&&baselineConfirmed){try{delta=sgsDeltaPlan(scope,data,ids,stage,baseline,selectedOnly?selected:undefined,fields)}catch(e){error=e instanceof Error?e.message:'ตรวจสอบรายการเปลี่ยนแปลงไม่ได้'}}
+ function downloadDelta(){
+  if(busy||!reviewed||!delta?.cells.length)return;
+  try{const url=URL.createObjectURL(new Blob([delta.json],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='gradeflow-sgs-delta-review.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);setMessage('สร้างรายการช่องที่เปลี่ยนแล้ว · สำหรับตรวจทานเท่านั้น ไม่ใช่ผลบันทึก SGS')}
+  catch(e){setMessage(e instanceof Error?e.message:'สร้างรายการไม่ได้')}
+ }
  function downloadReference(){
   if(busy)return;
   try{const raw=sgsReferenceFile(scope,data,new Date().toISOString());const url=URL.createObjectURL(new Blob([raw],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='gradeflow-sgs-reference.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);setMessage('สร้างไฟล์คะแนนอ้างอิงแล้ว · เก็บไว้ในพื้นที่ส่วนตัว')}
@@ -131,6 +138,7 @@ function SgsStandardClipboard({scope,data}:{scope:AcademicScope;data:ReturnType<
  {error&&<p role="alert">{error}</p>}
  {plan&&plan.changedCount!==null&&<p>คะแนนอัปเดต {plan.changedCount} คน · ไม่เปลี่ยนแปลง {plan.unchangedCount} คน (ในกลุ่มที่เลือก)</p>}{plan&&!plan.rows.length&&<p role="status">ไม่พบนักเรียนตรงตัวกรองในช่องที่เลือก</p>}{plan&&plan.rows.length>0&&<><p>เตรียมคะแนน {plan.rows.length}/{data.rows.length} คน · {plan.rows.length*plan.fields.length} ช่อง</p><div className="score-table-scroll" style={{overflow:'auto',maxHeight:320}}><table className="sakura-score-table"><thead><tr><th style={{whiteSpace:'nowrap'}}>รหัส</th><th>ชื่อ</th>{plan.fields.map(f=><th key={f.key}>{f.label}</th>)}</tr></thead><tbody>{plan.rows.map(row=><tr key={row.id}><td style={{whiteSpace:'nowrap'}}>{row.id}</td><td>{row.name}</td>{row.values.map((v,i)=><td key={plan.fields[i].key}>{row.changed?.[i]?<><small>เดิม {row.previous?.[i]??'—'}</small><br/><strong>ใหม่ {v}</strong></>:v}</td>)}</tr>)}</tbody></table></div>
  <label><input type="checkbox" checked={reviewed} disabled={busy} onChange={e=>{setReviewed(e.target.checked);setMessage('')}}/> ตรวจสอบรายวิชา ภาคเรียน ห้อง รหัสนักเรียน และช่องคะแนนแล้ว</label>
+ {delta&&<><h4>Smart Delta · เฉพาะช่องที่เปลี่ยน</h4><p>เปลี่ยนจริง {delta.cells.length} ช่อง · {delta.changedStudents} คน · ช่องเดิมที่ไม่ต้องกรอกซ้ำในกลุ่มนี้ {delta.skippedCells}</p><div className="score-table-scroll" style={{overflow:'auto',maxHeight:240}}><table className="sakura-score-table"><thead><tr><th>รหัส</th><th>ช่องคะแนน</th><th>เดิม</th><th>ใหม่</th></tr></thead><tbody>{delta.cells.map(cell=><tr key={cell.id+'-'+cell.field}><td>{cell.id}</td><td>{SGS_COPY_FIELDS.find(f=>f.key===cell.field)?.label}</td><td>{cell.previous??'—'}</td><td><strong>{cell.next}</strong></td></tr>)}</tbody></table></div><p>รายการนี้เปรียบเทียบกับคะแนนอ้างอิง ไม่ใช่คะแนนบน SGS จริง · ต้องตรวจค่าปลายทางอีกครั้งก่อนกรอก</p>{reviewed&&<button type="button" disabled={busy||!delta.cells.length} onClick={downloadDelta}>ดาวน์โหลดรายการเฉพาะช่องที่เปลี่ยน (.json)</button>}</>}
  {reviewed&&<><button type="button" disabled={busy} onClick={()=>void copy()}>คัดลอกรหัสและคะแนนช่วงที่เลือก (TSV)</button><label>ข้อมูลสำหรับตรวจทานหรือวางในโปรแกรมที่รองรับ TSV<textarea readOnly rows={4} value={plan.keyed}/></label></>}
  </>}<p role="status">{message}</p></details>
 }
