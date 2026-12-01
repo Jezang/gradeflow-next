@@ -20,3 +20,31 @@ export function academicPreview(input:{scope:AcademicScope;rows:readonly Academi
  });
  return {rows:output,ready:output.filter(r=>r.ready).length,table:[['ภาคเรียน',scope.term],['รายวิชา',scope.subject],['ห้อง',scope.room],['ขอบเขต','ฉบับร่างตรวจทาน · '+scope.course+' · ไม่ใช่ไฟล์นำเข้า SGS ทางการ'],[...ACADEMIC_HEADERS],...output.map(r=>r.cells)]};
 }
+
+/** Local clipboard preparation only. These are GradeFlow fields, not a verified SGS schema. */
+export const SGS_COPY_FIELDS=[
+ {key:'beforeMid',index:2,max:30,label:'เก็บก่อนกลางภาค / 30'},
+ {key:'midExam',index:3,max:20,label:'สอบกลางภาค / 20'},
+ {key:'afterMid',index:6,max:30,label:'เก็บหลังกลางภาค / 30'},
+ {key:'finalExam',index:7,max:20,label:'สอบปลายภาค / 20'},
+ {key:'midTotal',index:5,max:50,label:'รวมกลางภาคหลังเสริม / 50'},
+ {key:'finalTotal',index:9,max:50,label:'รวมปลายภาคหลังเสริม / 50'},
+ {key:'roundedTotal',index:12,max:100,label:'รวมหลังปัด / 100'},
+] as const;
+export function sgsClipboardPlan(data:ReturnType<typeof academicPreview>,targetIds:string,fieldKey:string){
+ const field=SGS_COPY_FIELDS.find(f=>f.key===fieldKey);
+ if(!field)throw Error('เลือกช่องคะแนน');
+ if(typeof targetIds!=='string'||targetIds.length>5000)throw Error('รายการรหัสไม่ถูกต้อง');
+ const ids=targetIds.trim().split(/\r?\n/).map(v=>v.trim());
+ if(ids.length!==data.rows.length||ids.length===0||ids.length>500||ids.some(id=>!/^\d{5}$/.test(id))||new Set(ids).size!==ids.length)throw Error('ต้องมีรหัสนักเรียน 5 หลักครบทั้งห้อง หนึ่งรหัสต่อบรรทัด ไม่ซ้ำ');
+ const source=new Map(data.rows.map(row=>[String(row.cells[0]),row]));
+ if(source.size!==data.rows.length||ids.some(id=>!source.has(id)))throw Error('รายชื่อไม่ตรงกับรายวิชาที่เลือก');
+ const rows=ids.map(id=>{
+  const row=source.get(id)!;const value=row.cells[field.index];
+  if(!row.ready||typeof value!=='number'||!Number.isFinite(value)||value<0||value>field.max)throw Error('มีคะแนนไม่ครบหรือผิดปกติ ไม่สามารถคัดลอกทั้งห้องได้');
+  const text=String(value);
+  if(!/^\d+(?:\.\d{1,8})?$/.test(text))throw Error('คะแนนมีทศนิยมละเอียดเกิน 8 ตำแหน่ง โปรดตรวจและกำหนดวิธีปัดก่อนคัดลอก');
+  return {id,name:String(row.cells[1]),value:text};
+ });
+ return {field,rows,values:rows.map(r=>r.value).join('\n'),keyed:rows.map(r=>r.id+'\t'+r.value).join('\n')};
+}
