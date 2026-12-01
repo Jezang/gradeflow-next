@@ -1,2 +1,4 @@
 # Sakura World demo
 In-memory synthetic wallet, fixed catalog, deterministic practice rewards, duplicate claim/purchase guards, insufficient balance and owned-item equipment checks. Separate free avatar visual preview and demo shop inventory; no production wallet, account storage, server authority, real assignment reward or grade integration. No real money or random rewards. Before release replace demo transitions with authorized server-side transactions, idempotent evidence-based missions, account-scoped avatar and inventory, and mobile tests.
+
+Garden and Passport: three non-decaying XP stages, six fixed-price garden items sharing demo Coin balance, slot and ownership checks, six achievement badges. No persistent garden, real reward issuance, classroom comparison or external image export in this phase.
