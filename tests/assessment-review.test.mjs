@@ -1,4 +1,4 @@
-import {assessmentToStored,assessmentFromStored,assessmentWritePlan} from '../lib/assessment-persistence.ts';
+import {assessmentToStored,assessmentFromStored,assessmentWritePlan,bulkAssessmentDrafts} from '../lib/assessment-persistence.ts';
 import test from 'node:test';import assert from 'node:assert/strict';import {blankAssessment,assessmentValues,assessmentReview,CHARACTER_FIELDS,ASSESS_HEADERS,ENGLISH_SELECTION,defaultAssessmentSelection,validateSelection} from '../lib/assessment-review.ts';import {academicPreview} from '../lib/academic-bridge.ts';
 test('unassessed stays null, explicit zero stays zero and manual overall never inferred',()=>{const d=blankAssessment();assert.equal(CHARACTER_FIELDS.length,8);assert.deepEqual(assessmentValues(d),Array(17).fill(null));d.character[0]='0';d.character[1]='3';assert.equal(assessmentValues(d)[0],0);assert.equal(assessmentValues(d)[13],null);assert.equal(assessmentValues(d)[14],null)});
 test('invalid evaluation and impossible attendance rejected',()=>{assert.throws(()=>assessmentValues({...blankAssessment(),readingOverall:'4'}));assert.throws(()=>assessmentValues({...blankAssessment(),planned:'10',attended:'11'}));assert.throws(()=>assessmentValues({...blankAssessment(),planned:'-1'}));assert.equal(assessmentValues({...blankAssessment(),planned:'20',attended:'0'})[16],0)});
@@ -30,4 +30,14 @@ test('persistent assessment preserves hidden criteria, zero and incomplete draft
  const old={revision:1,values:stored};assert.equal(assessmentWritePlan(old,1,d).kind,'unchanged');
  const next={...d,readingOverall:'3'};const update=assessmentWritePlan(old,1,next);assert.equal(update.kind,'update');assert.equal(update.revision,2);assert.deepEqual(update.before,stored);assert.equal(update.values.readingOverall,3);
  assert.throws(()=>assessmentWritePlan(old,0,next));assert.throws(()=>assessmentWritePlan(null,1,next));assert.throws(()=>assessmentWritePlan(old,1,{...next,attended:'21'}));assert.throws(()=>assessmentFromStored({...stored,character:[4,...stored.character.slice(1)]}));assert.throws(()=>assessmentFromStored({...stored,reading:[null]}));
+});
+
+test('bulk assessment edits only selected students and topics, preserving zero and hidden levels',()=>{
+ const d=blankAssessment();d.character[0]='2';d.character[1]='0';d.reading[1]='1';
+ const input={drafts:{'00001':d},roster:['00001','00002','00003'],ids:['00001','00002'],kind:'character',topics:[2,4,5],level:'3',overwrite:false};
+ const p=bulkAssessmentDrafts(input);assert.equal(p.changed,5);assert.equal(p.skipped,1);
+ assert.deepEqual(p.drafts['00001'].character,['2','0','','3','3','','','']);assert.equal(p.drafts['00001'].reading[1],'1');assert.equal(p.drafts['00003'],undefined);assert.equal(d.character[3],'');
+ const zero=bulkAssessmentDrafts({...input,ids:['00002'],kind:'reading',level:'0'});assert.equal(zero.drafts['00002'].reading[1],'0');
+ const overwrite=bulkAssessmentDrafts({...input,overwrite:true});assert.equal(overwrite.drafts['00001'].character[1],'3');
+ for(const bad of [{ids:[]},{ids:['00001','00001']},{ids:['00004']},{topics:[2,2]},{topics:[9]},{level:''},{kind:'reading',topics:[6]}])assert.throws(()=>bulkAssessmentDrafts({...input,...bad}));
 });
