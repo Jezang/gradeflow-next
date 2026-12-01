@@ -33,7 +33,7 @@ export default function MeritApproval(){
  <div className="sakura-studio-panel" hidden={section!=='all'&&section!=='profile'}><StudentProfileDemo state={state} student={student} onAnimal={animal=>apply(s=>chooseProfileAnimal(s,student,animal),'เปลี่ยนตัวละครฟรีแล้ว')}/></div>
  <div className="sakura-studio-panel" hidden={section!=='all'&&section!=='champions'}><ChampionsShowcase state={state} student={student}/></div>
  <div className="sakura-studio-panel" hidden={section!=='all'&&section!=='events'}><EventManager state={state} student={student} onChange={apply}/></div>
- <div className="sakura-studio-panel" hidden={section!=='all'&&section!=='life'}><SakuraLife student={student}/></div>
+ <div className="sakura-studio-panel" hidden={section!=='all'&&section!=='life'}><SakuraLife student={student} merit={state} onChange={apply}/></div>
  <p role="status">{message}</p><button type="button" onClick={()=>{setState(newMeritState());setPolicy({rate:'5',cap:'2',before:'2',after:'2'});setNote('');setShopFilter('free');setMessage('เริ่มจำลองใหม่')}}>เริ่มจำลองใหม่</button>
  <footer>ข้อมูลในหน้านี้อยู่ในหน่วยความจำเท่านั้น · ไม่เชื่อม Firebase · ไม่มีการให้คะแนนหรืออนุมัติจริง</footer></main>
 }

@@ -1,11 +1,12 @@
 // Pure, in-memory teacher approval rehearsal. Never writes grades or balances to storage.
 import {DEMO_IDS,DEMO_QR_SESSION,checkIn,previewWallet,previewExchange,type DemoCheckin} from './qr-merit-rehearsal.ts';
 import {DEFAULT_AVATAR,AVATAR_CHOICES,type AvatarConfig} from './avatar-studio.ts';
+import {ROOM_ITEMS,newLife,changeLife,type LifeState,type LifeAction} from './sakura-life.ts';
 export type MeritCategory='before'|'after';
 export type RequestStatus='pending'|'approved'|'rejected';
 export type MeritPolicy={rate:number;cap:number;before:number;after:number};
 export type MeritRequest={id:string;student:string;category:MeritCategory;points:number;cost:number;status:RequestStatus;reason:string;reviewer:string|null};
-export type MeritState={policy:MeritPolicy;requests:MeritRequest[];nextId:number; purchases:CostumePurchase[]; outfits:Record<string,AvatarConfig>; events:DemoEvent[]; eventClaims:DemoEventClaim[]; nextEventId:number; attendance:DemoCheckin[]; opening:'fixture'|'zero'};
+export type MeritState={policy:MeritPolicy;requests:MeritRequest[];nextId:number; purchases:CostumePurchase[]; furniturePurchases:CostumePurchase[]; life:LifeState; outfits:Record<string,AvatarConfig>; events:DemoEvent[]; eventClaims:DemoEventClaim[]; nextEventId:number; attendance:DemoCheckin[]; opening:'fixture'|'zero'};
 const balances:Readonly<Record<string,number>>={'demo-1':12,'demo-2':7,'demo-3':5};
 export const TEACHER='demo-teacher';
 export const DEFAULT_MERIT_POLICY:MeritPolicy={rate:5,cap:2,before:2,after:2};
@@ -14,12 +15,12 @@ export function validMeritPolicy(p:MeritPolicy){
 }
 export function newMeritState(policy=DEFAULT_MERIT_POLICY,opening:'fixture'|'zero'='fixture'):MeritState{
  if(!validMeritPolicy(policy)||!['fixture','zero'].includes(opening))throw Error('Invalid policy or opening balance');
- return {policy:{...policy},requests:[],nextId:1,purchases:[],outfits:{},events:[],eventClaims:[],nextEventId:1,attendance:[],opening};
+ return {policy:{...policy},requests:[],nextId:1,purchases:[],furniturePurchases:[],life:newLife(),outfits:{},events:[],eventClaims:[],nextEventId:1,attendance:[],opening};
 }
 export function walletSummary(state:MeritState,student:string){
  if(!DEMO_IDS.some(id=>id===student))throw Error('Unknown demo student');
  const approved=state.requests.filter(r=>r.student===student&&r.status==='approved');
- const spent=approved.reduce((n,r)=>n+r.cost,0)+state.purchases.filter(r=>r.student===student).reduce((n,r)=>n+r.cost,0);
+ const spent=approved.reduce((n,r)=>n+r.cost,0)+state.purchases.filter(r=>r.student===student).reduce((n,r)=>n+r.cost,0)+state.furniturePurchases.filter(r=>r.student===student).reduce((n,r)=>n+r.cost,0);
  const before=approved.filter(r=>r.category==='before').reduce((n,r)=>n+r.points,0);
  const after=approved.filter(r=>r.category==='after').reduce((n,r)=>n+r.points,0);
  return {balance:(state.opening==='fixture'?balances[student]:0)+attendanceCredit(state,student).balance-spent,spent,before,after,total:before+after};
@@ -131,4 +132,19 @@ export function attendanceCredit(state:MeritState,student:string){
 export function recordMeritCheckin(state:MeritState,token:string,student:string,at:number):MeritState{
  const attendance=checkIn(DEMO_QR_SESSION,token,student,at,state.attendance);
  return {...state,attendance};
+}
+
+export function furnitureSummary(state:MeritState,student:string){
+ const wallet=costumeSummary(state,student);
+ const owned=[...ROOM_ITEMS.filter(i=>i.cost===0).map(i=>i.id),...state.furniturePurchases.filter(p=>p.student===student).map(p=>p.item)];
+ return {balance:wallet.balance,reserved:wallet.reserved,available:wallet.available,owned};
+}
+export function purchaseFurniture(state:MeritState,student:string,itemId:string):MeritState{
+ const item=ROOM_ITEMS.find(i=>i.id===itemId),w=furnitureSummary(state,student);
+ if(!item||w.owned.includes(itemId)||item.cost>w.available)throw Error('Furniture not available or insufficient unreserved Petals');
+ return {...state,furniturePurchases:[...state.furniturePurchases,{student,item:item.id,cost:item.cost}]};
+}
+export function changeMeritLife(state:MeritState,student:string,action:LifeAction):MeritState{
+ const owned=furnitureSummary(state,student).owned;
+ return {...state,life:changeLife(state.life,student,action,owned)};
 }

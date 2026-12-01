@@ -212,3 +212,45 @@ if(allowed){
   expect(blocked).toEqual([]);
  });
 }
+
+if(allowed){
+ test('hosted furniture purchases respect reserved Petals and shared wardrobe balance',async({page})=>{
+  const blocked=await forbidNetworkMutation(page);
+  await page.goto('/staging/merit-approval');
+  const nav=page.getByRole('navigation',{name:'เมนู Sakura Studio'});
+  await page.getByRole('button',{name:'เริ่มจำลองจากศูนย์',exact:true}).click();
+  await page.getByRole('button',{name:'สแกนเข้ากระเป๋ากลาง',exact:true}).click();
+  await nav.getByRole('button',{name:'แลกคะแนน',exact:true}).click();
+  await page.getByRole('button',{name:'ส่งคำขอจำลอง',exact:true}).click();
+  await nav.getByRole('button',{name:'บ้าน',exact:true}).click();
+  const life=page.getByRole('region',{name:'Sakura Life'}),shop=life.getByRole('region',{name:'ร้านเฟอร์นิเจอร์'});
+  await shop.getByLabel('คอลเลกชันเฟอร์นิเจอร์').selectOption('Magic');
+  const buy=shop.getByRole('button',{name:'ซื้อ เก้าอี้เห็ด',exact:true});
+  await expect(buy).toBeDisabled();
+  await expect(life.getByRole('button',{name:'เก้าอี้เห็ด มีแล้ว',exact:true})).toHaveCount(0);
+  await nav.getByRole('button',{name:'แลกคะแนน',exact:true}).click();
+  await page.getByLabel('เหตุผลการตรวจสอบ').fill('Synthetic rejection');
+  await page.getByRole('button',{name:'ปฏิเสธ นักเรียนจำลอง 1',exact:true}).click();
+  await nav.getByRole('button',{name:'บ้าน',exact:true}).click();
+  await expect(buy).toBeEnabled();
+  await buy.click();
+  await expect(buy).toHaveCount(0);
+  await expect(shop.getByText('คงเหลือ 2 Petals · สำรอง 0 · ใช้ซื้อได้ 2',{exact:true})).toBeVisible();
+  await life.getByRole('button',{name:'ตำแหน่ง 3 · ว่าง',exact:true}).click();
+  await life.getByRole('button',{name:'เก้าอี้เห็ด มีแล้ว',exact:true}).click();
+  await expect(life.getByRole('button',{name:'ตำแหน่ง 3 · เก้าอี้เห็ด',exact:true})).toBeVisible();
+  await life.getByRole('button',{name:'คืนบ้านเริ่มต้น',exact:true}).click();
+  await expect(life.getByRole('button',{name:'เก้าอี้เห็ด มีแล้ว',exact:true})).toBeVisible();
+  await nav.getByRole('button',{name:'ร้านชุด',exact:true}).click();
+  await page.getByLabel('หมวดร้านค้า',{exact:true}).selectOption('premium');
+  await page.getByRole('button',{name:'แลก Sakura Frame',exact:true}).click();
+  await nav.getByRole('button',{name:'บ้าน',exact:true}).click();
+  await expect(shop.getByText('คงเหลือ 0 Petals · สำรอง 0 · ใช้ซื้อได้ 0',{exact:true})).toBeVisible();
+  await page.getByLabel('นักเรียน',{exact:true}).selectOption('demo-2');
+  await expect(life.getByRole('button',{name:'เก้าอี้เห็ด มีแล้ว',exact:true})).toHaveCount(0);
+  await page.getByLabel('นักเรียน',{exact:true}).selectOption('demo-1');
+  await expect(life.getByRole('button',{name:'เก้าอี้เห็ด มีแล้ว',exact:true})).toBeVisible();
+  await noOverflow(page);
+  expect(blocked).toEqual([]);
+ });
+}
