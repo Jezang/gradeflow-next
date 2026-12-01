@@ -25,14 +25,16 @@ test.beforeAll(async()=>{
  await batch.commit();
 });
 test.afterAll(async()=>{if(admin)await deleteApp(admin)});
+test.beforeEach(async ({context}) => {
+ const allowedOrigins = new Set([base, 'http://127.0.0.1:9099', 'http://127.0.0.1:8080']);
+ await context.route('**/*', route => {
+  const {origin} = new URL(route.request().url());
+  return allowedOrigins.has(origin) ? route.continue() : route.abort();
+ });
+});
 test('mobile assessment saves explicit zero, reloads, and auto-saves with audit',async({page})=>{
  test.setTimeout(120000);
  await page.setViewportSize({width:390,height:844});
- // No requests to non-loopback destinations from this browser context.
- await page.context().route('**/*',route=>{
-  const url=new URL(route.request().url());
-  return ['127.0.0.1','localhost'].includes(url.hostname)?route.continue():route.abort();
- });
  // Keep diagnostics limited to synthetic UI status, endpoint category and HTTP status.
  const events=[];
  function category(raw){try{const u=new URL(raw);if(u.hostname!=='127.0.0.1'&&u.hostname!=='localhost')return '';return u.port==='9099'?'auth':u.port==='8080'?'firestore':''}catch{return ''}}
@@ -84,7 +86,6 @@ test('mobile assessment saves explicit zero, reloads, and auto-saves with audit'
 test('smart grading restores categories, profile and bonus after refresh',async({page})=>{
  test.setTimeout(120000);
  await page.setViewportSize({width:390,height:844});
- await page.context().route('**/*',route=>['127.0.0.1','localhost'].includes(new URL(route.request().url()).hostname)?route.continue():route.abort());
  page.on('dialog',dialog=>dialog.accept());
  await page.goto(base+'/login/teacher');
  await expect(page.locator('.login-status')).toHaveText('ยินดีต้อนรับคุณครู',{timeout:30000});
