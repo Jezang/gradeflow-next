@@ -17,3 +17,24 @@ test('attendance history rejects duplicate sessions, cross-course marks and unkn
  for(const rows of [[...sessions,sessions[0]],[{...sessions[0],course:'other'}],[{...sessions[0],marks:[{id:'unknown',status:'present'}]}],[{...sessions[0],marks:[sessions[0].marks[0],sessions[0].marks[0]]}]])assert.throws(()=>summarizeAttendanceHistory(DEMO_COURSE,roster,rows,5,2));
  assert.throws(()=>summarizeAttendanceHistory(DEMO_COURSE,roster,sessions,2,5));
 });
+
+import {DEMO_ROOM,demoQr,checkIn,previewWallet,previewExchange} from '../lib/qr-merit-rehearsal.ts';
+const qrSession={room:DEMO_ROOM,date:'2026-12-01',period:'2',nonce:'demo-nonce-01',opensAt:1000,lateAt:2000,closesAt:3000};
+test('QR rehearsal binds token and student to the session and rejects duplicate and expired scans',()=>{
+ const token=demoQr(qrSession), first=checkIn(qrSession,token,'demo-1',1000,[]);
+ assert.equal(first[0].status,'present');
+ for(const [s,t,id,at] of [[qrSession,token,'demo-1',1500],[qrSession,token,'unknown',1500],[qrSession,token,'demo-2',999],[qrSession,token,'demo-2',3000],[{...qrSession,period:'3'},token,'demo-2',1500],[{...qrSession,nonce:'new-nonce-02'},token,'demo-2',1500]])assert.throws(()=>checkIn(s,t,id,at,first));
+ const second=checkIn(qrSession,token,'demo-2',2000,first);
+ assert.equal(second[1].status,'late');assert.equal(first.length,1);
+});
+test('wallet is isolated by student and exchange is a proposal only',()=>{
+ const token=demoQr(qrSession), a=checkIn(qrSession,token,'demo-1',1000,[]);
+ const marks=checkIn(qrSession,token,'demo-2',2000,a);
+ const wallet=previewWallet('demo-1',marks,5,2);
+ assert.equal(wallet.balance,5);assert.equal(previewWallet('demo-2',marks,5,2).balance,2);
+ assert.throws(()=>previewWallet('demo-1',[...marks,marks[0]],5,2));
+ assert.deepEqual(previewExchange(5,1,5,2,1),{status:'pending-teacher-review',cost:5,max:1,writeStatus:'not-written'});
+ assert.equal(previewExchange(5,2,5,2,1).status,'ineligible');
+ assert.throws(()=>previewExchange(5,0,5,2,1));
+ assert.equal(wallet.balance,5);
+});
