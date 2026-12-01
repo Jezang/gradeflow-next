@@ -1,0 +1,98 @@
+// Test-only wallet snapshot/restore. Never connect to deployed Firestore.
+import {createHash} from 'node:crypto';
+import {Timestamp} from 'firebase-admin/firestore';
+import {DEMO_IDS,DEMO_QR_SESSION,sessionId} from '../lib/qr-merit-rehearsal.ts';
+import {COSTUME_CATALOG} from '../lib/merit-approval-rehearsal.ts';
+function guard(db,student){
+ const m=/^(127\.0\.0\.1|localhost):(\d{1,5})$/.exec(process.env.FIRESTORE_EMULATOR_HOST||'');
+ if(!m||Number(m[2])<1||Number(m[2])>65535||process.env.VERCEL==='1'||!/^demo-gf-wallet-[a-f0-9]{8}$/.test(db.projectId)||!DEMO_IDS.includes(student))throw Error('Local synthetic wallet required');
+}
+const hash=value=>createHash('sha256').update(value).digest('hex');
+const key=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{8,64}$/.test(id);
+const actor=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(id);
+const integer=n=>Number.isSafeInteger(n)&&n>=0;
+const timestamp=t=>t instanceof Timestamp;
+function encode(value){
+ if(value instanceof Timestamp)return {$timestamp:[value.seconds,value.nanoseconds]};
+ if(value===null||typeof value==='boolean'||typeof value==='string'||Number.isSafeInteger(value))return value;
+ if(Array.isArray(value))return value.map(encode);
+ if(!value||typeof value!=='object')throw Error('Unsupported snapshot value');
+ return Object.fromEntries(Object.keys(value).sort().map(k=>{if(['__proto__','constructor','prototype'].includes(k))throw Error('Unsafe key');return [k,encode(value[k])]}));
+}
+function decode(value,depth=0){
+ if(depth>12)throw Error('Snapshot nesting limit');
+ if(value===null||typeof value==='boolean'||typeof value==='string'||Number.isSafeInteger(value))return value;
+ if(Array.isArray(value))return value.map(v=>decode(v,depth+1));
+ if(!value||typeof value!=='object')throw Error('Unsupported snapshot value');
+ if(Object.hasOwn(value,'$timestamp')){
+  const t=value.$timestamp;
+  if(Object.keys(value).length!==1||!Array.isArray(t)||t.length!==2||!Number.isSafeInteger(t[0])||!integer(t[1])||t[1]>=1e9)throw Error('Invalid timestamp');
+  return new Timestamp(t[0],t[1]);
+ }
+ return Object.fromEntries(Object.entries(value).map(([k,v])=>{if(['__proto__','constructor','prototype'].includes(k))throw Error('Unsafe key');return [k,decode(v,depth+1)]}));
+}
+function validate(student,w,events,requests){
+ if(!w||!integer(w.balance)||!integer(w.reserved)||w.reserved>w.balance||!Array.isArray(w.owned)||new Set(w.owned).size!==w.owned.length||!w.approved||!integer(w.approved.before)||!integer(w.approved.after)||w.approved.before+w.approved.after>2||events.length>205||requests.length>100)throw Error('Invalid wallet snapshot');
+ const eventMap=new Map(events.map(x=>[x.id,x.data])),requestMap=new Map(requests.map(x=>[x.id,x.data]));
+ if(eventMap.size!==events.length||requestMap.size!==requests.length)throw Error('Duplicate document');
+ let sum=0,attendance=0;const owned=[],approved={before:0,after:0},pending=[];
+ for(const {id,data:e} of events){
+  if(e.student!==student||!actor(e.actor)||!Number.isSafeInteger(e.delta)||!timestamp(e.at))throw Error('Invalid event');
+  if(e.kind==='attendance'){
+   const operation='attendance:'+sessionId(DEMO_QR_SESSION)+':'+student;
+   if(e.operation!==operation||id!==hash(operation)||![2,5].includes(e.delta)||e.item!==null||++attendance>1)throw Error('Invalid attendance');
+  }else if(e.kind==='costume'){
+   const item=COSTUME_CATALOG.find(x=>x.id===e.item&&x.cost>0),operation='costume:'+e.item;
+   if(!item||e.operation!==operation||id!==hash(operation)||e.delta!==-item.cost||owned.includes(e.item))throw Error('Invalid purchase');
+   owned.push(e.item);
+  }else if(e.kind==='request'||e.kind==='review'){
+   if(!key(e.requestId)||id!==e.kind+'-'+e.requestId||!requestMap.has(e.requestId))throw Error('Orphan audit event');
+  }else throw Error('Unknown event');
+  sum+=e.delta;
+ }
+ for(const {id,data:q} of requests){
+  const created=eventMap.get('request-'+id),reviewed=eventMap.get('review-'+id);
+  if(!key(id)||q.student!==student||!['before','after'].includes(q.category)||![1,2].includes(q.points)||q.cost!==q.points*5||q.writeStatus!=='not-written'||!timestamp(q.createdAt)||!created||created.kind!=='request'||created.delta!==0||created.reserved!==q.cost||!created.at.isEqual(q.createdAt))throw Error('Invalid request');
+  if(q.status==='pending'){
+   if(reviewed||q.reviewer!==null||q.reason!=='')throw Error('Invalid pending request');
+   pending.push({id,cost:q.cost});
+  }else{
+   if(!['approved','rejected'].includes(q.status)||!actor(q.reviewer)||typeof q.reason!=='string'||!q.reason.trim()||q.reason.length>200||!timestamp(q.reviewedAt)||q.reviewedAt.toMillis()<q.createdAt.toMillis()||!reviewed||reviewed.kind!=='review'||reviewed.actor!==q.reviewer||reviewed.reason!==q.reason||reviewed.decision!==q.status||reviewed.writeStatus!=='not-written'||reviewed.delta!==(q.status==='approved'?-q.cost:0)||!reviewed.at.isEqual(q.reviewedAt))throw Error('Invalid review');
+   if(q.status==='approved')approved[q.category]+=q.points;
+  }
+ }
+ if(sum!==w.balance||owned.sort().join('|')!==[...w.owned].sort().join('|')||approved.before!==w.approved.before||approved.after!==w.approved.after||pending.length>1||w.pending!==(pending[0]?.id??null)||w.reserved!==(pending[0]?.cost??0))throw Error('Ledger mismatch');
+}
+async function readSnapshot(tx,ref){
+ const [wallet,events,requests]=await Promise.all([tx.get(ref),tx.get(ref.collection('events').limit(206)),tx.get(ref.collection('requests').limit(101))]);
+ return {wallet:wallet.exists?wallet.data():null,events:events.docs.map(d=>({id:d.id,data:d.data()})),requests:requests.docs.map(d=>({id:d.id,data:d.data()}))};
+}
+export async function exportWalletSnapshot(db,student){
+ guard(db,student);
+ const data=await db.runTransaction(tx=>readSnapshot(tx,db.doc('sakuraWalletRehearsal/'+student)),{readOnly:true});
+ validate(student,data.wallet,data.events,data.requests);
+ const payload=encode({version:1,student,...data}),json=JSON.stringify(payload);
+ if(Buffer.byteLength(json)>512000)throw Error('Snapshot too large');
+ return {payload,sha256:hash(json)};
+}
+export async function restoreWalletSnapshot(db,student,snapshot){
+ guard(db,student);
+ const json=JSON.stringify(snapshot?.payload);
+ if(typeof json!=='string'||Buffer.byteLength(json)>512000||hash(json)!==snapshot.sha256)throw Error('Snapshot integrity mismatch');
+ const payload=decode(snapshot.payload);
+ if(payload.version!==1||payload.student!==student||!Array.isArray(payload.events)||!Array.isArray(payload.requests))throw Error('Invalid snapshot scope');
+ validate(student,payload.wallet,payload.events,payload.requests);
+ const ref=db.doc('sakuraWalletRehearsal/'+student);
+ return db.runTransaction(async tx=>{
+  const existing=await readSnapshot(tx,ref);
+  if(existing.wallet||existing.events.length||existing.requests.length){
+   const current=encode({version:1,student,...existing});
+   if(JSON.stringify(current)===JSON.stringify(encode(payload)))return {replayed:true,documents:1+payload.events.length+payload.requests.length};
+   throw Error('Destination not empty or differs');
+  }
+  tx.create(ref,payload.wallet);
+  for(const row of payload.events)tx.create(ref.collection('events').doc(row.id),row.data);
+  for(const row of payload.requests)tx.create(ref.collection('requests').doc(row.id),row.data);
+  return {replayed:false,documents:1+payload.events.length+payload.requests.length};
+ });
+}
