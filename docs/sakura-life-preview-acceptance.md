@@ -10,6 +10,28 @@ This worksheet is on a separate documentation branch so the candidate SHA and it
 - [ ] Authorized operator runs existing `scripts/sakura-cloud-readonly-preflight.mjs` locally with a separately selected staging project and independently verified least-privilege ADC. The operator must not use broad Owner credentials, change IAM/rules, print tokens or copy service-account keys. The script must report projectVerified, webAppVerified and portalClosed true; this does not authorize deployment.
 - [ ] Keep Vercel protection, do not create a public bypass link. Record protected Preview deployment ID, SHA, branch, target and READY status. Never promote.
 
+## Operator-only independent staging read
+
+This is a local, read-only check, not a deployment. Use the reviewed candidate checkout at SHA `ba3a880848b2d2a787bc5ae63d6e54429c3e7741`. A separately authorized operator must already have Application Default Credentials with only the read permissions needed to inspect Firebase project metadata, the registered web app configuration, and the Firestore document. Do not grant new roles as part of this worksheet. Do not use Owner credentials or copy a service-account key.
+
+The four browser-public staging web config variables must be populated in the local environment from the verified candidate configuration; do not print their values. Confirm the selected project is `radeflow-next-staging` (the exact project ID has no initial g). Do not source production environment files. The script refuses to run inside Vercel or with emulator host variables set.
+
+From the reviewed local checkout, with the required dependencies installed, run:
+
+```sh
+GRADEFLOW_STAGING_CLOUD_READONLY=true \
+GRADEFLOW_VERIFIED_STAGING_PROJECT_ID=radeflow-next-staging \
+node --experimental-strip-types scripts/sakura-cloud-readonly-preflight.mjs
+```
+
+Expected output (only if all three GET checks actually succeed):
+
+```json
+{"projectVerified":true,"webAppVerified":true,"portalClosed":true,"operation":"GET only","deploymentAuthorized":false}
+```
+
+Record the candidate SHA, selected project, time, operator role (not email or credentials), and only the five result fields. If credentials are unavailable, read access is denied, the document is absent, or its value is not explicitly the boolean false, mark the check BLOCKED. Do not change Firestore, IAM, rules or configuration to make the check pass. A console screenshot or prior user confirmation can document the observed gate but is not an independent execution of this check.
+
 ## Hosted acceptance record (not yet executed)
 Record separately for Android Chrome and iOS Safari on actual devices, with synthetic fixtures only. Simulated browser tests do not replace this worksheet.
 
