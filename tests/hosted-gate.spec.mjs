@@ -115,3 +115,36 @@ if(allowed){
   expect(blocked).toEqual([]);
  });
 }
+
+if(allowed){
+ test('hosted Sakura Life decorates a free home and cares for an isolated virtual pet',async({page})=>{
+  const blocked=await forbidNetworkMutation(page);
+  await page.goto('/staging/merit-approval');
+  const nav=page.getByRole('navigation',{name:'เมนู Sakura Studio'});
+  await nav.getByRole('button',{name:'บ้าน',exact:true}).click();
+  const life=page.getByRole('region',{name:'Sakura Life'});
+  await expect(life.getByRole('heading',{name:'บ้านและสัตว์เลี้ยงของฉัน'})).toBeVisible();
+  await life.getByLabel('ธีมบ้าน').selectOption('magic');
+  await life.getByRole('button',{name:'ตำแหน่ง 3 · ว่าง',exact:true}).click();
+  await life.getByRole('button',{name:'โคมไฟดาว ฟรี'}).click();
+  await expect(life.getByRole('button',{name:'ตำแหน่ง 3 · โคมไฟดาว'})).toBeVisible();
+  await life.getByRole('button',{name:'ตำแหน่ง 5 · ว่าง',exact:true}).click();
+  await life.getByRole('button',{name:'โคมไฟดาว ฟรี'}).click();
+  await expect(life.getByRole('button',{name:'ตำแหน่ง 3 · ว่าง'})).toBeVisible();
+  await expect(life.getByRole('button',{name:'ตำแหน่ง 5 · โคมไฟดาว'})).toBeVisible();
+  await life.getByLabel('สัตว์เลี้ยง').selectOption('rabbit');
+  for(let i=0;i<3;i++)await life.getByRole('button',{name:'ให้อาหาร',exact:true}).click();
+  await expect(life.getByRole('progressbar',{name:'อิ่ม',exact:true})).toHaveAttribute('value','100');
+  await page.getByLabel('นักเรียน',{exact:true}).selectOption('demo-2');
+  await expect(life.getByLabel('ธีมบ้าน')).toHaveValue('sakura');
+  await expect(life.getByRole('progressbar',{name:'อิ่ม',exact:true})).toHaveAttribute('value','60');
+  await page.getByLabel('นักเรียน',{exact:true}).selectOption('demo-1');
+  await expect(life.getByLabel('ธีมบ้าน')).toHaveValue('magic');
+  await expect(life.getByLabel('สัตว์เลี้ยง')).toHaveValue('rabbit');
+  await noOverflow(page);
+  await life.getByRole('button',{name:'คืนบ้านเริ่มต้น'}).click();
+  await expect(life.getByLabel('ธีมบ้าน')).toHaveValue('sakura');
+  await expect(life.getByRole('progressbar',{name:'อิ่ม',exact:true})).toHaveAttribute('value','60');
+  expect(blocked).toEqual([]);
+ });
+}

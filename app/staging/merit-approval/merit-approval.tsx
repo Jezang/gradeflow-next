@@ -5,12 +5,13 @@ import StudentProfileDemo from './student-profile-demo';
 import ChampionsShowcase from './champions-showcase';
 import EventManager from './event-manager';
 import UnifiedAttendance from './unified-attendance';
+import SakuraLife from './sakura-life';
 import {DEMO_IDS} from '../../../lib/qr-merit-rehearsal';
 import {newMeritState,DEFAULT_MERIT_POLICY,walletSummary,requestMerit,decideMerit,updateMeritPolicy,TEACHER,COSTUME_CATALOG,chooseProfileAnimal,costumeSummary,purchaseCostume,equipCostume,resetCostume,type MeritState,type MeritCategory,type RequestStatus} from '../../../lib/merit-approval-rehearsal';
 const names:Record<string,string>={'demo-1':'นักเรียนจำลอง 1','demo-2':'นักเรียนจำลอง 2','demo-3':'นักเรียนจำลอง 3'};
 const categories={before:'คะแนนระหว่างเรียนก่อนกลางภาค',after:'คะแนนระหว่างเรียนหลังกลางภาค'};
 const statuses={pending:'รอตรวจสอบ',approved:'อนุมัติจำลอง',rejected:'ปฏิเสธ'};
-const sections=[{id:'attendance',label:'เช็กชื่อ'},{id:'approval',label:'แลกคะแนน'},{id:'shop',label:'ร้านชุด'},{id:'profile',label:'โปรไฟล์'},{id:'champions',label:'รางวัล'},{id:'events',label:'กิจกรรม'},{id:'all',label:'ดูทั้งหมด'}] as const;
+const sections=[{id:'attendance',label:'เช็กชื่อ'},{id:'approval',label:'แลกคะแนน'},{id:'shop',label:'ร้านชุด'},{id:'profile',label:'โปรไฟล์'},{id:'champions',label:'รางวัล'},{id:'events',label:'กิจกรรม'},{id:'life',label:'บ้าน'},{id:'all',label:'ดูทั้งหมด'}] as const;
 type Section=typeof sections[number]['id'];
 export default function MeritApproval(){
  const [section,setSection]=useState<Section>('attendance');
@@ -32,6 +33,7 @@ export default function MeritApproval(){
  <div className="sakura-studio-panel" hidden={section!=='all'&&section!=='profile'}><StudentProfileDemo state={state} student={student} onAnimal={animal=>apply(s=>chooseProfileAnimal(s,student,animal),'เปลี่ยนตัวละครฟรีแล้ว')}/></div>
  <div className="sakura-studio-panel" hidden={section!=='all'&&section!=='champions'}><ChampionsShowcase state={state} student={student}/></div>
  <div className="sakura-studio-panel" hidden={section!=='all'&&section!=='events'}><EventManager state={state} student={student} onChange={apply}/></div>
+ <div className="sakura-studio-panel" hidden={section!=='all'&&section!=='life'}><SakuraLife student={student}/></div>
  <p role="status">{message}</p><button type="button" onClick={()=>{setState(newMeritState());setPolicy({rate:'5',cap:'2',before:'2',after:'2'});setNote('');setShopFilter('free');setMessage('เริ่มจำลองใหม่')}}>เริ่มจำลองใหม่</button>
  <footer>ข้อมูลในหน้านี้อยู่ในหน่วยความจำเท่านั้น · ไม่เชื่อม Firebase · ไม่มีการให้คะแนนหรืออนุมัติจริง</footer></main>
 }
