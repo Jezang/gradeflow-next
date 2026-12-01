@@ -158,3 +158,30 @@ test('review history preserves unresolved conflicts and rejects stale state or i
  assert.throws(()=>buildReviewHistory(draftScope,5,historyRows,{},historyMemory,'bad-date'));
  assert.throws(()=>buildReviewHistory(draftScope,5,historyRows,{},new Map([['unknown',1]]),recordedAt));
 });
+
+import {previewReviewRecovery} from '../lib/sheet-two-way.ts';
+const recoveryRecord=buildReviewHistory(draftScope,5,historyRows,{'00003':'sheet'},historyMemory,recordedAt);
+const recoveryJournal=JSON.stringify({version:1,kind:'gradeflow-sync-review-journal',writeStatus:'not-written',records:[recoveryRecord]});
+test('recovery preview distinguishes hypothetical matching scores from unchanged and newer edits',()=>{
+ const current=historyRows.map((r,i)=>i===0?{...r,webScore:3,state:'same'}:i===1?{...r,sheetScore:5,state:'conflict'}:r);
+ const result=previewReviewRecovery(recoveryJournal,draftScope,5,current);
+ assert.deepEqual(result.rows.map(x=>[x.studentId,x.state]),[['00001','candidate'],['00002','changed'],['00003','unchanged']]);
+ assert.equal(result.rows[0].before,0);
+ const changedSource=current.map((r,i)=>i===0?{...r,sheetScore:4,state:'conflict'}:r);
+ assert.equal(previewReviewRecovery(recoveryJournal,draftScope,5,changedSource).rows[0].state,'changed');
+ const protectedTarget=current.map((r,i)=>i===0?{...r,state:'protected'}:r);
+ assert.equal(previewReviewRecovery(recoveryJournal,draftScope,5,protectedTarget).rows[0].state,'blocked');
+});
+test('recovery never proposes clearing previously blank destination and rejects modified journal',()=>{
+ const rows=[{studentId:'00001',row:5,webScore:null,sheetScore:2,state:'toWeb'}];
+ const rec=buildReviewHistory(draftScope,5,rows,{},undefined,recordedAt);
+ const raw=JSON.stringify({version:1,kind:'gradeflow-sync-review-journal',writeStatus:'not-written',records:[rec]});
+ assert.equal(previewReviewRecovery(raw,draftScope,5,[{...rows[0],webScore:2,state:'same'}]).rows[0].state,'blankReview');
+ assert.throws(()=>previewReviewRecovery(recoveryJournal,'wrong class',5,historyRows));
+ assert.throws(()=>previewReviewRecovery(recoveryJournal,draftScope,6,historyRows));
+ assert.throws(()=>previewReviewRecovery(recoveryJournal,draftScope,5,[{...historyRows[0],row:12},...historyRows.slice(1)]));
+ const edited=JSON.parse(recoveryJournal);edited.records[0].entries[0].proposed=5;
+ assert.throws(()=>previewReviewRecovery(JSON.stringify(edited),draftScope,5,historyRows));
+ edited.writeStatus='written';
+ assert.throws(()=>previewReviewRecovery(JSON.stringify(edited),draftScope,5,historyRows));
+});
