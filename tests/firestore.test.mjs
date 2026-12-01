@@ -1,3 +1,12 @@
+import {loadAssessment,saveAssessment} from '../lib/assessment-firestore.ts';
+import {loadBonus,saveBonus} from '../lib/bonus-firestore.ts';
+import {loadPreset,savePreset} from '../lib/assessment-preset-firestore.ts';
+import {loadGradingProfile,saveGradingProfile} from '../lib/grading-profile-firestore.ts';
+import {loadWorkCategory,saveWorkCategory} from '../lib/assignment-memory-firestore.ts';
+import {blankAssessment} from '../lib/assessment-review.ts';
+import {defaultGradingProfile} from '../lib/grading-profile.ts';
+import {inspectBackup,compareBackup} from '../lib/backup.ts';
+import {savedAssessmentSgsPlan} from '../lib/assessment-sgs-review.ts';
 import assert from 'node:assert/strict';
 import {before,after,test} from 'node:test';
 import {readFileSync} from 'node:fs';
@@ -345,4 +354,55 @@ test('assignment category memory is course scoped, active-work only and audited'
  await assertFails(deleteDoc(history));await assertFails(deleteDoc(ref(teacher)));
  await env.withSecurityRulesDisabled(c=>updateDoc(doc(c.firestore(),'teachingAssignments',cid,'work',wid),{active:false}));
  const closed=writeBatch(teacher);closed.set(doc(ref(teacher),'history','a2'),{before:next,after:values,revision:3,actor:'teacher',at:serverTimestamp()});closed.set(ref(teacher),{...payload,revision:3,auditId:'a2'});await assertFails(closed.commit());
+});
+
+test('academic adapters end-to-end persist, audit, reject stale edits and produce valid backup and SGS review',async()=>{
+ const cid='integration-academic',sid='90123',wid='integration-work',base='teachingAssignments/'+cid;
+ const teacher=db('teacher'),admin=db('admin'),outsider=db('candidate'),actor='teacher';
+ const parents=[
+  {path:'students/'+sid,data:{code:sid,name:'Synthetic Integration',active:true}},
+  {path:base,data:{teacherUid:actor,roomId:'R1',subjectId:'ENG',termId:'T1',active:true}},
+  {path:base+'/roster/'+sid,data:{studentId:sid,name:'Synthetic Integration',active:true}},
+  {path:base+'/work/'+wid,data:{title:'Synthetic Work',maxScore:10,active:true}},
+  {path:base+'/work/'+wid+'/submissions/'+sid,data:{studentId:sid,score:7,submitted:true,updatedBy:actor,updatedAt:Timestamp.fromMillis(1000)}}
+ ];
+ await env.withSecurityRulesDisabled(async c=>{for(const r of parents)await setDoc(doc(c.firestore(),r.path),r.data)});
+ const paths=[base+'/qualitativeAssessments/'+sid,base+'/termBonusDrafts/'+sid,base+'/assessmentSettings/preset',base+'/gradingSettings/profile',base+'/assignmentCategories/'+wid];
+ const a=blankAssessment();a.character[1]='0';a.character[3]='2';a.reading[4]='3';
+ const selection={character:[2,4,5],reading:[2,4,5]};
+ const profile={...defaultGradingProfile(),policy:{mode:'custom',decimals:0,threshold:.75},bonusEnabled:true};
+ assert.equal((await loadAssessment(teacher,cid,sid)).revision,0);
+ assert.equal((await loadBonus(teacher,cid,sid)).revision,0);
+ assert.equal((await loadPreset(teacher,cid)).revision,0);
+ assert.equal((await loadGradingProfile(teacher,cid)).revision,0);
+ assert.equal((await loadWorkCategory(teacher,cid,wid)).revision,0);
+ const operations=[
+  [()=>saveAssessment(teacher,cid,sid,actor,0,a),()=>saveAssessment(teacher,cid,sid,actor,1,{...a,characterOverall:'3'})],
+  [()=>saveBonus(teacher,cid,sid,actor,0,{mid:'0',final:''}),()=>saveBonus(teacher,cid,sid,actor,1,{mid:'1.25',final:'0'})],
+  [()=>savePreset(teacher,cid,actor,0,selection),()=>savePreset(teacher,cid,actor,1,{character:[2,4],reading:[2,4,5]})],
+  [()=>saveGradingProfile(teacher,cid,actor,0,profile),()=>saveGradingProfile(teacher,cid,actor,1,{...profile,policy:{...profile.policy,threshold:.8}})],
+  [()=>saveWorkCategory(teacher,cid,wid,actor,0,0),()=>saveWorkCategory(teacher,cid,wid,actor,1,1)]
+ ];
+ for(const [create,edit] of operations){assert.deepEqual(await create(),{revision:1,changed:true});assert.deepEqual(await edit(),{revision:2,changed:true});await assert.rejects(create);}
+ const saved=await loadAssessment(teacher,cid,sid);
+ assert.equal(saved.revision,2);assert.equal(saved.draft.character[1],'0');assert.equal(saved.draft.character[4],'');assert.equal(saved.draft.characterOverall,'3');
+ assert.deepEqual(await loadBonus(teacher,cid,sid),{revision:2,draft:{mid:'1.25',final:'0'}});
+ assert.deepEqual(await loadPreset(teacher,cid),{revision:2,selection:{character:[2,4],reading:[2,4,5]}});
+ assert.equal((await loadGradingProfile(teacher,cid)).profile.policy.threshold,.8);
+ assert.deepEqual(await loadWorkCategory(teacher,cid,wid),{revision:2,category:1});
+ assert.deepEqual(await saveAssessment(teacher,cid,sid,actor,2,saved.draft),{revision:2,changed:false});
+ for(const path of paths)await assertFails(getDoc(doc(outsider,path)));
+ await assertFails(saveBonus(outsider,cid,sid,'candidate',2,{mid:'9',final:'0'}));
+ const packet=savedAssessmentSgsPlan({scope:{course:cid,term:'T1',room:'R1',subject:'ENG'},roster:[sid],ids:[sid],selection,saved:{[sid]:saved},createdAt:'2026-12-01T03:00:00Z'});
+ assert.deepEqual(packet.cells.map(c=>[c.field,c.level]),[['character2',0],['character4',2],['reading5',3]]);
+ assert.equal(packet.blank,3);
+ const encode=v=>v instanceof Timestamp?{$type:'timestamp',seconds:v.seconds,nanoseconds:v.nanoseconds}:Array.isArray(v)?v.map(encode):v&&typeof v==='object'?Object.fromEntries(Object.entries(v).map(([k,x])=>[k,encode(x)])):v;
+ const rows=[];
+ for(const path of ['profiles/teacher','rooms/R1','subjects/ENG','terms/T1',...parents.map(r=>r.path),...paths]){
+  const snap=await getDoc(doc(admin,path));assert.ok(snap.exists(),path);rows.push({path,data:encode(snap.data())});
+ }
+ for(const path of paths){const histories=await getDocs(collection(admin,path+'/history'));assert.equal(histories.size,1);for(const h of histories.docs)rows.push({path:h.ref.path,data:encode(h.data())});}
+ assert.deepEqual(inspectBackup({format:'gradeflow-firestore-v1',project:'gradeflow-next',rows}).issues,[]);
+ assert.equal(compareBackup(rows,structuredClone(rows)).equal,rows.length);
+ assert.equal((await getDoc(doc(admin,base+'/work/'+wid+'/submissions/'+sid))).data().score,7);
 });
