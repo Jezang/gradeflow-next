@@ -1,3 +1,4 @@
+import {restoreWorkCategories,changedWorkCategories,workCategoryWritePlan,validateWorkCategory} from '../lib/assignment-memory.ts';
 import {gradingProfileToStored,gradingProfileFromStored,gradingProfileWritePlan} from '../lib/grading-profile.ts';
 import {blankBonus,bonusToStored,bonusFromStored,bonusWritePlan} from '../lib/bonus-persistence.ts';
 import test from 'node:test';
@@ -118,4 +119,21 @@ test('standard grading profile preserves criteria, custom rounding and bonus cho
  for(const criteria of ['80,80,70,65,60,55,50','80.123,75,70,65,60,55,50','101,75,70,65,60,55,50','80,75,70,65,60,55,0'])assert.throws(()=>gradingProfileToStored({...p,criteria}));
  for(const bad of [{...v,thresholdCents:0},{...v,thresholdCents:101},{...v,decimals:3},{...v,mode:'bad'},{...v,criteria:[8000,7500,7000,6500,6000,5500,5500]},{...v,bonusEnabled:'true'}])assert.throws(()=>gradingProfileFromStored(bad));
  assert.throws(()=>gradingProfileWritePlan(old,0,p));
+});
+
+test('assignment memory restores only active work IDs and never infers categories for new work',()=>{
+ const saved={a:0,b:1,archived:3,c:null};
+ assert.deepEqual(restoreWorkCategories(['b','a','new','c'],saved),{b:1,a:0});
+ assert.deepEqual(changedWorkCategories(['a','b','new','c'],{a:0,b:2,new:3},saved),['b','new']);
+ assert.deepEqual(changedWorkCategories(['a','b'],{},saved),['a','b']);
+ assert.equal(workCategoryWritePlan(null,0,0).kind,'create');
+ assert.equal(workCategoryWritePlan(null,0,null).kind,'unchanged');
+ const old={revision:1,values:{category:0}};
+ assert.equal(workCategoryWritePlan(old,1,0).kind,'unchanged');
+ const cleared=workCategoryWritePlan(old,1,null);assert.equal(cleared.kind,'update');assert.equal(cleared.revision,2);assert.equal(cleared.before.category,0);
+ assert.throws(()=>workCategoryWritePlan(old,0,2));
+ for(const bad of [-1,4,1.5,'0',undefined])assert.throws(()=>validateWorkCategory(bad));
+ assert.throws(()=>restoreWorkCategories(['a','a'],saved));assert.throws(()=>restoreWorkCategories(['a/b'],saved));
+ assert.throws(()=>changedWorkCategories(['a'],{a:4},saved));
+ const special=restoreWorkCategories(['__proto__'],JSON.parse('{"__proto__":0}'));assert.equal(Object.getPrototypeOf(special),Object.prototype);assert.equal(special['__proto__'],0);
 });
