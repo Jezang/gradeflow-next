@@ -213,3 +213,32 @@ test('same event item cannot be acquired twice through gifts and store purchases
  assert.throws(()=>claimDemoEvent(another,another.events[1].id,'demo-1','2026-12-01'));
  assert.equal(walletSummary(gifted,'demo-1').balance,12);
 });
+
+import {DEMO_QR_SESSION} from '../lib/qr-merit-rehearsal.ts';
+import {DEFAULT_MERIT_POLICY,attendanceCredit,recordMeritCheckin} from '../lib/merit-approval-rehearsal.ts';
+test('unified wallet earns from validated attendance and spends the same credit only once',()=>{
+ const empty=newMeritState(DEFAULT_MERIT_POLICY,'zero'),token=demoQr(DEMO_QR_SESSION);
+ assert.equal(walletSummary(empty,'demo-1').balance,0);
+ assert.throws(()=>requestMerit(empty,'demo-1','before',1));
+ assert.throws(()=>recordMeritCheckin(empty,'wrong','demo-1',1000));
+ assert.throws(()=>recordMeritCheckin(empty,token,'demo-1',3000));
+ const earned=recordMeritCheckin(empty,token,'demo-1',1000);
+ assert.equal(attendanceCredit(earned,'demo-1').balance,5);
+ assert.equal(walletSummary(earned,'demo-1').balance,5);
+ assert.equal(walletSummary(earned,'demo-2').balance,0);
+ assert.throws(()=>recordMeritCheckin(earned,token,'demo-1',2000));
+ const pending=requestMerit(earned,'demo-1','before',1);
+ assert.equal(costumeSummary(pending,'demo-1').available,0);
+ assert.throws(()=>purchaseCostume(pending,'demo-1','sakura-frame'));
+ const approved=decideMerit(pending,'demo-request-1','approved','OK',TEACHER);
+ assert.equal(walletSummary(approved,'demo-1').balance,0);
+ assert.equal(attendanceCredit(approved,'demo-1').balance,5);
+ assert.throws(()=>recordMeritCheckin(approved,token,'demo-1',1000));
+ const late=recordMeritCheckin(approved,token,'demo-2',2000);
+ assert.equal(walletSummary(late,'demo-2').balance,2);
+ const bought=purchaseCostume(late,'demo-2','sakura-frame');
+ assert.equal(walletSummary(bought,'demo-2').balance,0);
+ assert.equal(walletSummary(bought,'demo-1').balance,0);
+ assert.throws(()=>requestMerit(bought,'demo-2','before',1));
+ assert.equal(empty.attendance.length,0);
+});
