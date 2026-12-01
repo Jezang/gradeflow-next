@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {academicPreview,ACADEMIC_HEADERS,sgsClipboardPlan,sgsMockRows,sgsMockFill,SGS_MOCK_KEYS,sgsMockPaginatedFill,sgsMockEnglishCharacterFill,sgsNumberedSlotPlan,sgsStandardPlan,sgsScoreSnapshot} from '../lib/academic-bridge.ts';
+import test from 'node:test';import assert from 'node:assert/strict';import {academicPreview,ACADEMIC_HEADERS,sgsClipboardPlan,sgsMockRows,sgsMockFill,SGS_MOCK_KEYS,sgsMockPaginatedFill,sgsMockEnglishCharacterFill,sgsNumberedSlotPlan,sgsStandardPlan,sgsScoreSnapshot,sgsReferenceFile,readSgsReferenceFile} from '../lib/academic-bridge.ts';
 const scores=[{weight:30,earned:28,possible:30,complete:true},{weight:20,earned:18,possible:20,complete:true},{weight:30,earned:20,possible:30,complete:true},{weight:20,earned:13.5,possible:20,complete:true}];
 const base={scope:{course:'demo',term:'2/2569',subject:'TEST',room:'demo'},rows:[{id:'00001',name:'Synthetic',scores,percent:79.5}],bonusEnabled:true,bonuses:{'00001':{mid:'5',final:'1'}},policy:{mode:'nearest',decimals:0,threshold:.5},criteria:'80,75,70,65,60,55,50'};
 test('standard four parts stay separate from actual applied bonus and final rounding',()=>{const p=academicPreview(base);assert.equal(p.ready,1);assert.deepEqual(p.rows[0].cells,['00001','Synthetic',28,18,4,50,20,13.5,1,34.5,79.5,84.5,85,'4','พร้อมตรวจทาน']);assert.deepEqual(p.table[4],ACADEMIC_HEADERS)});
@@ -142,4 +142,20 @@ test('SGS reusable snapshot distinguishes missing from zero and compares changed
  assert.throws(()=>sgsStandardPlan(data,ids,'mid',undefined,['midExam'],undefined,'unchanged'));
  const incomplete=academicPreview({...base,rows:[{...base.rows[0],percent:null,scores:scores.map((s,i)=>i===3?{...s,complete:false}:s)}]});
  assert.equal(sgsScoreSnapshot(incomplete),'00001\t28\t18\t20\t');
+});
+
+test('SGS portable reference validates scope and roster and never represents an SGS receipt',()=>{
+ const data=academicPreview(base),stamp='2026-12-01T03:00:00.000Z';
+ const raw=sgsReferenceFile(base.scope,data,stamp),file=JSON.parse(raw);
+ assert.equal(file.kind,'gradeflow-reference-only');assert.equal(file.scores,sgsScoreSnapshot(data));
+ assert.deepEqual(readSgsReferenceFile(base.scope,data,raw),{scores:file.scores,createdAt:stamp});
+ for(const key of ['course','term','room','subject'])assert.throws(()=>readSgsReferenceFile({...base.scope,[key]:'other'},data,raw));
+ assert.throws(()=>readSgsReferenceFile(base.scope,data,JSON.stringify({...file,kind:'sgs-receipt'})));
+ assert.throws(()=>readSgsReferenceFile(base.scope,data,JSON.stringify({...file,scores:'99999\t28\t18\t20\t13.5'})));
+ assert.throws(()=>readSgsReferenceFile(base.scope,data,JSON.stringify({...file,createdAt:'invalid'})));
+ assert.throws(()=>readSgsReferenceFile(base.scope,data,'not JSON'));
+ assert.throws(()=>sgsReferenceFile(base.scope,data,'invalid'));
+ const changed=academicPreview({...base,rows:[{...base.rows[0],scores:scores.map((s,i)=>i===1?{...s,earned:19}:s)}]});
+ const loaded=readSgsReferenceFile(base.scope,changed,raw);
+ assert.equal(sgsStandardPlan(changed,'00001','mid',undefined,['midExam'],loaded.scores).keyed,'00001\t19');
 });
