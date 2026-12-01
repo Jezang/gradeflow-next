@@ -87,3 +87,44 @@ test('draft rejects invalid choice, nonconflicts, blank scores, malformed or ove
  assert.throws(()=>buildReviewDraft(draftScope,[{...draftRows[0],webScore:null}],{'00001':'web'}));
  for(const raw of ['not-json','null','{}',' '.repeat(262145)])assert.throws(()=>restoreReviewDraft(raw,draftScope,draftRows));
 });
+
+import {buildSyncMemory,readSyncMemory} from '../lib/sheet-two-way.ts';
+const memoryRows=[
+ {studentId:'00001',row:5,webScore:0,sheetScore:0,state:'same'},
+ {studentId:'00002',row:6,webScore:3,sheetScore:3,state:'same'},
+ {studentId:'00003',row:7,webScore:2,sheetScore:4,state:'conflict'},
+ {studentId:'00004',row:8,webScore:null,sheetScore:null,state:'same'},
+ {studentId:'00005',row:9,webScore:3,sheetScore:3,state:'protected'},
+];
+test('memory requires teacher confirmation and only retains equal numeric scores including zero',()=>{
+ assert.throws(()=>buildSyncMemory(draftScope,5,memoryRows,false));
+ const raw=buildSyncMemory(draftScope,5,memoryRows,true);
+ assert.deepEqual([...readSyncMemory(raw,draftScope,5,memoryRows)],[['00001',0],['00002',3]]);
+ assert.throws(()=>buildSyncMemory(draftScope,5,memoryRows.slice(2),true));
+});
+test('restored memory detects either changed side, both edits, and never clears scores automatically',()=>{
+ const raw=buildSyncMemory(draftScope,5,memoryRows,true);
+ const next=memoryRows.map((r,i)=>i===0?{...r,webScore:1,state:'conflict'}:i===1?{...r,sheetScore:4,state:'conflict'}:r);
+ const mem=readSyncMemory(raw,draftScope,5,next);
+ const decide=(id,web,sheet)=>decideTwoWay({...cell,baseline:mem.get(id),web,sheet});
+ assert.deepEqual(decide('00001',1,0),{state:'toSheet',proposed:1});
+ assert.deepEqual(decide('00002',3,4),{state:'toWeb',proposed:4});
+ assert.equal(decide('00002',2,4).state,'conflict');
+ assert.equal(decide('00002',3,'').state,'clearReview');
+ assert.equal(decide('00003',2,4).state,'conflict');
+ assert.equal(decideTwoWay({...cell,baseline:mem.get('00002'),web:3,sheet:4,formula:true}).state,'protected');
+});
+test('memory rejects wrong scope, maximum, moved students, duplicates, and malformed score values',()=>{
+ const raw=buildSyncMemory(draftScope,5,memoryRows,true);
+ assert.throws(()=>readSyncMemory(raw,'wrong room',5,memoryRows));
+ assert.throws(()=>readSyncMemory(raw,draftScope,6,memoryRows));
+ assert.throws(()=>readSyncMemory(raw,draftScope,5,[{...memoryRows[0],row:12},...memoryRows.slice(1)]));
+ for(const v of [-1,6,null,'0']){
+  const obj=JSON.parse(raw);obj.entries[0].score=v;
+  assert.throws(()=>readSyncMemory(JSON.stringify(obj),draftScope,5,memoryRows));
+ }
+ const dup=JSON.parse(raw);dup.entries.push(dup.entries[0]);
+ assert.throws(()=>readSyncMemory(JSON.stringify(dup),draftScope,5,memoryRows));
+ assert.throws(()=>readSyncMemory(raw,draftScope,5,[...memoryRows,memoryRows[0]]));
+ assert.throws(()=>readSyncMemory(' '.repeat(262145),draftScope,5,memoryRows));
+});
