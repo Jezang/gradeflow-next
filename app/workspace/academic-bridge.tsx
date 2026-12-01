@@ -2,6 +2,7 @@
 import {useLayoutEffect,useRef,useState} from 'react';
 import {academicPreview,ACADEMIC_HEADERS,type AcademicScope,type AcademicRow} from '../../lib/academic-bridge';
 import {scoreExportXlsx} from '../../lib/score-export-xlsx';
+import AssessmentReview from './assessment-review';
 import type {RoundingPolicy} from '../../lib/score-rounding';
 type Props={scope:AcademicScope;rows:AcademicRow[];bonusEnabled:boolean;bonuses:Record<string,{mid:string;final:string}>;policy:RoundingPolicy;criteria:string};
 export default function AcademicBridge(props:Props){
@@ -10,7 +11,7 @@ export default function AcademicBridge(props:Props){
  const identity=data?JSON.stringify(data.table):null;
  const [snapshot,setSnapshot]=useState({identity,version:0});
  if(snapshot.identity!==identity)setSnapshot({identity,version:snapshot.version+1});
- return data?<Review key={snapshot.version} scope={props.scope} data={data}/>:<p role="alert">Academic Bridge: {error}</p>;
+ return data?<><Review key={snapshot.version} scope={props.scope} data={data}/><AssessmentReview key={'assessment-'+snapshot.version} scope={props.scope} data={data}/></>:<p role="alert">Academic Bridge: {error}</p>;
 }
 function Review({scope,data}:{scope:AcademicScope;data:ReturnType<typeof academicPreview>}){
  const [open,setOpen]=useState(false),[approved,setApproved]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
