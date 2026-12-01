@@ -8,3 +8,12 @@
 .champions-rehearsal-badge{display:flex;flex-direction:column;align-items:center;gap:5px;text-align:center;border:1px solid var(--surface-border,#e8d5e0);border-radius:14px;padding:12px;min-width:0;overflow-wrap:anywhere;background:var(--soft,#fff5fa)}
 .champions-rehearsal-badge span{font-size:.8rem}
 @media(max-width:340px){.champions-rehearsal-grid{grid-template-columns:1fr}}
+
+.sakura-studio-controls{background:linear-gradient(120deg,#fff5fa,#f1faf3)}
+.sakura-studio-controls p{margin:8px 0;color:#526658}
+.sakura-studio-nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.sakura-studio-nav button{min-width:0;min-height:44px;padding:6px;border:1px solid #e5cbd8;border-radius:12px;background:#fff;color:#79546b;font-weight:600}
+.sakura-studio-nav button[aria-pressed=true]{background:#f4dce9;border-color:#bd749a;color:#713b57}
+.sakura-studio-nav button:focus-visible{outline:2px solid #8d5576;outline-offset:2px}
+.sakura-studio-panel[hidden]{display:none!important}
+@media(max-width:600px){.sakura-studio-nav{grid-template-columns:repeat(3,minmax(0,1fr))}}
