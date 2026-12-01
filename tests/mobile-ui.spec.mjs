@@ -152,3 +152,88 @@ test('mobile teacher exam monitor filters review cues and simulates progress wit
  await expect(page.locator('.exam-monitor-card').filter({hasText:'เลขที่ 1 ·'})).toContainText('16/20');
  await noPageOverflow(page);
 });
+
+async function openSakura(page){
+ await page.goto('/local/sakura-rehearsal');
+ await expect(page.locator('[data-sakura-ready="true"]')).toBeVisible();
+}
+test('Sakura QR rehearsal rejects duplicate and expired scans and isolates attendance merit',async({page})=>{
+ await openSakura(page);
+ await page.getByRole('button',{name:'ทดลอง QR Attendance'}).click();
+ await expect(page.getByAltText('QR เช็กชื่อจำลอง')).toBeVisible();
+ await page.getByRole('button',{name:'จำลองการสแกน'}).click();
+ await expect(page.getByText('5 Petals',{exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'จำลองการสแกน'}).click();
+ await expect(page.getByText(/ปฏิเสธการสแกน/)).toBeVisible();
+ await expect(page.getByText('5 Petals',{exact:true})).toBeVisible();
+ await page.getByLabel('นักเรียน',{exact:true}).selectOption('demo-2');
+ await page.getByLabel('เวลาเข้าเรียน',{exact:true}).selectOption('2000');
+ await page.getByRole('button',{name:'จำลองการสแกน'}).click();
+ await expect(page.getByText('2 Petals',{exact:true})).toBeVisible();
+ await page.getByLabel('นักเรียน',{exact:true}).selectOption('demo-3');
+ await page.getByLabel('เวลาเข้าเรียน',{exact:true}).selectOption('3000');
+ await page.getByRole('button',{name:'จำลองการสแกน'}).click();
+ await expect(page.getByText(/ปฏิเสธการสแกน/)).toBeVisible();
+ await expect(page.getByText('0 Petals',{exact:true})).toBeVisible();
+ await noPageOverflow(page);
+});
+test('Sakura shared wallet reserves score requests, grants free event costumes and keeps students isolated',async({page})=>{
+ await openSakura(page);
+ await page.getByLabel('นักเรียน',{exact:true}).selectOption('demo-3');
+ await page.getByRole('button',{name:'ส่งคำขอจำลอง'}).click();
+ await expect(page.getByText('คงเหลือ 5 · สำรองคำขอ 5 · ใช้ซื้อชุดได้ 0 Petals',{exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'สวมใส่ School Day',exact:true}).click();
+ await page.getByLabel('หมวดร้านค้า',{exact:true}).selectOption('premium');
+ await expect(page.getByRole('button',{name:'แลก Christmas Starlight',exact:true})).toBeDisabled();
+ await page.getByRole('button',{name:'สร้างกิจกรรมจำลอง'}).click();
+ await page.getByLabel('วันที่ทดลอง (รวมวันสิ้นสุด)',{exact:true}).fill('2026-12-26');
+ await expect(page.getByRole('button',{name:'รับรางวัลจำลอง'})).toBeDisabled();
+ await page.getByLabel('วันที่ทดลอง (รวมวันสิ้นสุด)',{exact:true}).fill('2026-12-25');
+ await page.getByRole('button',{name:'พักกิจกรรม',exact:true}).click();
+ await expect(page.getByRole('button',{name:'รับรางวัลจำลอง'})).toBeDisabled();
+ await page.getByRole('button',{name:'เปิดกิจกรรม',exact:true}).click();
+ await page.getByRole('button',{name:'รับรางวัลจำลอง'}).click();
+ await expect(page.getByRole('button',{name:'รับแล้ว',exact:true})).toBeDisabled();
+ await page.getByRole('button',{name:'สวมใส่ Christmas Starlight',exact:true}).click();
+ await expect(page.getByText('คงเหลือ 5 · สำรองคำขอ 5 · ใช้ซื้อชุดได้ 0 Petals',{exact:true})).toBeVisible();
+ await expect(page.getByRole('button',{name:'อนุมัติ นักเรียนจำลอง 3',exact:true})).toBeDisabled();
+ await page.getByLabel('เหตุผลการตรวจสอบ').fill('Synthetic review');
+ await page.getByRole('button',{name:'อนุมัติ นักเรียนจำลอง 3',exact:true}).click();
+ await expect(page.getByText('คงเหลือ 0 Petals · ใช้แล้ว 5 · คะแนนอนุมัติจำลอง 1',{exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'สวมใส่ Christmas Starlight',exact:true}).click();
+ await page.getByLabel('นักเรียน',{exact:true}).selectOption('demo-2');
+ await expect(page.getByRole('button',{name:'แลก Christmas Starlight',exact:true})).toBeEnabled();
+ await noPageOverflow(page);
+ await page.reload();
+ await expect(page.locator('[data-sakura-ready="true"]')).toBeVisible();
+ await expect(page.getByText('ยังไม่มีกิจกรรม',{exact:true})).toBeVisible();
+});
+test('Sakura avatar exports local PNG and invalidates preview when character changes',async({page})=>{
+ await openSakura(page);
+ const profile=page.locator('.profile-rehearsal');
+ await profile.getByLabel('ตัวละครฟรี',{exact:true}).selectOption('rabbit');
+ await profile.getByRole('button',{name:'เปิดแอนิเมชัน'}).click();
+ await expect(profile.locator('.profile-rehearsal-motion')).toBeVisible();
+ await page.emulateMedia({reducedMotion:'reduce'});
+ expect(await profile.locator('.profile-rehearsal-motion .avatar-studio-character').evaluate(el=>getComputedStyle(el).animationName)).toBe('none');
+ await profile.getByText('Share Studio · My Sakura Avatar',{exact:true}).click();
+ await profile.getByRole('button',{name:'สร้างภาพ PNG'}).click();
+ const image=profile.getByAltText('ภาพตัวอย่างสำหรับแชร์');
+ await expect(image).toBeVisible({timeout:20000});
+ await expect.poll(()=>image.evaluate(el=>[el.naturalWidth,el.naturalHeight])).toEqual([1080,1920]);
+ await expect(profile.getByRole('link',{name:'บันทึก PNG'})).toHaveAttribute('download','sakura-avatar-story.png');
+ await profile.getByLabel('ขนาดภาพ').selectOption('post');
+ await expect(image).toHaveCount(0);
+ await profile.getByRole('button',{name:'สร้างภาพ PNG'}).click();
+ await expect(image).toBeVisible({timeout:20000});
+ await expect.poll(()=>image.evaluate(el=>[el.naturalWidth,el.naturalHeight])).toEqual([1080,1080]);
+ await profile.getByLabel('ตัวละครฟรี',{exact:true}).selectOption('panda');
+ await expect(image).toHaveCount(0);
+ await noPageOverflow(page);
+});
+test('preview Sakura routes remain unavailable in local disabled-Firebase mode',async({page})=>{
+ for(const path of ['/staging/qr-merit','/staging/merit-approval']){
+  const response=await page.goto(path);
+  expect(response?.status()).toBe(404);
+ }
+});
