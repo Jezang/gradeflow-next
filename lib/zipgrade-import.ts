@@ -43,3 +43,22 @@ export function previewZipGrade(input:{file:ZipFile;room:string;mode:'roll'|'id'
  const result=previewExam({rows,idCol:0,scoreCol:1,rawMax:meta.rawMax,targetMax,decimals,roster,rounding:input.rounding,threshold:input.threshold});
  return {...result,outside,unmatched,meta,results:result.results.map(r=>({...r,sourceNames:matched.get(r.id)??[],name:roster.find(x=>x.id===r.id)?.name??'',no:roster.find(x=>x.id===r.id)?.no}))};
 }
+
+// Explicit review selection, not a grade-write payload. Only numerically valid proposals are eligible.
+type ZipPreview=ReturnType<typeof previewZipGrade>;
+export function zipReviewKey(preview:ZipPreview,room:string,targetMax:number,mode:'roll'|'id',policy:{mode:string;decimals:number;threshold:number}){
+ return JSON.stringify([normalizeZipRoom(room),targetMax,mode,policy.mode,policy.decimals,policy.threshold,preview.meta.quiz,preview.meta.rawMax,
+  preview.results.map(r=>[r.id,r.no,r.name,r.sourceNames,r.previous,r.raw,r.converted,r.proposed,r.state]),preview.unmatched,preview.outside]);
+}
+export function buildZipReview(preview:ZipPreview,selected:readonly string[],room:string,targetMax:number,confirmed:boolean){
+ const normalized=normalizeZipRoom(room);
+ if(!confirmed||!normalized||!Number.isFinite(targetMax)||targetMax<=0||targetMax>10000||!selected.length||selected.length>500||new Set(selected).size!==selected.length)throw Error('กรุณายืนยันรายการตรวจคะแนน');
+ const byId=new Map(preview.results.map(r=>[r.id,r]));
+ if(byId.size!==preview.results.length||!preview.meta.rooms.some(r=>r.room===normalized))throw Error('รายชื่อหรือห้องไม่ถูกต้อง');
+ const entries=selected.map(id=>{
+  const r=byId.get(id);
+  if(!r||!['proposed','conflict'].includes(r.state)||typeof r.proposed!=='number'||!Number.isFinite(r.proposed)||r.proposed<0||r.proposed>targetMax||typeof r.raw!=='number'||!Number.isFinite(r.raw)||r.raw<0||r.raw>preview.meta.rawMax||r.previous===r.proposed)throw Error('พบรายการที่ไม่สามารถเลือกได้');
+  return {id,previous:r.previous,raw:r.raw,proposed:r.proposed,state:r.state};
+ });
+ return {version:1,kind:'zipgrade-review-only',writeStatus:'not-written',room:normalized,quiz:preview.meta.quiz,rawMax:preview.meta.rawMax,targetMax,entries};
+}
