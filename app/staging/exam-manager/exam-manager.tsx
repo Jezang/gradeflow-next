@@ -8,7 +8,7 @@ export default function ExamManager(){
  const [title,setTitle]=useState('English Midterm'),[room,setRoom]=useState('DEMO'),[period,setPeriod]=useState<ExamDraft['period']>('midterm');
  const [opens,setOpens]=useState(''),[closes,setCloses]=useState(''),[duration,setDuration]=useState('30'),[max,setMax]=useState('20');
  const [shuffleQuestions,setShuffleQuestions]=useState(true),[shuffleOptions,setShuffleOptions]=useState(true);
- const [questions,setQuestions]=useState<DraftQuestion[]>([sample]),[nextId,setNextId]=useState(2),[review,setReview]=useState<ReturnType<typeof reviewExamDraft>|null>(null),[message,setMessage]=useState('');
+ const [questions,setQuestions]=useState<DraftQuestion[]>(()=>[sample()]),[nextId,setNextId]=useState(2),[review,setReview]=useState<ReturnType<typeof reviewExamDraft>|null>(null),[message,setMessage]=useState('');
  const [form,setForm]=useState<SyntheticExamForm|null>(null),[seed,setSeed]=useState('1');
  const draft:ExamDraft={title,room,period,opensAt:thaiTime(opens),closesAt:thaiTime(closes),durationMinutes:Number(duration),targetMax:Number(max),shuffleQuestions,shuffleOptions,questions};
  const errors=validateExamDraft(draft);
