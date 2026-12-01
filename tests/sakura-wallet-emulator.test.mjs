@@ -133,3 +133,65 @@ test('verified session and assigned teacher scope gate every wallet operation in
   assert.equal((await wallet.collection('events').get()).size,3);
  }finally{await connection.close()}
 });
+
+test('synthetic profile persists owned slots and rejects stale revision, cross-student and client writes',async()=>{
+ const project='demo-gf-wallet-'+randomUUID().slice(0,8),sid='demo-1',uid='profile-student',teacher='profile-teacher';
+ const m=/^(127\.0\.0\.1|localhost):(\d{1,5})$/.exec(process.env.FIRESTORE_EMULATOR_HOST||'');
+ assert.ok(m&&Number(m[2])>=1&&Number(m[2])<=65535);
+ const env=await initializeTestEnvironment({projectId:project,firestore:{host:m[1],port:Number(m[2]),rules:"rules_version = '2'; service cloud.firestore { match /databases/{database}/documents { match /{path=**} { allow read, write: if false; } } }"}});
+ let conn;
+ try{
+  conn=openWalletEmulator(project);
+  let db=conn.db;
+  const course='teachingAssignments/demo-wallet-course';
+  const batch=db.batch();
+  for(const [path,data] of [
+   ['portalConfig/student',{enabled:true}],[course,{teacherUid:teacher,active:true}],
+   [course+'/roster/'+sid,{studentId:sid,active:true}],['students/'+sid,{active:true}],
+   ['studentPortalBindings/'+uid,{uid,studentId:sid,active:true,credentialVersion:'v1',minAuthTime:0}],
+   ['studentPortalOwners/'+sid,{uid,studentId:sid}],['profiles/'+teacher,{role:'teacher',active:true}]
+  ])batch.set(db.doc(path),data);
+  await batch.commit();
+  const identities={student:{uid,firebase:{sign_in_provider:'custom'},gradeflowStudentSession:'v1',auth_time:100},teacher:{uid:teacher,email_verified:true},other:{uid:'other-profile-student',firebase:{sign_in_provider:'custom'},gradeflowStudentSession:'v1',auth_time:100}};
+  const verifier={async verifyIdToken(t,checkRevoked){assert.equal(checkRevoked,true);if(!identities[t])throw Error('Invalid token');return identities[t]}};
+  const act=(action,token='student',student=sid)=>authorizedWalletOperation(db,verifier,token,student,action);
+  const read=()=>act({kind:'profile-read'});
+  const initial=await read();
+  assert.equal(initial.revision,0);assert.equal(initial.config.animal,'cat');
+  const profile=()=>db.doc('sakuraProfileRehearsal/'+sid),wallet=()=>db.doc('sakuraWalletRehearsal/'+sid);
+  assert.equal((await profile().get()).exists,false);
+  await assert.rejects(act({kind:'profile-read'},'teacher'));
+  await assert.rejects(act({kind:'profile-read'},'other'));
+  await assert.rejects(act({kind:'profile-read'},'student','demo-2'));
+  await assert.rejects(act({kind:'profile-equip',item:'sakura-frame',revision:0}));
+  await assert.rejects(act({kind:'profile-animal',animal:'dragon',revision:0}));
+  await assert.rejects(act({kind:'profile-animal',animal:'rabbit'}));
+  assert.equal((await profile().get()).exists,false);
+  await act({kind:'attendance',token:sampleQr,at:1000});
+  await act({kind:'costume',item:'sakura-frame'});
+  const savedWallet=(await wallet().get()).data(),eventCount=(await wallet().collection('events').get()).size;
+  const free=await act({kind:'profile-equip',item:'starter-matcha',revision:0});
+  assert.equal(free.config.outfit,'mint');assert.equal(free.revision,1);
+  const frame=await act({kind:'profile-equip',item:'sakura-frame',revision:1});
+  assert.equal(frame.config.frame,'rose');assert.equal(frame.config.outfit,'mint');assert.equal(frame.revision,2);
+  assert.deepEqual(await act({kind:'profile-equip',item:'sakura-frame',revision:2}),frame);
+  const attempts=await Promise.allSettled(['rabbit','panda'].map(animal=>act({kind:'profile-animal',animal,revision:2})));
+  assert.equal(attempts.filter(x=>x.status==='fulfilled').length,1);
+  const chosen=await read();assert.equal(chosen.revision,3);
+  assert.ok(['rabbit','panda'].includes(chosen.config.animal));assert.equal(chosen.config.frame,'rose');
+  await assert.rejects(act({kind:'profile-reset',revision:2}));
+  assert.equal((await profile().get()).get('updatedBy'),uid);
+  const client=env.authenticatedContext(uid).firestore(),direct=doc(client,'sakuraProfileRehearsal',sid);
+  await assertFails(getDoc(direct));await assertFails(setDoc(direct,{revision:999,animal:'cat',slots:{frame:'champion-royal'}}));
+  await conn.close();conn=null;
+  conn=openWalletEmulator(project);db=conn.db;
+  assert.deepEqual(await read(),chosen);
+  const reset=await act({kind:'profile-reset',revision:3});
+  assert.equal(reset.config.animal,'cat');assert.equal(reset.config.frame,'none');assert.equal(reset.revision,4);
+  assert.deepEqual((await wallet().get()).data(),savedWallet);
+  assert.equal((await wallet().collection('events').get()).size,eventCount);
+  await db.doc('portalConfig/student').update({enabled:false});
+  await assert.rejects(read());await assert.rejects(act({kind:'profile-animal',animal:'rabbit',revision:4}));
+  assert.equal((await profile().get()).get('revision'),4);
+ }finally{if(conn)await conn.close();await env.cleanup()}
+});
