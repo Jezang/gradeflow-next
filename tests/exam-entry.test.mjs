@@ -89,3 +89,22 @@ test('local lab rejects wrong version, deadline, invalid options and timestamps'
   const d=JSON.parse(raw);edit(d);assert.throws(()=>readLabDraft(JSON.stringify(d),4000));
  }
 });
+
+import {demoMonitorRows,monitorSummary,filterMonitor,reviewSignals,simulateMonitorStep} from '../lib/exam-monitor-demo.ts';
+test('synthetic monitor counts distinct students, sorts and filters neutral review cues',()=>{
+ const rows=demoMonitorRows();
+ assert.deepEqual(monitorSummary(rows),{total:5,'not-started':1,running:2,submitted:1,expired:1,review:2});
+ assert.deepEqual(filterMonitor([...rows].reverse(),'review').map(r=>r.no),[2,5]);
+ assert.deepEqual(filterMonitor(rows,'running','2').map(r=>r.no),[2]);
+ assert.equal(filterMonitor(rows,'submitted','2').length,0);
+ assert.equal(reviewSignals(rows[1]),1);
+});
+test('synthetic monitor advances demo progress without modifying original rows or final attempts',()=>{
+ const rows=demoMonitorRows(),before=structuredClone(rows);
+ const next=simulateMonitorStep(rows);
+ assert.deepEqual(rows,before);
+ assert.equal(next[0].answered,16);assert.equal(next[3].status,'running');
+ assert.equal(next[2],rows[2]);assert.equal(next[4],rows[4]);
+ const later=simulateMonitorStep(next);assert.equal(later[0].status,'submitted');
+ assert.equal(monitorSummary(later).review,2);
+});
