@@ -358,7 +358,7 @@ test('assignment category memory is course scoped, active-work only and audited'
 
 test('academic adapters end-to-end persist, audit, reject stale edits and produce valid backup and SGS review',async()=>{
  const cid='integration-academic',sid='90123',wid='integration-work',base='teachingAssignments/'+cid;
- const teacher=db('teacher'),admin=db('admin'),outsider=db('candidate'),actor='teacher';
+ const teacher=db('teacher'),admin=db('owner'),outsider=db('candidate'),actor='teacher';
  const parents=[
   {path:'students/'+sid,data:{code:sid,name:'Synthetic Integration',active:true}},
   {path:base,data:{teacherUid:actor,roomId:'R1',subjectId:'ENG',termId:'T1',active:true}},
