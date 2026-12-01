@@ -1,0 +1,6 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {parseCriteria,summarizeCriteriaProgress} from '../lib/smart-criteria.ts';
+const base={title:'Synthetic',subject:'English',subjectId:'courseA',maxScore:20,submitted:true,score:0};
+test('criteria strictly descending and explicit decimal numbers',()=>{assert.deepEqual(parseCriteria('80,75,70,65,60,55,50'),[80,75,70,65,60,55,50]);for(const s of ['80,75,70,65,60,55,','80,75,70,70,60,55,50','101,75,70,65,60,55,50','0x50,75,70,65,60,55,50'])assert.equal(parseCriteria(s),null)});
+test('zero is graded, blanks remain pending or missing, same subject label separate course',()=>{const r=summarizeCriteriaProgress([{...base,id:'a'},{...base,id:'b',score:null},{...base,id:'c',score:null,submitted:false},{...base,id:'a',subjectId:'courseB',score:15}]);assert.deepEqual(r.map(x=>[x.earned,x.gradedMax,x.listedMax,x.remainingMax,x.graded,x.pending,x.missing]),[[0,20,60,40,1,1,1],[15,20,20,0,1,0,0]])});
+test('invalid or duplicate score fails closed',()=>{for(const works of [[{...base,id:'a',score:21}],[{...base,id:'a',submitted:false,score:0}],[{...base,id:'a'},{...base,id:'a'}]])assert.equal(summarizeCriteriaProgress(works)[0].invalid,true);assert.deepEqual(summarizeCriteriaProgress([]),[])});

@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { previewBulkRoster, type RosterPreviewRow } from '../../lib/bulk-roster-preview';
 import { summarizeWeightedGrades, type GradeWork } from '../../lib/weighted-grade-preview';
 import { provisionalGrade } from '../../lib/ranking';
+import {parseCriteria,GRADE_LABELS} from '../../lib/smart-criteria';
 
 const rosterStatus: Record<RosterPreviewRow['status'], string> = {
  new: 'ยังไม่อยู่ในรายวิชา · ต้องตรวจห้อง',
@@ -73,16 +74,15 @@ export function WeightedGradePreview({ students, works }: {
  const [categories, setCategories] = useState(initialCategories);
  const [assignments, setAssignments] = useState<Record<string, number>>({});
  const [draft, setDraft] = useState(thresholds.join(', '));
- const criteria = draft.split(',').map(value => Number(value.trim()));
- const validCriteria = criteria.length === 7 && criteria.every((value, i) =>
-  Number.isFinite(value) && value > 0 && value <= 100 && (i === 0 || value < criteria[i - 1]));
+ const criteria = parseCriteria(draft);
+ const validCriteria = criteria!==null;
  const rows = summarizeWeightedGrades(students, works, categories.map((category, index) => ({
   weight: category.weight.trim() ? Number(category.weight) : NaN,
   workIds: works.filter(work => (assignments[work.id] ?? 0) === index).map(work => work.id),
  })));
  return <div>
-  <h3>ตัวอย่างเกรดถ่วงน้ำหนัก</h3>
-  <p>ปรับหมวด น้ำหนัก และเกณฑ์สำหรับรายวิชานี้ การตั้งค่าใช้กับตัวอย่างบนหน้านี้</p>
+  <h3>Smart Criteria · ตัวอย่างเกรดถ่วงน้ำหนัก</h3>
+  <p>ปรับหมวด น้ำหนัก และเกณฑ์สำหรับรายวิชานี้ · ฉบับร่าง ยังไม่บันทึกหรือเผยแพร่ให้นักเรียน และไม่เปลี่ยนคะแนนจริง</p>
   {!works.length ? <p>ยังไม่มีงานที่เปิดใช้งาน</p> : <>
    {categories.map((category, index) => <div className="filters" key={index}>
     <label>ชื่อหมวด {index + 1}<input maxLength={60} value={category.name}
@@ -104,7 +104,7 @@ export function WeightedGradePreview({ students, works }: {
    </label>)}
    <label>เกณฑ์ 4, 3.5, 3, 2.5, 2, 1.5, 1 (%)<input value={draft}
     onChange={event => setDraft(event.target.value)} /></label>
-   {!validCriteria && <p role="alert">กรอกเกณฑ์ 7 ค่า จากมากไปน้อย ระหว่าง 0–100%</p>}
+   {!validCriteria && <p role="alert">กรอกเกณฑ์ 7 ค่า จากมากไปน้อย ระหว่าง 0–100%</p>}{criteria&&<details><summary>ตรวจตัวอย่างเกณฑ์ที่นักเรียนจะเห็น</summary><table><thead><tr><th>เกรด</th><th>ร้อยละขั้นต่ำ</th></tr></thead><tbody>{GRADE_LABELS.map((label,i)=><tr key={label}><td>{label}</td><td>{criteria[i]}%</td></tr>)}<tr><td>0</td><td>ต่ำกว่า {criteria[6]}%</td></tr></tbody></table><small>ตัวอย่างเท่านั้น ยังไม่ประกาศใช้</small></details>}
    {!rows ? <p role="status">น้ำหนักรวมต้องเท่ากับ 100% และทุกหมวดที่มีน้ำหนักต้องมีงานอย่างน้อยหนึ่งรายการ</p>
     : <div className="score-table-scroll" tabIndex={0} role="region" aria-label="ตัวอย่างเกรดถ่วงน้ำหนัก"><table className="sakura-score-table">
      <caption>คะแนนถ่วงน้ำหนักจะแสดงเมื่อให้คะแนนครบในทุกหมวดที่มีน้ำหนัก</caption>
@@ -112,7 +112,7 @@ export function WeightedGradePreview({ students, works }: {
       <th key={i} scope="col">{category.name.trim() || 'หมวด ' + (i + 1)}</th>)}
       <th scope="col">คะแนนถ่วงน้ำหนัก</th><th scope="col">เกรดจำลอง</th></tr></thead>
      <tbody>{rows.map(row => {
-      const grade = row.percent !== null && validCriteria
+      const grade = row.percent !== null && criteria!==null
        ? provisionalGrade({ ...row, expected: 1, submitted: 1, graded: 1, points: row.percent, maximum: 100 }, criteria)
        : null;
       return <tr key={row.id}><th scope="row">{row.name} · {row.id}</th>
