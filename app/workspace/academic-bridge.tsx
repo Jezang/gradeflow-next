@@ -11,7 +11,28 @@ export default function AcademicBridge(props:Props){
  const identity=data?JSON.stringify(data.table):null;
  const [snapshot,setSnapshot]=useState({identity,version:0});
  if(snapshot.identity!==identity)setSnapshot({identity,version:snapshot.version+1});
- return data?<><Review key={snapshot.version} scope={props.scope} data={data}/><SgsStandardClipboard key={'standard-'+snapshot.version} scope={props.scope} data={data}/><SgsRehearsal key={'rehearsal-'+snapshot.version}/><details className="panel"><summary>ตัวเลือก SGS ขั้นสูง · รายช่อง / จับคู่งาน 1–9</summary><SgsClipboard key={'sgs-'+snapshot.version} scope={props.scope} data={data}/><SgsNumberedRehearsal key={'slots-'+snapshot.version}/></details><AssessmentReview key={'assessment-'+snapshot.version} scope={props.scope} data={data}/></>:<p role="alert">Academic Bridge: {error}</p>;
+ const [view,setView]=useState<'scores'|'assessment'|'rehearsal'>('scores');
+ return data?<section className="academic-bridge-shell">
+  <h3>เครื่องมือวิชาการ · ปพ.5 และ SGS</h3>
+  <p className="academic-scope">{props.scope.subject} · ห้อง {props.scope.room} · ภาคเรียน {props.scope.term}</p>
+  <div className="academic-bridge-nav" role="group" aria-label="เลือกเครื่องมือวิชาการ">
+   {([{id:'scores',label:'คะแนนและ SGS'},{id:'assessment',label:'ผลประเมิน ปพ.5'},{id:'rehearsal',label:'ห้องทดลอง'}] as const).map(item=><button key={item.id} type="button" aria-pressed={view===item.id} onClick={()=>setView(item.id)}>{item.label}</button>)}
+  </div>
+  <p className="academic-note">สลับเมนูได้โดยไม่ปิดฉบับร่างในหน้านี้ · ก่อนเปลี่ยนรายวิชาหรือโหลดคะแนนใหม่ ให้บันทึกผลประเมินก่อน</p>
+  <div className="academic-view" hidden={view!=='scores'}>
+   <Review key={snapshot.version} scope={props.scope} data={data}/>
+   <SgsStandardClipboard key={'standard-'+snapshot.version} scope={props.scope} data={data}/>
+   <details className="panel"><summary>ตัวเลือก SGS ขั้นสูง · คัดลอกรายช่อง</summary><SgsClipboard key={'sgs-'+snapshot.version} scope={props.scope} data={data}/></details>
+  </div>
+  <div className="academic-view" hidden={view!=='assessment'}>
+   <AssessmentReview key={'assessment-'+snapshot.version} scope={props.scope} data={data}/>
+  </div>
+  <div className="academic-view" hidden={view!=='rehearsal'}>
+   <p>ข้อมูลสมมติเท่านั้น · ไม่เชื่อมระบบ SGS จริง</p>
+   <SgsRehearsal key={'rehearsal-'+snapshot.version}/>
+   <SgsNumberedRehearsal key={'slots-'+snapshot.version}/>
+  </div>
+ </section>:<p role="alert">Academic Bridge: {error}</p>;
 }
 function Review({scope,data}:{scope:AcademicScope;data:ReturnType<typeof academicPreview>}){
  const [open,setOpen]=useState(false),[approved,setApproved]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
