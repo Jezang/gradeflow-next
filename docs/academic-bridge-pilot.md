@@ -1,0 +1,2 @@
+# Sakura Academic Bridge
+Local reviewed XLSX of the selected standard 30/20/30/20 course, retaining 5-digit IDs as text, weighted components, applied supplemental points, original/adjusted/rounded totals and provisional grade. Incomplete or invalid rows cannot generate a grade. Review authorization resets on snapshot changes. Not an official SGS import file: no verified target schema, browser extension, write or login. No arbitrary redistribution of bonus/rounding into the four source columns; verify school rules and actual SGS fields before designing controlled autofill.

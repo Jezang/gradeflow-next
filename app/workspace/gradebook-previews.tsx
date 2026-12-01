@@ -1,6 +1,8 @@
 'use client';
 
 import { useState } from 'react';
+import AcademicBridge from './academic-bridge';
+import type {AcademicScope} from '../../lib/academic-bridge';
 import BulkBonus from './bulk-bonus';
 import { previewBulkRoster, type RosterPreviewRow } from '../../lib/bulk-roster-preview';
 import { summarizeWeightedGrades, type GradeWork } from '../../lib/weighted-grade-preview';
@@ -66,7 +68,8 @@ export function BulkRosterPreview({ roomId, ready, students, roster }: {
 const initialCategories = standardCourseCategories();
 const thresholds = [80, 75, 70, 65, 60, 55, 50];
 
-export function WeightedGradePreview({ students, works }: {
+export function WeightedGradePreview({ students, works, scope }: {
+ scope?: AcademicScope;
  students: { id: string; name: string }[];
  works: GradeWork[];
 }) {
@@ -135,6 +138,7 @@ export function WeightedGradePreview({ students, works }: {
       </tr>;
      })}</tbody>
     </table></div>}
+   {standard&&rows&&scope&&<AcademicBridge scope={scope} rows={rows} bonusEnabled={activeBonus} bonuses={bonuses} policy={totalPolicy} criteria={draft}/>}
   </>}
  </div>;
 }

@@ -217,6 +217,6 @@ export default function Scanner({uid,role,initialExam=false}:{uid:string;role:Ro
    {!summaryRows?.length&&<p role="status">ไม่พบนักเรียนตามเงื่อนไขที่เลือก</p>}
   </div>
  </>}
- {summary?.course === course && <WeightedGradePreview key={JSON.stringify(['weighted-grade',course])} students={sortByClassroomNumber(summary.rows,numbers)} works={summary.works} />}
+ {summary?.course === course && selected && <WeightedGradePreview key={JSON.stringify(['weighted-grade',course])} students={sortByClassroomNumber(summary.rows,numbers)} works={summary.works} scope={{course,term:String(selected.data.termId),subject:String(selected.data.subjectId),room:String(selected.data.roomId)}}/>}
  </section></div></details></>}</>}<small>รุ่นทดลอง: รองรับรหัสแบบแป้นพิมพ์และ USB ที่ส่ง Enter · กล้องบันทึกอัตโนมัติได้ทั้งโหมดให้คะแนนและรับงานก่อน · ปิดการบันทึกอัตโนมัติได้เมื่ออยากตรวจสอบก่อน · จำกัด 500 รายการต่อชุดข้อมูล</small></div>
 }
