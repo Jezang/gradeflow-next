@@ -1,6 +1,6 @@
 'use client';
 import {useLayoutEffect,useRef,useState} from 'react';
-import {academicPreview,ACADEMIC_HEADERS,type AcademicScope,type AcademicRow} from '../../lib/academic-bridge';
+import {academicPreview,ACADEMIC_HEADERS,sgsClipboardPlan,SGS_COPY_FIELDS,type AcademicScope,type AcademicRow} from '../../lib/academic-bridge';
 import {scoreExportXlsx} from '../../lib/score-export-xlsx';
 import AssessmentReview from './assessment-review';
 import type {RoundingPolicy} from '../../lib/score-rounding';
@@ -11,7 +11,7 @@ export default function AcademicBridge(props:Props){
  const identity=data?JSON.stringify(data.table):null;
  const [snapshot,setSnapshot]=useState({identity,version:0});
  if(snapshot.identity!==identity)setSnapshot({identity,version:snapshot.version+1});
- return data?<><Review key={snapshot.version} scope={props.scope} data={data}/><AssessmentReview key={'assessment-'+snapshot.version} scope={props.scope} data={data}/></>:<p role="alert">Academic Bridge: {error}</p>;
+ return data?<><Review key={snapshot.version} scope={props.scope} data={data}/><SgsClipboard key={'sgs-'+snapshot.version} scope={props.scope} data={data}/><AssessmentReview key={'assessment-'+snapshot.version} scope={props.scope} data={data}/></>:<p role="alert">Academic Bridge: {error}</p>;
 }
 function Review({scope,data}:{scope:AcademicScope;data:ReturnType<typeof academicPreview>}){
  const [open,setOpen]=useState(false),[approved,setApproved]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
@@ -24,4 +24,30 @@ function Review({scope,data}:{scope:AcademicScope;data:ReturnType<typeof academi
  }
  return <section className="panel"><h3>Sakura Academic Bridge · เตรียมข้อมูล SGS</h3><p>{scope.term} · {scope.subject} · {scope.room} · {scope.course}</p><p>แม่แบบ 30/20/30/20 สำหรับตรวจทานและกรอกเอง ไม่ใช่ไฟล์นำเข้า SGS ทางการ · ยังไม่ได้ตรวจรูปแบบหน้าจอ SGS จริง</p><p>พร้อมตรวจทาน {data.ready}/{data.rows.length} คน · คะแนนที่ยังไม่ครบหรือข้อมูลผิดปกติจะไม่สร้างเกรดจำลอง</p><button type="button" disabled={busy} onClick={()=>{setOpen(v=>!v);setApproved(false);setMessage('')}}>{open?'ปิดตัวอย่าง':'ตรวจตัวอย่างส่งออก'}</button>
  {open&&<><div className="score-table-scroll" style={{maxHeight:360,overflow:'auto'}}><table className="sakura-score-table"><thead><tr>{ACADEMIC_HEADERS.map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{data.rows.map(r=><tr key={String(r.cells[0])}>{r.cells.map((v,i)=><td key={i}>{v===null?'—':typeof v==='number'?v.toLocaleString('th-TH',{maximumFractionDigits:8}):v}</td>)}</tr>)}</tbody></table></div><p>แสดงคะแนนเสริมที่ใช้จริงแยกจากคะแนนเก็บและสอบ ไม่จัดสรรส่วนต่างการปัดลงหมวดใดโดยอัตโนมัติ หาก SGS มีเพียงสี่ช่อง ต้องตรวจเกณฑ์และวิธีกรอกก่อน · ไฟล์เก็บรหัสเป็นข้อความเพื่อรักษาเลขศูนย์นำหน้า · ช่องคะแนนไม่ครบเว้นว่าง ไม่ใช่ 0</p><label><input type="checkbox" checked={approved} disabled={busy} onChange={e=>setApproved(e.target.checked)}/> ตรวจรายชื่อ ขอบเขต และคะแนนแล้ว ยืนยันดาวน์โหลดฉบับร่างเท่านั้น</label><button type="button" disabled={!approved||busy} onClick={()=>void download()}>ดาวน์โหลด XLSX ฉบับตรวจทาน</button></>}<p role="status">{message}</p></section>
+}
+
+function SgsClipboard({scope,data}:{scope:AcademicScope;data:ReturnType<typeof academicPreview>}){
+ const [ids,setIds]=useState(''),[field,setField]=useState(''),[reviewed,setReviewed]=useState(false),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
+ const revision=useRef(0);useLayoutEffect(()=>()=>{revision.current++},[]);
+ let plan:ReturnType<typeof sgsClipboardPlan>|null=null,error='';
+ if(ids.trim()&&field){try{plan=sgsClipboardPlan(data,ids,field)}catch(e){error=e instanceof Error?e.message:'ตรวจข้อมูลไม่ได้'}}
+ async function copy(keyed:boolean){
+  if(!plan||!reviewed||busy)return;const rev=revision.current;setBusy(true);setMessage('');
+  try{await navigator.clipboard.writeText(keyed?plan.keyed:plan.values);if(rev===revision.current)setMessage('คัดลอกแล้ว · ตรวจสอบอีกครั้งก่อนวางหรือบันทึกใน SGS')}
+  catch{if(rev===revision.current)setMessage('คัดลอกไม่ได้ · เลือกข้อความจากช่องตัวอย่างแทน')}
+  finally{if(rev===revision.current)setBusy(false)}
+ }
+ return <details className="panel"><summary>Sakura SGS Auto Fill · เตรียมคัดลอกคะแนน (ทดลอง)</summary>
+ <p>{scope.term} · {scope.subject} · {scope.room} · {scope.course}</p>
+ <p>ยังไม่เชื่อม SGS โดยตรง และยังไม่ยืนยันว่า SGS รองรับการวางหลายแถว ให้ตรวจหน้าจอจริงก่อนใช้งาน ไม่เปิดเว็บ ไม่ขอรหัสผ่าน ไม่ส่งข้อมูลอัตโนมัติ</p>
+ <label>รหัสนักเรียนจากหน้าปลายทางตามลำดับที่แสดง (5 หลัก หนึ่งรหัสต่อบรรทัด ครบทั้งห้อง)
+ <textarea rows={5} value={ids} disabled={busy} onChange={e=>{setIds(e.target.value);setReviewed(false);setMessage('')}} maxLength={5000} placeholder={'00001\n00002'}/></label>
+ <label>ช่องคะแนนที่จะคัดลอก (ตามโครงสร้าง GradeFlow)
+ <select value={field} disabled={busy} onChange={e=>{setField(e.target.value);setReviewed(false);setMessage('')}}><option value="">เลือกช่องคะแนน</option>{SGS_COPY_FIELDS.map(f=><option key={f.key} value={f.key}>{f.label}</option>)}</select></label>
+ <p>คะแนน 4 หมวดเป็นคะแนนต้นทาง ไม่รวมคะแนนเสริมและส่วนต่างการปัด · คะแนนรวมกลาง/ปลายหลังเสริมและคะแนนรวมหลังปัดแยกไว้ ไม่ควรนำไปวางในช่องคะแนนสอบ</p>
+ {error&&<p role="alert">{error}</p>}
+ {plan&&<><p>จับคู่ครบ {plan.rows.length} คน · {plan.field.label}</p><div className="score-table-scroll" style={{maxHeight:320,overflow:'auto'}}><table className="sakura-score-table"><thead><tr><th>ลำดับปลายทาง</th><th>รหัส</th><th>ชื่อ</th><th>คะแนน</th></tr></thead><tbody>{plan.rows.map((r,i)=><tr key={r.id}><td>{i+1}</td><td>{r.id}</td><td>{r.name}</td><td>{r.value}</td></tr>)}</tbody></table></div>
+ <label><input type="checkbox" checked={reviewed} disabled={busy} onChange={e=>{setReviewed(e.target.checked);setMessage('')}}/> ตรวจสอบรายวิชา ห้อง ภาคเรียน ลำดับรหัสทุกคน ช่องคะแนน และรูปแบบทศนิยมของปลายทางแล้ว</label>
+ {reviewed&&<><div className="filters"><button type="button" disabled={busy} onClick={()=>void copy(false)}>คัดลอกคะแนน 1 คอลัมน์</button><button type="button" disabled={busy} onClick={()=>void copy(true)}>คัดลอกรหัส + คะแนน (TSV)</button></div><label>ตัวอย่างคะแนน 1 คอลัมน์ (ใช้เฉพาะเมื่อปลายทางรองรับการวางหลายแถว)<textarea readOnly rows={4} value={plan.values}/></label></>}
+ </>}<p role="status">{message}</p></details>
 }
