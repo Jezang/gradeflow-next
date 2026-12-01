@@ -528,3 +528,31 @@
   .teacher-hub .academic-bridge-nav>button{font-size:13px;padding:7px 4px}
  }
 }
+
+/* Academic studio inner controls */
+@media screen{
+ .teacher-hub :is(.assessment-studio,.sgs-studio){min-width:0;overflow-wrap:anywhere}
+ .teacher-hub .assessment-mini-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:8px 0 12px}
+ .teacher-hub .assessment-mini-stats>div{padding:9px;border:1px solid var(--garden-border);border-radius:11px;background:var(--garden-card);min-width:0}
+ .teacher-hub .assessment-mini-stats strong{display:block;font-size:21px;line-height:1.35;font-variant-numeric:tabular-nums;color:var(--sakura-accent,var(--garden-ink))}
+ .teacher-hub .assessment-mini-stats small{font-size:11px;line-height:1.4}
+ .teacher-hub .assessment-presets{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-bottom:9px}
+ .teacher-hub .assessment-presets button{min-height:44px;white-space:normal;padding:8px}
+ .teacher-hub .assessment-presets button[aria-pressed=true]{background:var(--sakura-soft);color:var(--garden-ink);border-color:var(--sakura-accent,var(--garden-border));box-shadow:inset 0 -3px 0 var(--sakura-accent,var(--garden-ink));font-weight:700}
+ .teacher-hub .assessment-fold{padding:8px 10px;border:1px solid var(--garden-border);border-radius:10px;margin:10px 0;background:var(--garden-card)}
+ .teacher-hub .assessment-fold>summary{cursor:pointer;font-weight:650;min-height:36px;padding:6px 0}
+ .teacher-hub :is(.assessment-studio,.sgs-studio) fieldset{border:1px solid var(--garden-border);border-radius:12px;min-width:0;padding:10px;margin:10px 0}
+ .teacher-hub :is(.assessment-studio,.sgs-studio) legend{font-weight:650;font-size:13px;padding:0 4px}
+ .teacher-hub :is(.assessment-studio,.sgs-studio) label:has(>input[type=checkbox]),.teacher-hub .sgs-studio label:has(>input[type=radio]){display:flex;align-items:center;gap:7px;line-height:1.4;min-height:36px}
+ .teacher-hub :is(.assessment-studio,.sgs-studio) label>input:is([type=checkbox],[type=radio]){width:19px;height:19px;min-width:19px;flex:none;margin:0;accent-color:var(--sakura-accent,#a94f72)}
+ .teacher-hub .assessment-table th{white-space:normal;min-width:108px}
+ .teacher-hub .assessment-table th:first-child{min-width:48px}
+ .teacher-hub .assessment-table th:nth-child(2){min-width:132px}
+ .teacher-hub .assessment-table select{min-width:110px}
+ .teacher-hub .assessment-table tbody th{font-size:12px;line-height:1.5;text-align:left;position:static}
+ .teacher-hub .sgs-studio-heading{display:flex;align-items:center;justify-content:space-between;gap:6px}
+ .teacher-hub .sgs-studio-heading small{font-weight:650;font-variant-numeric:tabular-nums}
+ .teacher-hub .sgs-field-picker>.filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+ .teacher-hub .sgs-field-picker>.filters>label{padding:7px;border:1px solid var(--garden-border);border-radius:9px;min-width:0}
+ @media(max-width:600px){.teacher-hub .assessment-mini-stats>div{padding:7px}.teacher-hub .assessment-mini-stats strong{font-size:19px}.teacher-hub .assessment-fold{padding:6px 8px}.teacher-hub :is(.assessment-studio,.sgs-studio) fieldset{padding:8px}.teacher-hub .sgs-field-picker>.filters{grid-template-columns:minmax(0,1fr)}}
+}
