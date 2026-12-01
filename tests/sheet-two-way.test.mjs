@@ -59,3 +59,31 @@ test('live preview fails closed on changed sheet scope or appended roster',()=>{
  assert.throws(()=>parsePilotSheet(data,{...pilot,sheetId:99}));
 });
 test('cleared baseline is always a review even when both sides blank',()=>assert.equal(decideTwoWay({...cell,baseline:3,web:null,sheet:null}).state,'clearReview'));
+
+import {buildReviewDraft,restoreReviewDraft} from '../lib/sheet-two-way.ts';
+const draftScope=JSON.stringify(['synthetic-project','synthetic-teacher','course','work',4]);
+const draftRows=[
+ {studentId:'00001',row:5,webScore:0,sheetScore:2,state:'conflict'},
+ {studentId:'00002',row:6,webScore:4,sheetScore:3,state:'conflict'},
+ {studentId:'00003',row:7,webScore:2,sheetScore:2,state:'same'},
+];
+test('portable review draft restores explicit choices and preserves zero',()=>{
+ const raw=buildReviewDraft(draftScope,draftRows,{'00001':'web','00002':'sheet'});
+ assert.deepEqual(restoreReviewDraft(raw,draftScope,draftRows),{'00001':'web','00002':'sheet'});
+ assert.equal(JSON.parse(raw).entries[0].web,0);
+});
+test('draft rejects changed scope, row, either score, conflict state and duplicate entries',()=>{
+ const raw=buildReviewDraft(draftScope,draftRows,{'00001':'web','00002':'sheet'});
+ assert.throws(()=>restoreReviewDraft(raw,'different teacher or course',draftRows));
+ for(const change of [{row:9},{webScore:1},{sheetScore:3},{state:'protected'},{state:'same'}]){
+  assert.throws(()=>restoreReviewDraft(raw,draftScope,[{...draftRows[0],...change},...draftRows.slice(1)]));
+ }
+ const duplicate=JSON.parse(raw);duplicate.entries.push(duplicate.entries[0]);
+ assert.throws(()=>restoreReviewDraft(JSON.stringify(duplicate),draftScope,draftRows));
+ assert.throws(()=>restoreReviewDraft(raw,draftScope,[...draftRows,draftRows[0]]));
+});
+test('draft rejects invalid choice, nonconflicts, blank scores, malformed or oversized file',()=>{
+ for(const choices of [{},{'00003':'sheet'},{'unknown':'sheet'},{'00001':'clear'}])assert.throws(()=>buildReviewDraft(draftScope,draftRows,choices));
+ assert.throws(()=>buildReviewDraft(draftScope,[{...draftRows[0],webScore:null}],{'00001':'web'}));
+ for(const raw of ['not-json','null','{}',' '.repeat(262145)])assert.throws(()=>restoreReviewDraft(raw,draftScope,draftRows));
+});
