@@ -154,17 +154,42 @@ export function sgsNumberedSlotPlan(input:{sourceIds:readonly string[];assignmen
  * independently before the other half is complete. No bonus redistribution. */
 export const SGS_STANDARD_STAGES=['mid','final','all'] as const;
 export type SgsStandardStage=typeof SGS_STANDARD_STAGES[number];
-export function sgsStandardPlan(data:ReturnType<typeof academicPreview>,targetIds:string,stage:SgsStandardStage,selectedIds?:readonly string[]){
+/** Compare an explicit prior roster snapshot (ID + four raw fields, no header).
+ * Empty prior fields mean no previous score, never zero. This is not SGS sync status. */
+export function sgsBaseline(data:ReturnType<typeof academicPreview>,raw:string){
+ if(typeof raw!=='string'||raw.length>40000)throw Error('ข้อมูลคะแนนเดิมยาวเกินกำหนด');
+ const lines=raw.replace(/\r\n/g,'\n').replace(/\n+$/,'').split('\n');
+ const prior=new Map<string,(number|null)[]>(),sourceIds=new Set(data.rows.map(r=>String(r.cells[0])));
+ const maxima=[30,20,30,20];
+ if(lines.length!==sourceIds.size||sourceIds.size!==data.rows.length||!lines.length)throw Error('คะแนนเดิมต้องมีรหัสครบทั้งห้อง');
+ for(const line of lines){
+  const [id,...cells]=line.split('\t');
+  if(!/^\d{5}$/.test(id)||!sourceIds.has(id)||prior.has(id)||cells.length!==4)throw Error('คะแนนเดิมต้องเป็นรหัสไม่ซ้ำ + 4 ช่องตามลำดับ 30–20–30–20');
+  const values=cells.map((cell,i)=>{const t=cell.trim();if(t==='')return null;if(!/^\d+(?:\.\d{1,8})?$/.test(t)||Number(t)>maxima[i])throw Error('คะแนนเดิมไม่ถูกต้อง');return Number(t)});
+  prior.set(id,values);
+ }
+ return prior;
+}
+export function sgsStandardPlan(data:ReturnType<typeof academicPreview>,targetIds:string,stage:SgsStandardStage,selectedIds?:readonly string[],selectedFields?:readonly SgsMockKey[],baseline?:string){
  if(!SGS_STANDARD_STAGES.includes(stage))throw Error('เลือกช่วงคะแนนให้ถูกต้อง');
  // Even selected mode requires verification of the complete destination roster.
  if(typeof targetIds!=='string'||targetIds.length>5000)throw Error('รายการรหัสไม่ถูกต้อง');
  const ids=targetIds.trim().split(/\r?\n/).map(v=>v.trim()),sourceIds=data.rows.map(r=>String(r.cells[0]));
  if(!ids.length||ids.length>500||ids.length!==sourceIds.length||new Set(ids).size!==ids.length||new Set(sourceIds).size!==sourceIds.length||ids.some(id=>!/^\d{5}$/.test(id)||!sourceIds.includes(id)))throw Error('ต้องตรวจรหัสนักเรียนปลายทางให้ครบทั้งห้องและไม่ซ้ำ');
  if(selectedIds!==undefined&&(!selectedIds.length||new Set(selectedIds).size!==selectedIds.length||selectedIds.some(id=>!ids.includes(id))))throw Error('เลือกนักเรียนอย่างน้อยหนึ่งคนจากรายชื่อที่ตรงกัน');
- const chosen=selectedIds===undefined?ids:ids.filter(id=>selectedIds.includes(id));
+ const eligible=stage==='mid'?SGS_MOCK_KEYS.slice(0,2):stage==='final'?SGS_MOCK_KEYS.slice(2):SGS_MOCK_KEYS;
+ if(selectedFields!==undefined&&(!selectedFields.length||new Set(selectedFields).size!==selectedFields.length||selectedFields.some(k=>!eligible.includes(k))))throw Error('เลือกช่องคะแนนอย่างน้อยหนึ่งช่องในช่วงที่กำหนด');
+ const keys=selectedFields===undefined?eligible:eligible.filter(k=>selectedFields.includes(k));
+ let chosen=selectedIds===undefined?ids:ids.filter(id=>selectedIds.includes(id));
+ const fields=keys.map(k=>SGS_COPY_FIELDS.find(f=>f.key===k)!);
+ if(baseline!==undefined){
+  const prior=sgsBaseline(data,baseline);
+  const byId=new Map(data.rows.map(r=>[String(r.cells[0]),r]));
+  chosen=chosen.filter(id=>fields.some(f=>{const current=byId.get(id)!.cells[f.index];return current!==prior.get(id)![SGS_MOCK_KEYS.indexOf(f.key as SgsMockKey)]}));
+ }
+ if(!chosen.length)return {fields,rows:[] as {id:string;name:string;values:string[]}[],keyed:''};
  const chosenSet=new Set(chosen),subset={...data,rows:data.rows.filter(r=>chosenSet.has(String(r.cells[0])))};
- const keys=stage==='mid'?SGS_MOCK_KEYS.slice(0,2):stage==='final'?SGS_MOCK_KEYS.slice(2):SGS_MOCK_KEYS;
  const plans=keys.map(key=>sgsClipboardPlan(subset,chosen.join('\n'),key,true));
  const rows=plans[0].rows.map((row,i)=>({id:row.id,name:row.name,values:plans.map(plan=>plan.rows[i].value)}));
- return {fields:plans.map(plan=>plan.field),rows,keyed:rows.map(row=>[row.id,...row.values].join('\t')).join('\n')};
+ return {fields,rows,keyed:rows.map(row=>[row.id,...row.values].join('\t')).join('\n')};
 }
