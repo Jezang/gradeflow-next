@@ -19,6 +19,7 @@ const labels:Record<ExamSignalKind,string>={hidden:'หน้าสอบไม�
 export default function OnlineExamDemo(){
  const [session,setSession]=useState<ExamSession|null>(null),[answers,setAnswers]=useState<Record<number,number>>({}),[message,setMessage]=useState('');
  const root=useRef<HTMLElement|null>(null);
+ const [acknowledged,setAcknowledged]=useState(0);
  const [autoSave,setAutoSave]=useState(false),[recoverable,setRecoverable]=useState<LabDraft|null>(null),[saveStatus,setSaveStatus]=useState('');
  useEffect(()=>{try{const raw=sessionStorage.getItem(LAB_DRAFT_KEY);if(raw)setRecoverable(readLabDraft(raw,Date.now()))}catch{setSaveStatus('ไม่สามารถอ่านฉบับร่างในแท็บนี้ได้')}},[]);
  useEffect(()=>{if(!autoSave||!session)return;try{sessionStorage.setItem(LAB_DRAFT_KEY,encodeLabDraft({session,answers,acknowledged}));setSaveStatus('บันทึกฉบับร่างในแท็บนี้แล้ว')}catch{setSaveStatus('บันทึกในแท็บไม่ได้ · คำตอบยังอยู่ในหน้าปัจจุบัน')}},[autoSave,session,answers,acknowledged]);
@@ -29,7 +30,6 @@ export default function OnlineExamDemo(){
   }catch{setSaveStatus('เปิดฉบับร่างไม่ได้')}
  }
  const noticeDialog=useRef<HTMLDialogElement|null>(null);
- const [acknowledged,setAcknowledged]=useState(0);
  const clock=useRef({epoch:0,origin:0,last:0});
  const [canFull,setCanFull]=useState(false);
  useEffect(()=>{setCanFull(fullscreenAvailable(root.current))},[]);
