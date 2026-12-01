@@ -48,3 +48,33 @@ export function sgsClipboardPlan(data:ReturnType<typeof academicPreview>,targetI
  });
  return {field,rows,values:rows.map(r=>r.value).join('\n'),keyed:rows.map(r=>r.id+'\t'+r.value).join('\n')};
 }
+
+/** Synthetic SGS rehearsal only. No external DOM, network or persistent writes. */
+export const SGS_MOCK_KEYS=['beforeMid','midExam','afterMid','finalExam'] as const;
+export type SgsMockKey=typeof SGS_MOCK_KEYS[number];
+export type SgsMockRow={id:string;values:Record<SgsMockKey,string>};
+export function sgsMockSource(){
+ const scoreSets=[[28,18,25,17],[0,0,0,0],[24,15,29,20]];
+ return academicPreview({scope:{course:'synthetic-demo',term:'DEMO',subject:'DEMO',room:'DEMO'},rows:scoreSets.map((earned,i)=>({id:String(i+1).padStart(5,'0'),name:'นักเรียนจำลอง '+(i+1),scores:[30,20,30,20].map((weight,j)=>({weight,earned:earned[j],possible:weight,complete:true})),percent:earned.reduce((a,b)=>a+b,0)})),bonusEnabled:false,bonuses:{},policy:{mode:'exact',decimals:0,threshold:.5},criteria:'80,75,70,65,60,55,50'});
+}
+export function sgsMockRows(scenario:'normal'|'conflict'|'duplicate'|'missing'='normal'):SgsMockRow[]{
+ const ids=scenario==='duplicate'?['00003','00003','00001']:scenario==='missing'?['00003','00001']:['00003','00002','00001'];
+ return ids.map((id,i)=>({id,values:{beforeMid:'',midExam:scenario==='conflict'&&i===0?'1':'',afterMid:'',finalExam:''}}));
+}
+export function sgsMockFill(target:readonly SgsMockRow[],fields:readonly SgsMockKey[]){
+ if(!fields.length||new Set(fields).size!==fields.length||fields.some(f=>!SGS_MOCK_KEYS.includes(f)))throw Error('เลือกช่องคะแนนจำลองที่ถูกต้อง');
+ const ids=target.map(r=>r.id).join('\n'),source=sgsMockSource();
+ const plans=fields.map(f=>({key:f,plan:sgsClipboardPlan(source,ids,f)}));
+ let filled=0,unchanged=0;
+ const rows=target.map((row,i)=>{
+  const values={...row.values};
+  for(const {key,plan} of plans){
+   const expected=plan.rows[i].value,existing=values[key];
+   if(existing===expected){unchanged++;continue;}
+   if(existing!=='')throw Error('พบคะแนนเดิมที่แตกต่าง · ไม่กรอกทับรายการใด');
+   values[key]=expected;filled++;
+  }
+  return {id:row.id,values};
+ });
+ return {rows,filled,unchanged};
+}
