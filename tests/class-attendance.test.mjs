@@ -97,12 +97,12 @@ test('costume purchase reduces score eligibility and rejected request releases r
  assert.throws(()=>purchaseCostume(rejected,'unknown','star-buddy'));
 });
 
-test('all students get four starter outfits without spending or claiming, even with no available petals',()=>{
+test('all students get six free outfits without spending or claiming, even with no available petals',()=>{
  const empty=newMeritState();
  for(const id of ['demo-1','demo-2','demo-3']){
   const start=costumeSummary(empty,id);
-  assert.equal(start.owned.length,4);
-  for(const item of ['starter-sakura','starter-matcha','starter-lavender','starter-school']){
+  assert.equal(start.owned.length,6);
+  for(const item of ['starter-sakura','starter-matcha','starter-lavender','starter-school','christmas-cozy','halloween-pastel']){
    assert.ok(start.owned.includes(item));
    const worn=equipCostume(empty,id,item);
    assert.equal(walletSummary(worn,id).balance,walletSummary(empty,id).balance);
@@ -119,4 +119,21 @@ test('all students get four starter outfits without spending or claiming, even w
  const approved=decideMerit(school,'demo-request-1','approved','OK',TEACHER);
  assert.equal(walletSummary(approved,'demo-3').balance,0);
  assert.equal(costumeSummary(equipCostume(approved,'demo-3','starter-matcha'),'demo-3').config.outfit,'mint');
+});
+
+test('seasonal collections offer free presets and premium rewards with shared balance and ownership',()=>{
+ const empty=newMeritState(),free=equipCostume(empty,'demo-3','christmas-cozy');
+ assert.equal(costumeSummary(free,'demo-3').config.pet,'cloud');
+ assert.equal(walletSummary(free,'demo-3').balance,5);
+ assert.equal(costumeSummary(equipCostume(free,'demo-3','halloween-pastel'),'demo-3').config.pet,'slime');
+ assert.throws(()=>purchaseCostume(free,'demo-3','christmas-starlight'));
+ assert.throws(()=>equipCostume(free,'demo-1','halloween-moon'));
+ const paid=purchaseCostume(free,'demo-1','halloween-moon');
+ const worn=equipCostume(paid,'demo-1','halloween-moon');
+ assert.equal(walletSummary(worn,'demo-1').balance,6);
+ assert.equal(costumeSummary(worn,'demo-1').config.hat,'wizard');
+ assert.equal(costumeSummary(worn,'demo-2').owned.includes('halloween-moon'),false);
+ const pending=requestMerit(empty,'demo-1','before',2);
+ assert.throws(()=>purchaseCostume(pending,'demo-1','christmas-starlight'));
+ assert.equal(costumeSummary(equipCostume(pending,'demo-1','christmas-cozy'),'demo-1').reserved,10);
 });
