@@ -98,3 +98,15 @@ test('standard SGS preparation defaults to four components and supports each hal
  const zeros=academicPreview({...base,rows:[{...base.rows[0],percent:0,scores:scores.map(s=>({...s,earned:0}))}]});
  assert.equal(sgsStandardPlan(zeros,'00001','all').keyed,'00001\t0\t0\t0\t0');
 });
+
+test('SGS selected students retain destination order and never include unselected records',()=>{
+ const rows=[base.rows[0],{...base.rows[0],id:'00002',name:'Synthetic Two'},{...base.rows[0],id:'00003',name:'Synthetic Three',percent:null,scores:scores.map(s=>({...s,complete:false}))}];
+ const data=academicPreview({...base,rows});
+ const ids='00002\n00003\n00001',plan=sgsStandardPlan(data,ids,'mid',['00001','00002']);
+ assert.deepEqual(plan.rows.map(r=>r.id),['00002','00001']);
+ assert.equal(plan.keyed,'00002\t28\t18\n00001\t28\t18');
+ assert.throws(()=>sgsStandardPlan(data,ids,'mid'));
+ for(const selected of [[],['00004'],['00001','00001'],['00003']])assert.throws(()=>sgsStandardPlan(data,ids,'mid',selected));
+ assert.throws(()=>sgsStandardPlan(data,'00001\n00002','mid',['00001']));
+ assert.throws(()=>sgsStandardPlan(data,'00001\n00001\n00002','mid',['00001']));
+});
