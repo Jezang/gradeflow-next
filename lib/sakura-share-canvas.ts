@@ -21,8 +21,11 @@ function safeSvg(source:SVGSVGElement){
  return new XMLSerializer().serializeToString(svg);
 }
 async function imageFromSvg(svg:SVGSVGElement){
- const url=URL.createObjectURL(new Blob([safeSvg(svg)],{type:'image/svg+xml;charset=utf-8'}));
- try{const image=new Image();await new Promise<void>((resolve,reject)=>{image.onload=()=>resolve();image.onerror=()=>reject(Error('สร้างภาพไม่ได้'));image.src=url});return image}finally{URL.revokeObjectURL(url)}
+ // Keep the sanitized, self-contained SVG available until Canvas has drawn it.
+ const url='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(safeSvg(svg));
+ const image=new Image();
+ await new Promise<void>((resolve,reject)=>{image.onload=()=>resolve();image.onerror=()=>reject(Error('สร้างภาพไม่ได้'));image.src=url});
+ return image;
 }
 function draw(ctx:CanvasRenderingContext2D,img:HTMLImageElement,x:number,y:number,w:number,h:number){
  const ratio=Math.min(w/img.naturalWidth,h/img.naturalHeight),dw=img.naturalWidth*ratio,dh=img.naturalHeight*ratio;

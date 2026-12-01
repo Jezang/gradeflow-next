@@ -1,0 +1,114 @@
+// Local emulator rehearsal only. Never import from application routes.
+import {createHash} from 'node:crypto';
+import {initializeApp,deleteApp} from 'firebase-admin/app';
+import {getFirestore,FieldValue} from 'firebase-admin/firestore';
+import {DEMO_IDS,DEMO_QR_SESSION,checkIn,demoQr} from '../lib/qr-merit-rehearsal.ts';
+import {COSTUME_CATALOG,TEACHER} from '../lib/merit-approval-rehearsal.ts';
+export function openWalletEmulator(project){
+ const m=/^(127\.0\.0\.1|localhost):(\d{1,5})$/.exec(process.env.FIRESTORE_EMULATOR_HOST||'');
+ if(!m||Number(m[2])<1||Number(m[2])>65535||!/^demo-gf-wallet-[a-f0-9]{8}$/.test(project)||process.env.VERCEL==='1')throw Error('Local synthetic emulator required');
+ const app=initializeApp({projectId:project},project),db=getFirestore(app);
+ return {db,close:async()=>{await db.terminate();await deleteApp(app)}};
+}
+function guardWallet(db,student){
+ if(!/^demo-gf-wallet-[a-f0-9]{8}$/.test(db.projectId)||!DEMO_IDS.includes(student))throw Error('Invalid synthetic student or project');
+ const m=/^(127\.0\.0\.1|localhost):(\d{1,5})$/.exec(process.env.FIRESTORE_EMULATOR_HOST||'');
+ if(!m||Number(m[2])<1||Number(m[2])>65535||process.env.VERCEL==='1')throw Error('Local emulator required');
+}
+function storedWallet(snap){
+ const w=snap.exists?snap.data():{balance:0,owned:[]};
+ const value={...w,reserved:w.reserved??0,pending:w.pending??null,approved:w.approved??{before:0,after:0}};
+ if(!Number.isSafeInteger(value.balance)||value.balance<0||!Array.isArray(value.owned)||!Number.isSafeInteger(value.reserved)||value.reserved<0||value.reserved>value.balance||((value.pending===null)!==(value.reserved===0))||!['before','after'].every(k=>Number.isSafeInteger(value.approved[k])&&value.approved[k]>=0)||value.approved.before+value.approved.after>2)throw Error('Invalid stored wallet');
+ return value;
+}
+export async function applyWalletDemo(db,actor,student,action,authorize){
+ // Actors are fixture strings, not authenticated credentials. No external API.
+ guardWallet(db,student);if(actor!==student)throw Error('Invalid synthetic actor');
+ let key,delta,kind,item=null;
+ if(action.kind==='attendance'){
+  const [mark]=checkIn(DEMO_QR_SESSION,action.token,student,action.at,[]);
+  key='attendance:'+mark.id;delta=mark.status==='present'?5:2;kind='attendance';
+ }else if(action.kind==='costume'){
+  const entry=COSTUME_CATALOG.find(i=>i.id===action.item&&i.cost>0);
+  if(!entry)throw Error('Unknown paid item');
+  key='costume:'+entry.id;delta=-entry.cost;kind='costume';item=entry.id;
+ }else throw Error('Unsupported operation');
+ const id=createHash('sha256').update(key).digest('hex');
+ const wallet=db.doc('sakuraWalletRehearsal/'+student),event=wallet.collection('events').doc(id);
+ return db.runTransaction(async tx=>{
+  const auditActor=authorize?await authorize(tx):actor;
+  const [w,e]=await Promise.all([tx.get(wallet),tx.get(event)]);
+  const current=storedWallet(w);
+  if(e.exists)return {balance:current.balance,replayed:true};
+  if(current.balance+delta<current.reserved||item&&current.owned.includes(item))throw Error('Insufficient balance or duplicate ownership');
+  const next={...current,balance:current.balance+delta,owned:item?[...current.owned,item]:current.owned};
+  tx.set(wallet,next);tx.create(event,{kind,delta,item,student,actor:auditActor,operation:key,at:FieldValue.serverTimestamp()});
+  return {balance:next.balance,replayed:false};
+ });
+}
+export const sampleQr=demoQr(DEMO_QR_SESSION);
+
+const requestKey=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{8,64}$/.test(id);
+export async function requestWalletScore(db,actor,student,id,category,points,authorize){
+ guardWallet(db,student);
+ if(actor!==student||!requestKey(id)||!['before','after'].includes(category)||!Number.isSafeInteger(points)||points<1||points>2)throw Error('Invalid synthetic request');
+ const wallet=db.doc('sakuraWalletRehearsal/'+student),request=wallet.collection('requests').doc(id),cost=points*5;
+ return db.runTransaction(async tx=>{
+  const auditActor=authorize?await authorize(tx):actor;
+  const [w,r]=await Promise.all([tx.get(wallet),tx.get(request)]),current=storedWallet(w);
+  if(r.exists){const old=r.data();if(old.category!==category||old.points!==points)throw Error('Conflicting request replay');return {replayed:true,status:old.status}}
+  if(current.pending!==null||current.balance-current.reserved<cost||current.approved.before+current.approved.after+points>2)throw Error('Insufficient balance or cap');
+  tx.set(wallet,{...current,reserved:cost,pending:id});
+  tx.create(request,{student,category,points,cost,status:'pending',reviewer:null,reason:'',writeStatus:'not-written',createdAt:FieldValue.serverTimestamp()});
+  tx.create(wallet.collection('events').doc('request-'+id),{kind:'request',student,actor:auditActor,delta:0,reserved:cost,requestId:id,at:FieldValue.serverTimestamp()});
+  return {replayed:false,status:'pending'};
+ });
+}
+export async function reviewWalletScore(db,actor,student,id,decision,reason,authorize){
+ guardWallet(db,student);
+ if(actor!==TEACHER||!requestKey(id)||!['approved','rejected'].includes(decision)||typeof reason!=='string'||!reason.trim()||reason.trim().length>200)throw Error('Invalid synthetic review');
+ const note=reason.trim(),wallet=db.doc('sakuraWalletRehearsal/'+student),request=wallet.collection('requests').doc(id);
+ return db.runTransaction(async tx=>{
+  const auditActor=authorize?await authorize(tx):actor;
+  const [w,r]=await Promise.all([tx.get(wallet),tx.get(request)]),current=storedWallet(w);
+  if(!r.exists)throw Error('Unknown request');
+  const old=r.data();
+  if(old.status!=='pending'){if(old.status!==decision||old.reason!==note||old.reviewer!==auditActor)throw Error('Conflicting review replay');return {replayed:true,status:old.status}}
+  if(old.student!==student||current.pending!==id||current.reserved!==old.cost||!['before','after'].includes(old.category)||!Number.isSafeInteger(old.points)||old.points<1||old.points>2||old.cost!==old.points*5||current.approved.before+current.approved.after+old.points>2)throw Error('Invalid stored request');
+  const debit=decision==='approved'?old.cost:0;
+  const approved={...current.approved,[old.category]:current.approved[old.category]+(decision==='approved'?old.points:0)};
+  tx.set(wallet,{...current,balance:current.balance-debit,reserved:0,pending:null,approved});
+  tx.update(request,{status:decision,reason:note,reviewer:auditActor,reviewedAt:FieldValue.serverTimestamp()});
+  tx.create(wallet.collection('events').doc('review-'+id),{kind:'review',student,actor:auditActor,delta:debit===0?0:-debit,requestId:id,decision,reason:note,writeStatus:'not-written',at:FieldValue.serverTimestamp()});
+  return {replayed:false,status:decision};
+ });
+}
+
+const COURSE='demo-wallet-course';
+const safeUid=uid=>typeof uid==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(uid);
+// Test-only server boundary. Verifier supplied by trusted caller, never by an HTTP body.
+export async function authorizedWalletOperation(db,verifier,token,student,action){
+ guardWallet(db,student);
+ if(typeof token!=='string'||!token||token.length>8192||!action||typeof action!=='object')throw Error('Invalid request');
+ const identity=await verifier.verifyIdToken(token,true);
+ if(!safeUid(identity?.uid))throw Error('Invalid identity');
+ const uid=identity.uid,review=action.kind==='review';
+ const authorize=async tx=>{
+  const course=db.doc('teachingAssignments/'+COURSE);
+  const [gate,assignment,roster,record]=await tx.getAll(db.doc('portalConfig/student'),course,course.collection('roster').doc(student),db.doc('students/'+student));
+  if(gate.get('enabled')!==true||assignment.get('active')!==true||roster.get('active')!==true||roster.get('studentId')!==student||record.get('active')!==true)throw Error('Inactive scope');
+  if(review){
+   const profile=await tx.get(db.doc('profiles/'+uid));
+   if(profile.get('active')!==true||!['teacher','admin','super_admin'].includes(profile.get('role'))||assignment.get('teacherUid')!==uid||identity.email_verified!==true)throw Error('Teacher scope denied');
+  }else{
+   const [binding,owner]=await tx.getAll(db.doc('studentPortalBindings/'+uid),db.doc('studentPortalOwners/'+student));
+   const b=binding.data(),min=b?.minAuthTime??0;
+   if(identity.firebase?.sign_in_provider!=='custom'||typeof identity.gradeflowStudentSession!=='string'||!identity.gradeflowStudentSession||!Number.isSafeInteger(identity.auth_time)||!b||b.uid!==uid||b.studentId!==student||b.active!==true||b.credentialVersion!==identity.gradeflowStudentSession||!Number.isSafeInteger(min)||min<0||identity.auth_time<min||owner.get('uid')!==uid||owner.get('studentId')!==student)throw Error('Student scope denied');
+  }
+  return uid;
+ };
+ if(review)return reviewWalletScore(db,TEACHER,student,action.id,action.decision,action.reason,authorize);
+ if(action.kind==='request')return requestWalletScore(db,student,student,action.id,action.category,action.points,authorize);
+ if(action.kind==='attendance'||action.kind==='costume')return applyWalletDemo(db,student,student,action,authorize);
+ throw Error('Unsupported operation');
+}
