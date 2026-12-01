@@ -1,0 +1,2 @@
+# Teacher timetable pilot
+Import a single teacher's JSON locally in the authenticated workspace. Do not commit real timetable data, store it on the server, or publish other teachers' data. Current/next class derived from Bangkok weekly timetable; no holiday calendar yet. Future: verified account ownership, term mapping, student-visible projection limited to their own room and relevant lessons, server-authorized attendance shortcut. Local preview only, no student schedule or permanent storage in this phase.
