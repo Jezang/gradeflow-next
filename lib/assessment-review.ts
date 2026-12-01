@@ -28,3 +28,10 @@ export function assessmentReview(scope:AcademicScope,data:ReturnType<typeof acad
  });
  return [['ภาคเรียน',scope.term],['รายวิชา',scope.subject],['ห้อง',scope.room],['ขอบเขต','ฉบับเตรียม ปพ.5 · '+scope.course+' · ไม่ใช่แบบทางการ · คุณลักษณะข้อ '+(selection.character.slice().sort((a,b)=>a-b).join(',')||'ไม่เลือก')+' · อ่านคิดเขียนข้อ '+(selection.reading.slice().sort((a,b)=>a-b).join(',')||'ไม่เลือก')],[...ACADEMIC_HEADERS,...ASSESS_HEADERS],...rows];
 }
+
+/** Draft identity follows the class and roster, not changing grades or row order. */
+export function assessmentRosterKey(scope:AcademicScope,data:ReturnType<typeof academicPreview>){
+ const ids=data.rows.map(row=>String(row.cells[0]));
+ if(!ids.length||ids.length>500||new Set(ids).size!==ids.length||ids.some(id=>!/^\d{5}$/.test(id)))throw Error('รายชื่อไม่ถูกต้อง');
+ return JSON.stringify([scope.course,scope.term,scope.room,scope.subject,ids.slice().sort()]);
+}
