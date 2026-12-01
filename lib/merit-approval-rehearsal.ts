@@ -1,10 +1,11 @@
 // Pure, in-memory teacher approval rehearsal. Never writes grades or balances to storage.
 import {DEMO_IDS,previewExchange} from './qr-merit-rehearsal.ts';
+import {DEFAULT_AVATAR,type AvatarConfig} from './avatar-studio.ts';
 export type MeritCategory='before'|'after';
 export type RequestStatus='pending'|'approved'|'rejected';
 export type MeritPolicy={rate:number;cap:number;before:number;after:number};
 export type MeritRequest={id:string;student:string;category:MeritCategory;points:number;cost:number;status:RequestStatus;reason:string;reviewer:string|null};
-export type MeritState={policy:MeritPolicy;requests:MeritRequest[];nextId:number};
+export type MeritState={policy:MeritPolicy;requests:MeritRequest[];nextId:number; purchases:CostumePurchase[]; outfits:Record<string,AvatarConfig>};
 const balances:Readonly<Record<string,number>>={'demo-1':12,'demo-2':7,'demo-3':5};
 export const TEACHER='demo-teacher';
 export const DEFAULT_MERIT_POLICY:MeritPolicy={rate:5,cap:2,before:2,after:2};
@@ -13,12 +14,12 @@ export function validMeritPolicy(p:MeritPolicy){
 }
 export function newMeritState(policy=DEFAULT_MERIT_POLICY):MeritState{
  if(!validMeritPolicy(policy))throw Error('Invalid policy');
- return {policy:{...policy},requests:[],nextId:1};
+ return {policy:{...policy},requests:[],nextId:1,purchases:[],outfits:{}};
 }
 export function walletSummary(state:MeritState,student:string){
  if(!DEMO_IDS.some(id=>id===student))throw Error('Unknown demo student');
  const approved=state.requests.filter(r=>r.student===student&&r.status==='approved');
- const spent=approved.reduce((n,r)=>n+r.cost,0);
+ const spent=approved.reduce((n,r)=>n+r.cost,0)+state.purchases.filter(r=>r.student===student).reduce((n,r)=>n+r.cost,0);
  const before=approved.filter(r=>r.category==='before').reduce((n,r)=>n+r.points,0);
  const after=approved.filter(r=>r.category==='after').reduce((n,r)=>n+r.points,0);
  return {balance:balances[student]-spent,spent,before,after,total:before+after};
@@ -48,4 +49,34 @@ export function decideMerit(state:MeritState,id:string,decision:'approved'|'reje
   if(result.status!=='pending-teacher-review'||result.cost!==request.cost)throw Error('Request is no longer eligible at current policy');
  }
  return {...state,requests:state.requests.map(r=>r.id===id?{...r,status:decision,reason:note,reviewer:actor}:r)};
+}
+
+export const COSTUME_CATALOG=[
+ {id:'sakura-beret',name:'Sakura Beret',collection:'Sakura',cost:3,patch:{hat:'beret'}},
+ {id:'mint-hoodie',name:'Matcha Hoodie',collection:'Sakura',cost:4,patch:{outfit:'hoodie'}},
+ {id:'magic-academy',name:'Magic Academy',collection:'Magic',cost:8,patch:{hat:'wizard',outfit:'wizard',accessory:'wand',background:'magic',frame:'moon'}},
+ {id:'champion-royal',name:'Champion Royal',collection:'Champion',cost:10,patch:{hat:'crown',outfit:'royal',frame:'gold'}},
+ {id:'star-buddy',name:'Star Buddy',collection:'Accessories',cost:3,patch:{pet:'star'}},
+ {id:'sakura-frame',name:'Sakura Frame',collection:'Accessories',cost:2,patch:{frame:'rose'}}
+] as const satisfies readonly {id:string;name:string;collection:string;cost:number;patch:Partial<AvatarConfig>}[];
+export type CostumePurchase={student:string;item:string;cost:number};
+export function costumeSummary(state:MeritState,student:string){
+ const wallet=walletSummary(state,student);
+ const reserved=state.requests.filter(r=>r.student===student&&r.status==='pending').reduce((n,r)=>n+r.cost,0);
+ const owned=state.purchases.filter(p=>p.student===student).map(p=>p.item);
+ return {balance:wallet.balance,reserved,available:Math.max(0,wallet.balance-reserved),owned,config:{...(state.outfits[student]??DEFAULT_AVATAR)}};
+}
+export function purchaseCostume(state:MeritState,student:string,itemId:string):MeritState{
+ const item=COSTUME_CATALOG.find(i=>i.id===itemId),w=costumeSummary(state,student);
+ if(!item||w.owned.includes(itemId)||item.cost>w.available)throw Error('Unknown item, already owned, or insufficient unreserved petals');
+ return {...state,purchases:[...state.purchases,{student,item:item.id,cost:item.cost}]};
+}
+export function equipCostume(state:MeritState,student:string,itemId:string):MeritState{
+ const w=costumeSummary(state,student),item=COSTUME_CATALOG.find(i=>i.id===itemId);
+ if(!item||!w.owned.includes(itemId))throw Error('Costume not owned');
+ return {...state,outfits:{...state.outfits,[student]:{...w.config,...item.patch}}};
+}
+export function resetCostume(state:MeritState,student:string):MeritState{
+ costumeSummary(state,student);
+ return {...state,outfits:{...state.outfits,[student]:{...DEFAULT_AVATAR}}};
 }
