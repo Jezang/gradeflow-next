@@ -41,3 +41,5 @@
 .world-demo-stats{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.world-demo-shop{display:grid;gap:8px;max-height:300px;overflow:auto}.world-demo-item{display:flex;align-items:center;justify-content:space-between;gap:8px;border:1px solid var(--surface-border,#ddd);border-radius:10px;padding:8px;margin:5px 0}.world-demo-item small{display:block}.world-demo-item button{flex-shrink:0}
 
 .sakura-garden-scene{display:block;width:100%;max-width:440px;height:auto;margin:10px auto;border-radius:16px}
+
+.sakura-share-source{max-width:320px;margin:8px auto}.sakura-share-champion{width:150px;display:block;margin:auto}.sakura-share-preview{display:block;max-width:min(100%,300px);max-height:480px;object-fit:contain;margin:12px auto;border-radius:12px}
