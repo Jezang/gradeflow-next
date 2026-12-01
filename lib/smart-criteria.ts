@@ -20,3 +20,10 @@ export function summarizeCriteriaProgress(works:readonly PortalWork[]){
  }
  return [...groups.values()].sort((a,b)=>a.label.localeCompare(b.label,'th')||a.id.localeCompare(b.id)).map(({ids,...g})=>g);
 }
+
+export function standardCourseCategories(){
+ return [{name:'เก็บก่อนกลางภาค',weight:'30'},{name:'สอบกลางภาค',weight:'20'},{name:'เก็บหลังกลางภาค',weight:'30'},{name:'สอบปลายภาค',weight:'20'}];
+}
+export function allWorksCategorized(ids:readonly string[],assignments:Readonly<Record<string,number>>,categoryCount:number){
+ return ids.length>0&&new Set(ids).size===ids.length&&ids.every(id=>Object.hasOwn(assignments,id)&&Number.isSafeInteger(assignments[id])&&assignments[id]>=0&&assignments[id]<categoryCount);
+}

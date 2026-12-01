@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { previewBulkRoster, type RosterPreviewRow } from '../../lib/bulk-roster-preview';
 import { summarizeWeightedGrades, type GradeWork } from '../../lib/weighted-grade-preview';
 import { provisionalGrade } from '../../lib/ranking';
-import {parseCriteria,GRADE_LABELS} from '../../lib/smart-criteria';
+import {parseCriteria,GRADE_LABELS,standardCourseCategories,allWorksCategorized} from '../../lib/smart-criteria';
 
 const rosterStatus: Record<RosterPreviewRow['status'], string> = {
  new: 'ยังไม่อยู่ในรายวิชา · ต้องตรวจห้อง',
@@ -60,11 +60,7 @@ export function BulkRosterPreview({ roomId, ready, students, roster }: {
  </section>;
 }
 
-const initialCategories = [
- { name: 'งานและแบบฝึกหัด', weight: '100' },
- { name: 'กลางภาค', weight: '0' },
- { name: 'ปลายภาค', weight: '0' },
-];
+const initialCategories = standardCourseCategories();
 const thresholds = [80, 75, 70, 65, 60, 55, 50];
 
 export function WeightedGradePreview({ students, works }: {
@@ -76,13 +72,16 @@ export function WeightedGradePreview({ students, works }: {
  const [draft, setDraft] = useState(thresholds.join(', '));
  const criteria = parseCriteria(draft);
  const validCriteria = criteria!==null;
- const rows = summarizeWeightedGrades(students, works, categories.map((category, index) => ({
+ const categorized=allWorksCategorized(works.map(w=>w.id),assignments,categories.length);
+ const rows = categorized?summarizeWeightedGrades(students, works, categories.map((category, index) => ({
   weight: category.weight.trim() ? Number(category.weight) : NaN,
-  workIds: works.filter(work => (assignments[work.id] ?? 0) === index).map(work => work.id),
- })));
+  workIds: works.filter(work => assignments[work.id] === index).map(work => work.id),
+ }))):null;
  return <div>
   <h3>Smart Criteria · ตัวอย่างเกรดถ่วงน้ำหนัก</h3>
   <p>ปรับหมวด น้ำหนัก และเกณฑ์สำหรับรายวิชานี้ · ฉบับร่าง ยังไม่บันทึกหรือเผยแพร่ให้นักเรียน และไม่เปลี่ยนคะแนนจริง</p>
+  <p>แม่แบบหลัก 30 / 20 / 30 / 20 รวม 100 คะแนน · เลือกหมวดของงานแต่ละรายการก่อนคำนวณ ไม่ย้ายงานหรือเปลี่ยนคะแนนเดิม</p>
+  <button type="button" onClick={()=>{if(window.confirm('คืนค่าแม่แบบ 30/20/30/20 และล้างการจัดหมวดฉบับร่าง?')){setCategories(standardCourseCategories());setAssignments({})}}}>ใช้แม่แบบ 30/20/30/20</button>
   {!works.length ? <p>ยังไม่มีงานที่เปิดใช้งาน</p> : <>
    {categories.map((category, index) => <div className="filters" key={index}>
     <label>ชื่อหมวด {index + 1}<input maxLength={60} value={category.name}
@@ -95,9 +94,11 @@ export function WeightedGradePreview({ students, works }: {
    <button type="button" disabled={categories.length >= 10}
     onClick={() => setCategories(previous => [...previous, { name: '', weight: '0' }])}>เพิ่มหมวด</button>
    {works.map(work => <label key={work.id}>หมวดของ {work.title} ({work.maxScore} คะแนน)
-    <select value={assignments[work.id] ?? 0} onChange={event =>
-     setAssignments(previous => ({ ...previous, [work.id]: Number(event.target.value) }))}>
-     {categories.map((category, index) => <option key={index} value={index}>
+    <select value={assignments[work.id] ?? ''} onChange={event=>{
+     const value=event.target.value;
+     setAssignments(previous=>{const next={...previous};if(value==='')delete next[work.id];else Object.defineProperty(next,work.id,{value:Number(value),enumerable:true,writable:true,configurable:true});return next})
+    }}>
+     <option value="">ยังไม่จัดหมวด</option>{categories.map((category, index) => <option key={index} value={index}>
       {category.name.trim() || 'หมวด ' + (index + 1)}
      </option>)}
     </select>
@@ -105,7 +106,7 @@ export function WeightedGradePreview({ students, works }: {
    <label>เกณฑ์ 4, 3.5, 3, 2.5, 2, 1.5, 1 (%)<input value={draft}
     onChange={event => setDraft(event.target.value)} /></label>
    {!validCriteria && <p role="alert">กรอกเกณฑ์ 7 ค่า จากมากไปน้อย ระหว่าง 0–100%</p>}{criteria&&<details><summary>ตรวจตัวอย่างเกณฑ์ที่นักเรียนจะเห็น</summary><table><thead><tr><th>เกรด</th><th>ร้อยละขั้นต่ำ</th></tr></thead><tbody>{GRADE_LABELS.map((label,i)=><tr key={label}><td>{label}</td><td>{criteria[i]}%</td></tr>)}<tr><td>0</td><td>ต่ำกว่า {criteria[6]}%</td></tr></tbody></table><small>ตัวอย่างเท่านั้น ยังไม่ประกาศใช้</small></details>}
-   {!rows ? <p role="status">น้ำหนักรวมต้องเท่ากับ 100% และทุกหมวดที่มีน้ำหนักต้องมีงานอย่างน้อยหนึ่งรายการ</p>
+   {!rows ? <p role="status">{!categorized?'กรุณาจัดหมวดงานทั้งหมดก่อนคำนวณ':'น้ำหนักรวมต้องเท่ากับ 100% และทุกหมวดที่มีน้ำหนักต้องมีงานอย่างน้อยหนึ่งรายการ'}</p>
     : <div className="score-table-scroll" tabIndex={0} role="region" aria-label="ตัวอย่างเกรดถ่วงน้ำหนัก"><table className="sakura-score-table">
      <caption>คะแนนถ่วงน้ำหนักจะแสดงเมื่อให้คะแนนครบในทุกหมวดที่มีน้ำหนัก</caption>
      <thead><tr><th scope="col">นักเรียน</th>{categories.map((category, i) =>
