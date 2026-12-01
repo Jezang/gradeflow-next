@@ -2,10 +2,17 @@
 import {useLayoutEffect,useRef,useState} from 'react';
 import {CHARACTER_FIELDS,READING_FIELDS,ENGLISH_SELECTION,defaultAssessmentSelection,ASSESS_LEVELS,blankAssessment,assessmentReview,assessmentValues,type AssessmentDraft,type AssessmentSelection} from '../../lib/assessment-review';
 import type {AcademicScope,academicPreview} from '../../lib/academic-bridge';
+import {firebaseServices} from '../../lib/firebase';
+import {loadAssessment,saveAssessment} from '../../lib/assessment-firestore';
+import {assessmentToStored} from '../../lib/assessment-persistence';
 import {scoreExportXlsx} from '../../lib/score-export-xlsx';
 export default function AssessmentReview({scope,data}:{scope:AcademicScope;data:ReturnType<typeof academicPreview>}){
  const [drafts,setDrafts]=useState<Record<string,AssessmentDraft>>({}),[search,setSearch]=useState(''),[approved,setApproved]=useState(false),[open,setOpen]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
  const [selection,setSelection]=useState<AssessmentSelection>(defaultAssessmentSelection);
+ const persistent=process.env.NEXT_PUBLIC_QUALITATIVE_ASSESSMENT_PILOT==='true';
+ const [loaded,setLoaded]=useState<{actor:string;revisions:Record<string,number>;original:Record<string,AssessmentDraft>}|null>(null);
+ const dirtyIds=loaded?data.rows.map(r=>String(r.cells[0])).filter(id=>JSON.stringify(drafts[id]??blankAssessment())!==JSON.stringify(loaded.original[id])):[];
+
  function changeSelection(next:AssessmentSelection){setSelection(next);setApproved(false);setOpen(false);setMessage('')}
  function toggle(kind:'character'|'reading',n:number,on:boolean){changeSelection({...selection,[kind]:on?[...selection[kind],n].sort((a,b)=>a-b):selection[kind].filter(x=>x!==n)})}
  const lock=useRef(false),revision=useRef(0);useLayoutEffect(()=>()=>{revision.current++},[]);
@@ -13,15 +20,53 @@ export default function AssessmentReview({scope,data}:{scope:AcademicScope;data:
  try{table=assessmentReview(scope,data,drafts,selection)}catch(e){error=e instanceof Error?e.message:'ตรวจข้อมูลไม่ได้'}
  function edit(id:string,fn:(old:AssessmentDraft)=>AssessmentDraft){setApproved(false);setOpen(false);setMessage('');setDrafts(old=>({...old,[id]:fn(Object.hasOwn(old,id)?old[id]:blankAssessment())}))}
  const visible=data.rows.filter(r=>(String(r.cells[0])+' '+String(r.cells[1])).toLowerCase().includes(search.trim().toLowerCase()));
- function level(value:string,onChange:(v:string)=>void,label:string){return <select aria-label={label} value={value} disabled={busy} onChange={e=>onChange(e.target.value)}><option value="">ยังไม่ประเมิน</option>{ASSESS_LEVELS.map(n=><option key={n} value={n}>{n}</option>)}</select>}
+ function level(value:string,onChange:(v:string)=>void,label:string){return <select aria-label={label} value={value} disabled={busy||(persistent&&!loaded)} onChange={e=>onChange(e.target.value)}><option value="">ยังไม่ประเมิน</option>{ASSESS_LEVELS.map(n=><option key={n} value={n}>{n}</option>)}</select>}
+
+ async function loadDrafts(){
+  if(!persistent||lock.current)return;
+  if((loaded?dirtyIds.length:Object.keys(drafts).length)&&!window.confirm('โหลดข้อมูลจากระบบและแทนที่ฉบับร่างที่ยังไม่บันทึก?'))return;
+  const {db,auth}=firebaseServices(),actor=auth.currentUser?.uid;
+  if(!actor){setMessage('กรุณาเข้าสู่ระบบใหม่');return}
+  lock.current=true;setBusy(true);setApproved(false);setOpen(false);const rev=revision.current;
+  try{
+   const next:Record<string,AssessmentDraft>={},revisions:Record<string,number>={};
+   const ids=data.rows.map(r=>String(r.cells[0]));
+   for(let i=0;i<ids.length;i+=12){
+    const batch=ids.slice(i,i+12);
+    const results=await Promise.all(batch.map(id=>loadAssessment(db,scope.course,id)));
+    if(rev!==revision.current||auth.currentUser?.uid!==actor)return;
+    batch.forEach((id,j)=>{next[id]=results[j].draft;revisions[id]=results[j].revision});
+   }
+   setDrafts(next);setLoaded({actor,revisions,original:next});setMessage('โหลดฉบับร่างจาก Firebase แล้ว '+ids.length+' คน');
+  }catch{if(rev===revision.current){setLoaded(null);setMessage('โหลดไม่ได้ · ตรวจสอบการเชื่อมต่อและสิทธิ์ ไม่อนุญาตให้บันทึกจนกว่าจะโหลดสำเร็จ')}}
+  finally{lock.current=false;if(rev===revision.current)setBusy(false)}
+ }
+ async function saveDrafts(){
+  if(!persistent||!loaded||lock.current||!dirtyIds.length)return;
+  if(dirtyIds.length>50){setMessage('บันทึกได้สูงสุด 50 คนต่อครั้ง กรุณาบันทึกระหว่างแก้ไข');return}
+  try{dirtyIds.forEach(id=>assessmentToStored(drafts[id]??blankAssessment()))}catch(e){setMessage(e instanceof Error?e.message:'ตรวจสอบผลประเมินก่อนบันทึก');return}
+  const {auth,db}=firebaseServices();if(auth.currentUser?.uid!==loaded.actor){setMessage('บัญชีเปลี่ยน กรุณาโหลดใหม่');return}
+  lock.current=true;setBusy(true);setApproved(false);setOpen(false);const rev=revision.current;
+  const revisions={...loaded.revisions},original={...loaded.original};let done=0;
+  try{
+   for(const id of dirtyIds){
+    if(rev!==revision.current||auth.currentUser?.uid!==loaded.actor)break;
+    const draft=drafts[id]??blankAssessment();
+    const saved=await saveAssessment(db,scope.course,id,loaded.actor,revisions[id],draft);
+    revisions[id]=saved.revision;original[id]=draft;done++;
+   }
+   if(rev===revision.current)setMessage('บันทึกฉบับร่างแล้ว '+done+'/'+dirtyIds.length+' คน');
+  }catch(e){if(rev===revision.current)setMessage('บันทึกได้ '+done+'/'+dirtyIds.length+' คน · หยุดเมื่อพบข้อผิดพลาด: '+(e instanceof Error?e.message:'ตรวจสอบสิทธิ์หรือข้อมูล'))}
+  finally{lock.current=false;if(rev===revision.current){setLoaded({...loaded,revisions,original});setBusy(false)}}
+ }
  async function download(){
   if(!table||!open||!approved||lock.current)return;lock.current=true;setBusy(true);const rev=revision.current;
   try{const bytes=await scoreExportXlsx(table);if(rev!==revision.current)return;const url=URL.createObjectURL(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));const a=document.createElement('a');a.href=url;a.download='gradeflow-pp5-review.xlsx';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);setMessage('ส่งออกฉบับตรวจทานแล้ว · เก็บไฟล์เป็นส่วนตัว')}
   catch{if(rev===revision.current)setMessage('ส่งออกไม่ได้')}finally{lock.current=false;if(rev===revision.current)setBusy(false)}
  }
- return <details className="panel"><summary>เตรียม ปพ.5 · คุณลักษณะและการอ่าน คิด วิเคราะห์ เขียน</summary><p>ฉบับร่างรายวิชา {scope.subject} · ห้อง {scope.room} · เทอม {scope.term} · รายชื่อจากคะแนนที่ตรวจทาน ไม่ใช่แบบ ปพ.5 ทางการ</p><p>หัวข้อคุณลักษณะ 8 ด้านเป็นแม่แบบตั้งต้น ให้ครูตรวจเกณฑ์ของโรงเรียนก่อนใช้ ระดับ 0–3 ต้องกรอกโดยครูเอง ไม่คำนวณจาก Coin, Merit, คะแนนสอบ หรือการส่งงาน · ช่องว่าง = ยังไม่ประเมิน · 0 เป็นค่าที่ครูตั้งใจเลือก</p><fieldset disabled={busy}><legend>เลือกหัวข้อประเมินรายวิชา</legend><div className="filters"><button type="button" onClick={()=>changeSelection({character:[...ENGLISH_SELECTION.character],reading:[...ENGLISH_SELECTION.reading]})}>แม่แบบภาษาอังกฤษ (2, 4, 5)</button><button type="button" onClick={()=>changeSelection(defaultAssessmentSelection())}>เลือกทุกข้อ</button></div><strong>คุณลักษณะอันพึงประสงค์</strong><div className="filters">{CHARACTER_FIELDS.map((x,i)=><label key={x}><input type="checkbox" checked={selection.character.includes(i+1)} onChange={e=>toggle('character',i+1,e.target.checked)}/>{i+1}. {x}</label>)}</div><strong>อ่าน คิด วิเคราะห์ เขียน</strong><div className="filters">{READING_FIELDS.map(n=><label key={n}><input type="checkbox" checked={selection.reading.includes(n)} onChange={e=>toggle('reading',n,e.target.checked)}/>ข้อ {n}</label>)}</div><small>หัวข้ออ่าน คิด วิเคราะห์ เขียนใช้เลขข้อชั่วคราวจนกว่าจะยืนยันชื่อจากเกณฑ์โรงเรียน · ข้อที่ไม่เลือกจะซ่อนจากหน้ากรอก และเว้นว่างใน Excel โดยไม่ลบค่าฉบับร่าง · ผลรวมกรอกเอง</small></fieldset><label>ค้นหาชื่อ / รหัส<input value={search} onChange={e=>setSearch(e.target.value)}/></label><div className="score-table-scroll" style={{maxHeight:480,overflow:'auto'}}><table className="sakura-score-table"><thead><tr><th>นักเรียน</th>{CHARACTER_FIELDS.map((x,i)=>selection.character.includes(i+1)?<th key={x}>{i+1}. {x}</th>:null)}{READING_FIELDS.map(n=>selection.reading.includes(n)?<th key={'reading-'+n}>อ่าน คิด วิเคราะห์ เขียน ข้อ {n}</th>:null)}<th>คุณลักษณะรวม</th><th>อ่าน คิด วิเคราะห์ เขียน</th><th>เวลาเรียนทั้งหมด (ชม.)</th><th>เวลาเข้าเรียน (ชม.)</th></tr></thead><tbody>{visible.map(r=>{
+ return <details className="panel"><summary>เตรียม ปพ.5 · คุณลักษณะและการอ่าน คิด วิเคราะห์ เขียน</summary><p>ฉบับร่างรายวิชา {scope.subject} · ห้อง {scope.room} · เทอม {scope.term} · รายชื่อจากคะแนนที่ตรวจทาน ไม่ใช่แบบ ปพ.5 ทางการ</p><p>หัวข้อคุณลักษณะ 8 ด้านเป็นแม่แบบตั้งต้น ให้ครูตรวจเกณฑ์ของโรงเรียนก่อนใช้ ระดับ 0–3 ต้องกรอกโดยครูเอง ไม่คำนวณจาก Coin, Merit, คะแนนสอบ หรือการส่งงาน · ช่องว่าง = ยังไม่ประเมิน · 0 เป็นค่าที่ครูตั้งใจเลือก</p>{persistent&&<section><h4>ฉบับร่างผลประเมิน · Firebase (ทดลอง)</h4><div className="filters"><button type="button" disabled={busy} onClick={()=>void loadDrafts()}>โหลดฉบับร่างจากระบบ</button><button type="button" disabled={busy||!loaded||!dirtyIds.length||dirtyIds.length>50} onClick={()=>void saveDrafts()}>บันทึกฉบับร่าง {dirtyIds.length} คน</button></div><p>{loaded?'โหลดแล้ว · ยังไม่บันทึก '+dirtyIds.length+' คน':'โหลดฉบับร่างก่อนแก้ไขเพื่อป้องกันการทับข้อมูลเดิม'} · บันทึกด้วยปุ่มก่อนออกจากหน้า · ไม่ใช่การส่ง SGS</p></section>}<fieldset disabled={busy}><legend>เลือกหัวข้อประเมินรายวิชา</legend><div className="filters"><button type="button" onClick={()=>changeSelection({character:[...ENGLISH_SELECTION.character],reading:[...ENGLISH_SELECTION.reading]})}>แม่แบบภาษาอังกฤษ (2, 4, 5)</button><button type="button" onClick={()=>changeSelection(defaultAssessmentSelection())}>เลือกทุกข้อ</button></div><strong>คุณลักษณะอันพึงประสงค์</strong><div className="filters">{CHARACTER_FIELDS.map((x,i)=><label key={x}><input type="checkbox" checked={selection.character.includes(i+1)} onChange={e=>toggle('character',i+1,e.target.checked)}/>{i+1}. {x}</label>)}</div><strong>อ่าน คิด วิเคราะห์ เขียน</strong><div className="filters">{READING_FIELDS.map(n=><label key={n}><input type="checkbox" checked={selection.reading.includes(n)} onChange={e=>toggle('reading',n,e.target.checked)}/>ข้อ {n}</label>)}</div><small>หัวข้ออ่าน คิด วิเคราะห์ เขียนใช้เลขข้อชั่วคราวจนกว่าจะยืนยันชื่อจากเกณฑ์โรงเรียน · ข้อที่ไม่เลือกจะซ่อนจากหน้ากรอก และเว้นว่างใน Excel โดยไม่ลบค่าฉบับร่าง · ผลรวมกรอกเอง</small></fieldset><label>ค้นหาชื่อ / รหัส<input value={search} onChange={e=>setSearch(e.target.value)}/></label><div className="score-table-scroll" style={{maxHeight:480,overflow:'auto'}}><table className="sakura-score-table"><thead><tr><th>นักเรียน</th>{CHARACTER_FIELDS.map((x,i)=>selection.character.includes(i+1)?<th key={x}>{i+1}. {x}</th>:null)}{READING_FIELDS.map(n=>selection.reading.includes(n)?<th key={'reading-'+n}>อ่าน คิด วิเคราะห์ เขียน ข้อ {n}</th>:null)}<th>คุณลักษณะรวม</th><th>อ่าน คิด วิเคราะห์ เขียน</th><th>เวลาเรียนทั้งหมด (ชม.)</th><th>เวลาเข้าเรียน (ชม.)</th></tr></thead><tbody>{visible.map(r=>{
  const id=String(r.cells[0]),d=Object.hasOwn(drafts,id)?drafts[id]:blankAssessment();let valid=true;try{assessmentValues(d,selection)}catch{valid=false}
- return <tr key={id}><th>{String(r.cells[1])} · {id}{!valid&&<small role="alert">ตรวจข้อมูล</small>}</th>{CHARACTER_FIELDS.map((x,i)=>selection.character.includes(i+1)?<td key={x}>{level(d.character[i],v=>edit(id,old=>({...old,character:old.character.map((a,j)=>i===j?v:a)})),x+' '+id)}</td>:null)}{READING_FIELDS.map(n=>selection.reading.includes(n)?<td key={'reading-'+n}>{level(d.reading[n-1],v=>edit(id,old=>({...old,reading:old.reading.map((a,j)=>j===n-1?v:a)})),'อ่านคิดเขียนข้อ '+n+' '+id)}</td>:null)}<td>{level(d.characterOverall,v=>edit(id,old=>({...old,characterOverall:v})),'คุณลักษณะรวม '+id)}</td><td>{level(d.readingOverall,v=>edit(id,old=>({...old,readingOverall:v})),'อ่าน คิด วิเคราะห์ เขียน '+id)}</td><td><input aria-label={'เวลาเรียนทั้งหมด '+id} inputMode="decimal" maxLength={10} disabled={busy} value={d.planned} onChange={e=>edit(id,old=>({...old,planned:e.target.value}))} style={{width:90}}/></td><td><input aria-label={'เวลาเข้าเรียน '+id} inputMode="decimal" maxLength={10} disabled={busy} value={d.attended} onChange={e=>edit(id,old=>({...old,attended:e.target.value}))} style={{width:90}}/></td></tr>
- })}</tbody></table></div><p>เวลาเรียนเป็นช่องกรอกตรวจทาน ไม่ได้เชื่อมระบบเช็กชื่อหรือสรุป มส อัตโนมัติ · ข้อมูลที่ยังไม่ประเมินจะคงว่าง · แผนฉบับร่างจะหายเมื่อออกจากหน้านี้หรือข้อมูลต้นทางเปลี่ยน</p>{error&&<p role="alert">{error}</p>}<button type="button" disabled={!table||busy} onClick={()=>{setOpen(v=>!v);setApproved(false)}}>{open?'ปิดตัวอย่าง':'ตรวจตัวอย่างไฟล์'}</button>
+ return <tr key={id}><th>{String(r.cells[1])} · {id}{!valid&&<small role="alert">ตรวจข้อมูล</small>}</th>{CHARACTER_FIELDS.map((x,i)=>selection.character.includes(i+1)?<td key={x}>{level(d.character[i],v=>edit(id,old=>({...old,character:old.character.map((a,j)=>i===j?v:a)})),x+' '+id)}</td>:null)}{READING_FIELDS.map(n=>selection.reading.includes(n)?<td key={'reading-'+n}>{level(d.reading[n-1],v=>edit(id,old=>({...old,reading:old.reading.map((a,j)=>j===n-1?v:a)})),'อ่านคิดเขียนข้อ '+n+' '+id)}</td>:null)}<td>{level(d.characterOverall,v=>edit(id,old=>({...old,characterOverall:v})),'คุณลักษณะรวม '+id)}</td><td>{level(d.readingOverall,v=>edit(id,old=>({...old,readingOverall:v})),'อ่าน คิด วิเคราะห์ เขียน '+id)}</td><td><input aria-label={'เวลาเรียนทั้งหมด '+id} inputMode="decimal" maxLength={10} disabled={busy||(persistent&&!loaded)} value={d.planned} onChange={e=>edit(id,old=>({...old,planned:e.target.value}))} style={{width:90}}/></td><td><input aria-label={'เวลาเข้าเรียน '+id} inputMode="decimal" maxLength={10} disabled={busy||(persistent&&!loaded)} value={d.attended} onChange={e=>edit(id,old=>({...old,attended:e.target.value}))} style={{width:90}}/></td></tr>
+ })}</tbody></table></div><p>เวลาเรียนเป็นช่องกรอกตรวจทาน ไม่ได้เชื่อมระบบเช็กชื่อหรือสรุป มส อัตโนมัติ · ข้อมูลที่ยังไม่ประเมินจะคงว่าง · {persistent?'บันทึกฉบับร่างก่อนออกจากหน้า แล้วโหลดใหม่เมื่อกลับมา':'แผนฉบับร่างจะหายเมื่อออกจากหน้านี้หรือข้อมูลต้นทางเปลี่ยน'}</p>{error&&<p role="alert">{error}</p>}<button type="button" disabled={!table||busy} onClick={()=>{setOpen(v=>!v);setApproved(false)}}>{open?'ปิดตัวอย่าง':'ตรวจตัวอย่างไฟล์'}</button>
  {open&&table&&<><div className="score-table-scroll" style={{maxHeight:300,overflow:'auto'}}><table><thead><tr>{table[4].map((x,i)=><th key={i}>{x}</th>)}</tr></thead><tbody>{table.slice(5).map(row=><tr key={String(row[0])}>{row.map((v,i)=><td key={i}>{v===null?'—':typeof v==='number'?v.toLocaleString('th-TH',{maximumFractionDigits:8}):v}</td>)}</tr>)}</tbody></table></div><label><input type="checkbox" checked={approved} disabled={busy} onChange={e=>setApproved(e.target.checked)}/> ตรวจรายชื่อ คะแนน การประเมิน และเวลาเรียนแล้ว ยืนยันดาวน์โหลดฉบับร่าง</label><button type="button" disabled={!approved||busy} onClick={()=>void download()}>ดาวน์โหลด XLSX ฉบับเตรียม ปพ.5</button></>}<p role="status">{message}</p></details>
 }
