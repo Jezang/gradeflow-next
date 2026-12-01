@@ -5,7 +5,7 @@ export type MeritCategory='before'|'after';
 export type RequestStatus='pending'|'approved'|'rejected';
 export type MeritPolicy={rate:number;cap:number;before:number;after:number};
 export type MeritRequest={id:string;student:string;category:MeritCategory;points:number;cost:number;status:RequestStatus;reason:string;reviewer:string|null};
-export type MeritState={policy:MeritPolicy;requests:MeritRequest[];nextId:number; purchases:CostumePurchase[]; outfits:Record<string,AvatarConfig>};
+export type MeritState={policy:MeritPolicy;requests:MeritRequest[];nextId:number; purchases:CostumePurchase[]; outfits:Record<string,AvatarConfig>; events:DemoEvent[]; eventClaims:DemoEventClaim[]; nextEventId:number};
 const balances:Readonly<Record<string,number>>={'demo-1':12,'demo-2':7,'demo-3':5};
 export const TEACHER='demo-teacher';
 export const DEFAULT_MERIT_POLICY:MeritPolicy={rate:5,cap:2,before:2,after:2};
@@ -14,7 +14,7 @@ export function validMeritPolicy(p:MeritPolicy){
 }
 export function newMeritState(policy=DEFAULT_MERIT_POLICY):MeritState{
  if(!validMeritPolicy(policy))throw Error('Invalid policy');
- return {policy:{...policy},requests:[],nextId:1,purchases:[],outfits:{}};
+ return {policy:{...policy},requests:[],nextId:1,purchases:[],outfits:{},events:[],eventClaims:[],nextEventId:1};
 }
 export function walletSummary(state:MeritState,student:string){
  if(!DEMO_IDS.some(id=>id===student))throw Error('Unknown demo student');
@@ -71,7 +71,7 @@ export type CostumePurchase={student:string;item:string;cost:number};
 export function costumeSummary(state:MeritState,student:string){
  const wallet=walletSummary(state,student);
  const reserved=state.requests.filter(r=>r.student===student&&r.status==='pending').reduce((n,r)=>n+r.cost,0);
- const owned=[...new Set<string>([...COSTUME_CATALOG.filter(i=>i.cost===0).map(i=>i.id),...state.purchases.filter(p=>p.student===student).map(p=>p.item)])];
+ const owned=[...new Set<string>([...COSTUME_CATALOG.filter(i=>i.cost===0).map(i=>i.id),...state.purchases.filter(p=>p.student===student).map(p=>p.item),...state.eventClaims.filter(p=>p.student===student).map(p=>p.item)])];
  return {balance:wallet.balance,reserved,available:Math.max(0,wallet.balance-reserved),owned,config:{...(state.outfits[student]??DEFAULT_AVATAR)}};
 }
 export function purchaseCostume(state:MeritState,student:string,itemId:string):MeritState{
@@ -98,4 +98,29 @@ export function chooseProfileAnimal(state:MeritState,student:string,animal:Avata
 export function profilePreview(state:MeritState,student:string){
  const w=costumeSummary(state,student);
  return {config:{...w.config},ownedCount:w.owned.length,hasRoyalCostume:w.owned.includes('champion-royal'),writeStatus:'not-written' as const};
+}
+
+export type DemoEvent={id:string;title:string;opens:string;closes:string;item:string;enabled:boolean};
+export type DemoEventClaim={event:string;student:string;item:string;day:string};
+function validEventDay(day:string){
+ return /^\d{4}-\d{2}-\d{2}$/.test(day)&&Number.isFinite(Date.parse(day+'T00:00:00Z'))&&new Date(day+'T00:00:00Z').toISOString().slice(0,10)===day;
+}
+export function eventStatus(event:DemoEvent,day:string){
+ if(!validEventDay(day))throw Error('Invalid demo date');
+ return !event.enabled?'paused':day<event.opens?'upcoming':day>event.closes?'ended':'open';
+}
+export function createDemoEvent(state:MeritState,input:Omit<DemoEvent,'id'|'enabled'>,actor:string):MeritState{
+ const title=input.title.trim(),item=COSTUME_CATALOG.find(i=>i.id===input.item&&i.cost>0);
+ if(actor!==TEACHER||!title||title.length>80||!item||!validEventDay(input.opens)||!validEventDay(input.closes)||input.opens>input.closes||state.events.length>=20)throw Error('Invalid demo event');
+ const event:DemoEvent={id:'demo-event-'+state.nextEventId,title,opens:input.opens,closes:input.closes,item:item.id,enabled:true};
+ return {...state,events:[...state.events,event],nextEventId:state.nextEventId+1};
+}
+export function setDemoEventEnabled(state:MeritState,id:string,enabled:boolean,actor:string):MeritState{
+ if(actor!==TEACHER||typeof enabled!=='boolean'||!state.events.some(e=>e.id===id))throw Error('Invalid demo event control');
+ return {...state,events:state.events.map(e=>e.id===id?{...e,enabled}:e)};
+}
+export function claimDemoEvent(state:MeritState,eventId:string,student:string,day:string):MeritState{
+ const wallet=costumeSummary(state,student),event=state.events.find(e=>e.id===eventId);
+ if(!event||eventStatus(event,day)!=='open'||wallet.owned.includes(event.item)||state.eventClaims.some(c=>c.event===eventId&&c.student===student))throw Error('Event unavailable or reward already owned');
+ return {...state,eventClaims:[...state.eventClaims,{event:event.id,student,item:event.item,day}]};
 }

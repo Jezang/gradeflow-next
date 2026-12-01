@@ -174,3 +174,42 @@ test('champion badges reward synthetic verified effort without using petals, gra
  assert.deepEqual(demoChampionsShowcase('demo-1'),before);
  assert.equal(before.writeStatus,'not-written');
 });
+
+import {createDemoEvent,setDemoEventEnabled,claimDemoEvent,eventStatus} from '../lib/merit-approval-rehearsal.ts';
+test('teacher event reward grants are date bounded, free, persistent within demo state and isolated by student',()=>{
+ const empty=newMeritState(),input={title:'Christmas Gift',opens:'2026-12-01',closes:'2026-12-25',item:'christmas-starlight'};
+ assert.throws(()=>createDemoEvent(empty,input,'demo-1'));
+ assert.throws(()=>createDemoEvent(empty,{...input,opens:'2026-02-30'},TEACHER));
+ assert.throws(()=>createDemoEvent(empty,{...input,closes:'2026-11-30'},TEACHER));
+ assert.throws(()=>createDemoEvent(empty,{...input,item:'starter-sakura'},TEACHER));
+ const created=createDemoEvent(empty,input,TEACHER),id=created.events[0].id;
+ assert.equal(eventStatus(created.events[0],'2026-12-01'),'open');
+ assert.throws(()=>claimDemoEvent(created,id,'demo-3','2026-11-30'));
+ assert.throws(()=>claimDemoEvent(created,id,'demo-3','2026-12-26'));
+ assert.throws(()=>claimDemoEvent(created,id,'unknown','2026-12-01'));
+ const paused=setDemoEventEnabled(created,id,false,TEACHER);
+ assert.throws(()=>claimDemoEvent(paused,id,'demo-3','2026-12-01'));
+ assert.throws(()=>setDemoEventEnabled(paused,id,true,'demo-3'));
+ const reopened=setDemoEventEnabled(paused,id,true,TEACHER);
+ const pending=requestMerit(reopened,'demo-3','before',1);
+ const granted=claimDemoEvent(pending,id,'demo-3','2026-12-25');
+ assert.equal(walletSummary(granted,'demo-3').balance,5);
+ assert.equal(costumeSummary(granted,'demo-3').reserved,5);
+ assert.equal(granted.purchases.length,0);
+ assert.throws(()=>claimDemoEvent(granted,id,'demo-3','2026-12-25'));
+ assert.equal(costumeSummary(granted,'demo-2').owned.includes(input.item),false);
+ assert.equal(costumeSummary(equipCostume(granted,'demo-3',input.item),'demo-3').config.hat,'beret');
+ assert.equal(costumeSummary(setDemoEventEnabled(granted,id,false,TEACHER),'demo-3').owned.includes(input.item),true);
+ assert.equal(empty.events.length,0);
+});
+test('same event item cannot be acquired twice through gifts and store purchases',()=>{
+ const input={title:'Gift',opens:'2026-12-01',closes:'2026-12-25',item:'christmas-starlight'};
+ const created=createDemoEvent(newMeritState(),input,TEACHER),id=created.events[0].id;
+ const bought=purchaseCostume(created,'demo-1',input.item);
+ assert.throws(()=>claimDemoEvent(bought,id,'demo-1','2026-12-01'));
+ const gifted=claimDemoEvent(created,id,'demo-1','2026-12-01');
+ assert.throws(()=>purchaseCostume(gifted,'demo-1',input.item));
+ const another=createDemoEvent(gifted,input,TEACHER);
+ assert.throws(()=>claimDemoEvent(another,another.events[1].id,'demo-1','2026-12-01'));
+ assert.equal(walletSummary(gifted,'demo-1').balance,12);
+});
