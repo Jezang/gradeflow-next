@@ -11,3 +11,8 @@
 .exam-manager-mobile .exam-manager-check{display:flex;align-items:center;gap:10px;min-height:44px}
 .exam-manager-mobile input[type=checkbox]{width:20px;height:20px;flex:none;accent-color:#a34165}
 @media(max-width:600px){.exam-manager-mobile{width:100%;margin:0;border-radius:0;padding:12px;padding-bottom:calc(20px + env(safe-area-inset-bottom))}.exam-manager-fields{grid-template-columns:minmax(0,1fr)}.exam-manager-mobile button{width:100%}.exam-manager-section{padding:12px}}
+
+.exam-manager-bank{padding:12px;border:1px solid #ead9df;border-radius:12px;background:#f4faf6}
+.exam-manager-bank summary{min-height:44px;align-content:center;cursor:pointer}
+.exam-manager-bank div{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin:8px 0}
+.exam-manager-bank p{flex:1 1 14rem;margin:0}
