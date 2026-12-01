@@ -4,6 +4,7 @@ import {initializeApp,deleteApp} from 'firebase-admin/app';
 import {getFirestore,FieldValue} from 'firebase-admin/firestore';
 import {DEMO_IDS,DEMO_QR_SESSION,checkIn,demoQr} from '../lib/qr-merit-rehearsal.ts';
 import {COSTUME_CATALOG,TEACHER} from '../lib/merit-approval-rehearsal.ts';
+import {AVATAR_CHOICES,DEFAULT_AVATAR} from '../lib/avatar-studio.ts';
 export function openWalletEmulator(project){
  const m=/^(127\.0\.0\.1|localhost):(\d{1,5})$/.exec(process.env.FIRESTORE_EMULATOR_HOST||'');
  if(!m||Number(m[2])<1||Number(m[2])>65535||!/^demo-gf-wallet-[a-f0-9]{8}$/.test(project)||process.env.VERCEL==='1')throw Error('Local synthetic emulator required');
@@ -107,8 +108,52 @@ export async function authorizedWalletOperation(db,verifier,token,student,action
   }
   return uid;
  };
+ if(['profile-read','profile-animal','profile-equip','profile-reset'].includes(action.kind))return profileOperation(db,student,action,authorize);
  if(review)return reviewWalletScore(db,TEACHER,student,action.id,action.decision,action.reason,authorize);
  if(action.kind==='request')return requestWalletScore(db,student,student,action.id,action.category,action.points,authorize);
  if(action.kind==='attendance'||action.kind==='costume')return applyWalletDemo(db,student,student,action,authorize);
  throw Error('Unsupported operation');
+}
+
+// Local emulator profile storage; it never changes wallet balances or grades.
+// Store catalog provenance for each equipped slot, not arbitrary avatar values.
+const avatarSlots=Object.keys(DEFAULT_AVATAR).filter(k=>k!=='animal');
+function profileView(snapshot,owned){
+ const raw=snapshot.exists?snapshot.data():{revision:0,animal:DEFAULT_AVATAR.animal,slots:{}};
+ if(!Number.isSafeInteger(raw.revision)||raw.revision<0||!AVATAR_CHOICES.animal.includes(raw.animal)||!raw.slots||typeof raw.slots!=='object'||Array.isArray(raw.slots))throw Error('Invalid stored profile');
+ const config={...DEFAULT_AVATAR,animal:raw.animal};
+ for(const [slot,id] of Object.entries(raw.slots)){
+  const entry=COSTUME_CATALOG.find(x=>x.id===id);
+  if(!avatarSlots.includes(slot)||!entry||!(entry.cost===0||owned.includes(id))||!Object.hasOwn(entry.patch,slot)||!AVATAR_CHOICES[slot].includes(entry.patch[slot]))throw Error('Invalid profile ownership or slot');
+  config[slot]=entry.patch[slot];
+ }
+ return {revision:raw.revision,animal:raw.animal,slots:{...raw.slots},config};
+}
+async function profileOperation(db,student,action,authorize){
+ guardWallet(db,student);
+ if(!['profile-read','profile-animal','profile-equip','profile-reset'].includes(action.kind))throw Error('Invalid profile action');
+ if(action.kind!=='profile-read'&&(!Number.isSafeInteger(action.revision)||action.revision<0))throw Error('Expected profile revision required');
+ if(action.kind==='profile-animal'&&!AVATAR_CHOICES.animal.includes(action.animal))throw Error('Unknown animal');
+ const profile=db.doc('sakuraProfileRehearsal/'+student),wallet=db.doc('sakuraWalletRehearsal/'+student);
+ return db.runTransaction(async tx=>{
+  const actor=await authorize(tx);
+  const [w,p]=await tx.getAll(wallet,profile),owned=storedWallet(w).owned,current=profileView(p,owned);
+  if(action.kind==='profile-read')return current;
+  if(action.revision!==current.revision)throw Error('Stale profile revision');
+  let animal=current.animal,slots={...current.slots};
+  if(action.kind==='profile-animal')animal=action.animal;
+  if(action.kind==='profile-reset'){animal=DEFAULT_AVATAR.animal;slots={}}
+  if(action.kind==='profile-equip'){
+   const item=COSTUME_CATALOG.find(x=>x.id===action.item);
+   if(!item||!(item.cost===0||owned.includes(item.id)))throw Error('Costume not owned');
+   for(const slot of Object.keys(item.patch))slots[slot]=item.id;
+  }
+  if(animal===current.animal&&JSON.stringify(slots)===JSON.stringify(current.slots))return current;
+  const revision=current.revision+1;
+  if(!Number.isSafeInteger(revision))throw Error('Profile revision limit');
+  const next={revision,animal,slots};
+  const view=profileView({exists:true,data:()=>next},owned);
+  tx.set(profile,{...next,updatedBy:actor,updatedAt:FieldValue.serverTimestamp()});
+  return view;
+ });
 }
