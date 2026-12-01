@@ -110,3 +110,20 @@ test('SGS selected students retain destination order and never include unselecte
  assert.throws(()=>sgsStandardPlan(data,'00001\n00002','mid',['00001']));
  assert.throws(()=>sgsStandardPlan(data,'00001\n00001\n00002','mid',['00001']));
 });
+
+test('SGS custom field selection and changed-student filter preserve scope, order and explicit zero',()=>{
+ const data=academicPreview({...base,rows:[base.rows[0],{...base.rows[0],id:'00002',name:'Synthetic Two',scores:scores.map((s,i)=>i===1?{...s,earned:0}:s)},{...base.rows[0],id:'00003',name:'Synthetic Three'}]});
+ const ids='00003\n00002\n00001',prior='00001\t28\t18\t20\t13.5\n00002\t28\t18\t20\t13.5\n00003\t28\t18\t20\t13.5';
+ const plan=sgsStandardPlan(data,ids,'all',undefined,['midExam'],prior);
+ assert.deepEqual(plan.fields.map(f=>f.key),['midExam']);assert.equal(plan.keyed,'00002\t0');
+ assert.equal(sgsStandardPlan(data,ids,'all',['00001'],['midExam'],prior).rows.length,0);
+ assert.equal(sgsStandardPlan(data,ids,'all',undefined,['finalExam'],prior).keyed,'');
+ assert.equal(sgsStandardPlan(data,ids,'all',undefined,['finalExam','beforeMid']).keyed,'00003\t28\t13.5\n00002\t28\t13.5\n00001\t28\t13.5');
+ assert.equal(sgsStandardPlan(data,ids,'mid',undefined,['midExam'],prior.replace('00002\t28\t18','00002\t28\t')).keyed,'00002\t0');
+ for(const fields of [[],['midExam','midExam'],['finalExam']])assert.throws(()=>sgsStandardPlan(data,ids,'mid',undefined,fields));
+ for(const invalid of ['',prior.split('\n').slice(1).join('\n'),prior.replace('00003','00002'),prior.replace('00003','00004'),prior.replace('28\t18','31\t18'),prior.replace('28\t18','28\tfoo')])assert.throws(()=>sgsStandardPlan(data,ids,'all',undefined,['midExam'],invalid));
+});
+test('changed filter refuses to export a newly missing current score instead of treating it as zero',()=>{
+ const data=academicPreview({...base,rows:[{...base.rows[0],percent:null,scores:scores.map((s,i)=>i===1?{...s,complete:false}:s)}]});
+ assert.throws(()=>sgsStandardPlan(data,'00001','mid',undefined,['midExam'],'00001\t28\t18\t20\t13.5'));
+});
