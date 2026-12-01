@@ -13,11 +13,11 @@ test('exam rehearsal logs visibility, fullscreen and connection transitions with
 });
 test('exam rehearsal uses fixed deadline, rejects stale signals and stops logging after completion',()=>{
  let s=startExamRehearsal(1000,5);
- s=recordExamSignal(s,{kind:'hidden',2000});s=recordExamSignal(s,{kind:'visible',1500});assert.equal(s.hidden,true);
+ s=recordExamSignal(s,{kind:'hidden',at:2000});s=recordExamSignal(s,{kind:'visible',at:1500});assert.equal(s.hidden,true);
  assert.equal(tickExam(s,6000).status,'expired');
  assert.equal(submitExamRehearsal(s,6000).status,'expired');
  s=submitExamRehearsal(s,3000);assert.equal(s.status,'submitted');
- assert.equal(recordExamSignal(s,{kind:'visible',4000}),s);
+ assert.equal(recordExamSignal(s,{kind:'visible',at:4000}),s);
  assert.throws(()=>startExamRehearsal(0,0));
 });
 test('exam rehearsal bounds retained events and reports dropped events',()=>{
