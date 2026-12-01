@@ -3,6 +3,7 @@ import {classSessionKey,attendanceMeritPreview} from './class-attendance.ts';
 export const DEMO_ROOM='DEMO-ENGLISH';
 export const DEMO_IDS=['demo-1','demo-2','demo-3'] as const;
 export type DemoSession={room:string;date:string;period:string;nonce:string;opensAt:number;lateAt:number;closesAt:number};
+export const DEMO_QR_SESSION:Readonly<DemoSession>={room:DEMO_ROOM,date:'2026-12-01',period:'2',nonce:'demo-nonce-01',opensAt:1000,lateAt:2000,closesAt:3000};
 export type DemoCheckin={id:string;session:string;student:string;at:number;status:'present'|'late'};
 export function sessionId(s:DemoSession){
  const key=classSessionKey(s.date,s.period);

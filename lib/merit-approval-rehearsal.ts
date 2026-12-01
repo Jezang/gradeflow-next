@@ -1,20 +1,20 @@
 // Pure, in-memory teacher approval rehearsal. Never writes grades or balances to storage.
-import {DEMO_IDS,previewExchange} from './qr-merit-rehearsal.ts';
+import {DEMO_IDS,DEMO_QR_SESSION,checkIn,previewWallet,previewExchange,type DemoCheckin} from './qr-merit-rehearsal.ts';
 import {DEFAULT_AVATAR,AVATAR_CHOICES,type AvatarConfig} from './avatar-studio.ts';
 export type MeritCategory='before'|'after';
 export type RequestStatus='pending'|'approved'|'rejected';
 export type MeritPolicy={rate:number;cap:number;before:number;after:number};
 export type MeritRequest={id:string;student:string;category:MeritCategory;points:number;cost:number;status:RequestStatus;reason:string;reviewer:string|null};
-export type MeritState={policy:MeritPolicy;requests:MeritRequest[];nextId:number; purchases:CostumePurchase[]; outfits:Record<string,AvatarConfig>; events:DemoEvent[]; eventClaims:DemoEventClaim[]; nextEventId:number};
+export type MeritState={policy:MeritPolicy;requests:MeritRequest[];nextId:number; purchases:CostumePurchase[]; outfits:Record<string,AvatarConfig>; events:DemoEvent[]; eventClaims:DemoEventClaim[]; nextEventId:number; attendance:DemoCheckin[]; opening:'fixture'|'zero'};
 const balances:Readonly<Record<string,number>>={'demo-1':12,'demo-2':7,'demo-3':5};
 export const TEACHER='demo-teacher';
 export const DEFAULT_MERIT_POLICY:MeritPolicy={rate:5,cap:2,before:2,after:2};
 export function validMeritPolicy(p:MeritPolicy){
  return [p.rate,p.cap,p.before,p.after].every(Number.isSafeInteger)&&p.rate>=1&&p.rate<=1000&&p.cap>=0&&p.cap<=10&&p.before>=0&&p.before<=10&&p.after>=0&&p.after<=10;
 }
-export function newMeritState(policy=DEFAULT_MERIT_POLICY):MeritState{
- if(!validMeritPolicy(policy))throw Error('Invalid policy');
- return {policy:{...policy},requests:[],nextId:1,purchases:[],outfits:{},events:[],eventClaims:[],nextEventId:1};
+export function newMeritState(policy=DEFAULT_MERIT_POLICY,opening:'fixture'|'zero'='fixture'):MeritState{
+ if(!validMeritPolicy(policy)||!['fixture','zero'].includes(opening))throw Error('Invalid policy or opening balance');
+ return {policy:{...policy},requests:[],nextId:1,purchases:[],outfits:{},events:[],eventClaims:[],nextEventId:1,attendance:[],opening};
 }
 export function walletSummary(state:MeritState,student:string){
  if(!DEMO_IDS.some(id=>id===student))throw Error('Unknown demo student');
@@ -22,7 +22,7 @@ export function walletSummary(state:MeritState,student:string){
  const spent=approved.reduce((n,r)=>n+r.cost,0)+state.purchases.filter(r=>r.student===student).reduce((n,r)=>n+r.cost,0);
  const before=approved.filter(r=>r.category==='before').reduce((n,r)=>n+r.points,0);
  const after=approved.filter(r=>r.category==='after').reduce((n,r)=>n+r.points,0);
- return {balance:balances[student]-spent,spent,before,after,total:before+after};
+ return {balance:(state.opening==='fixture'?balances[student]:0)+attendanceCredit(state,student).balance-spent,spent,before,after,total:before+after};
 }
 function eligibility(state:MeritState,student:string,category:MeritCategory,points:number){
  if(!['before','after'].includes(category)||!validMeritPolicy(state.policy))throw Error('Invalid category or policy');
@@ -123,4 +123,12 @@ export function claimDemoEvent(state:MeritState,eventId:string,student:string,da
  const wallet=costumeSummary(state,student),event=state.events.find(e=>e.id===eventId);
  if(!event||eventStatus(event,day)!=='open'||wallet.owned.includes(event.item)||state.eventClaims.some(c=>c.event===eventId&&c.student===student))throw Error('Event unavailable or reward already owned');
  return {...state,eventClaims:[...state.eventClaims,{event:event.id,student,item:event.item,day}]};
+}
+
+export function attendanceCredit(state:MeritState,student:string){
+ return previewWallet(student,state.attendance,5,2);
+}
+export function recordMeritCheckin(state:MeritState,token:string,student:string,at:number):MeritState{
+ const attendance=checkIn(DEMO_QR_SESSION,token,student,at,state.attendance);
+ return {...state,attendance};
 }

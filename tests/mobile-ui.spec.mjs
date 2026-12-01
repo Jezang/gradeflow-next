@@ -237,3 +237,31 @@ test('preview Sakura routes remain unavailable in local disabled-Firebase mode',
   expect(response?.status()).toBe(404);
  }
 });
+
+test('Sakura unified QR credits fund a score request or costume but cannot be spent twice',async({page})=>{
+ await openSakura(page);
+ await page.getByRole('button',{name:'เริ่มจำลองจากศูนย์',exact:true}).click();
+ await expect(page.getByText('ยอดกระเป๋ากลาง 0 Petals',{exact:true})).toBeVisible();
+ const scan=page.getByRole('button',{name:'สแกนเข้ากระเป๋ากลาง',exact:true});
+ await scan.click();
+ await expect(page.getByText('ยอดกระเป๋ากลาง 5 Petals',{exact:true})).toBeVisible();
+ await scan.click();
+ await expect(page.getByText('ยอดกระเป๋ากลาง 5 Petals',{exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'ส่งคำขอจำลอง'}).click();
+ await page.getByLabel('หมวดร้านค้า',{exact:true}).selectOption('premium');
+ await expect(page.getByRole('button',{name:'แลก Sakura Frame',exact:true})).toBeDisabled();
+ await page.getByLabel('เหตุผลการตรวจสอบ').fill('Synthetic review');
+ await page.getByRole('button',{name:'อนุมัติ นักเรียนจำลอง 1',exact:true}).click();
+ await expect(page.getByText('ยอดกระเป๋ากลาง 0 Petals',{exact:true})).toBeVisible();
+ await expect(page.getByText('แต้มจากการเช็กชื่อ 5 Petals',{exact:true})).toBeVisible();
+ await scan.click();
+ await expect(page.getByText('ยอดกระเป๋ากลาง 0 Petals',{exact:true})).toBeVisible();
+ await page.getByLabel('นักเรียน',{exact:true}).selectOption('demo-2');
+ await page.getByLabel('เวลาสแกนกระเป๋ากลาง',{exact:true}).selectOption('2000');
+ await scan.click();
+ await expect(page.getByText('ยอดกระเป๋ากลาง 2 Petals',{exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'แลก Sakura Frame',exact:true}).click();
+ await expect(page.getByText('ยอดกระเป๋ากลาง 0 Petals',{exact:true})).toBeVisible();
+ await expect(page.getByRole('button',{name:'สวมใส่ Sakura Frame',exact:true})).toBeEnabled();
+ await noPageOverflow(page);
+});
