@@ -2,7 +2,7 @@
 import {useRef,useState} from 'react';
 import {firebaseServices} from '../../lib/firebase';
 import type {LiveSheet} from '../../lib/sheet-live-preview';
-import {buildReviewDraft,restoreReviewDraft,reviewDraftMaxBytes,decideTwoWay,suggestColumnMappings,type ReviewRow} from '../../lib/sheet-two-way';
+import {buildReviewDraft,restoreReviewDraft,reviewDraftMaxBytes,buildSyncMemory,readSyncMemory,decideTwoWay,suggestColumnMappings,type ReviewRow,type SyncMemory} from '../../lib/sheet-two-way';
 import type {Workbook,Worksheet} from 'exceljs';
 import type {advisorPreview} from '../../lib/advisor-preview';
 import {planSheetGradeSync,reviewSheetMatches,sheetScoreColumns,type SyncDirection,type SheetGrade,type SheetColumn} from '../../lib/sheet-grade-sync';
@@ -39,8 +39,9 @@ export default function SheetSyncPreview({report,courseId}:{report:Report;course
  const [reviewFilter,setReviewFilter]=useState<'all'|'changes'|'conflict'|'blocked'|'same'>('all');
  const [conflictChoices,setConflictChoices]=useState<Record<string,'web'|'sheet'>>({});
  const lock=useRef(false);
- const draftContextRef=useRef<null|(()=>{scope:string;rows:ReviewRow[]})>(null);
- function reset(){setPlan(null);setTwoWay(null);setConfirmed(false);setManual({})}
+ const [memory,setMemory]=useState<{scope:string;values:SyncMemory}|null>(null);
+ const draftContextRef=useRef<null|((override?:{scope:string;values:SyncMemory}|null)=>{scope:string;rows:ReviewRow[];max:number})>(null);
+ function reset(){setPlan(null);setTwoWay(null);setMemory(null);setConfirmed(false);setManual({})}
  async function load(file:File){
   if(lock.current)return;
   lock.current=true;setBusy(true);setBook(null);setSnapshot(null);setTabs([]);setFileName('');reset();setWork('');setColumn('');setStatus('กำลังอ่านไฟล์บนอุปกรณ์');
@@ -82,7 +83,7 @@ export default function SheetSyncPreview({report,courseId}:{report:Report;course
  const suggested=suggestions.find(s=>s.workId===work)?.suggested;
  const w=report.works.find(x=>x.id===work),c=snapshot?.columns.find(x=>String(x.column)===column);
  function compare(){
-  setPlan(null);setTwoWay(null);setReviewFilter('all');setConflictChoices({});
+  setPlan(null);setTwoWay(null);setMemory(null);setReviewFilter('all');setConflictChoices({});
   if(!snapshot||!matches||!confirmed||!w||!c)return;
   try{
    const rows:SheetGrade[]=snapshot.rows.map(s=>{const cell=snapshot.read(s.row,c.column);return {...s,...cell}});
@@ -94,16 +95,17 @@ export default function SheetSyncPreview({report,courseId}:{report:Report;course
    }else setPlan(planSheetGradeSync({direction,webMax:w.maxScore,sheetMax:c.maxScore,web,sheet:rows,matches}));setStatus('เปรียบเทียบสำเร็จ · ไม่มีการบันทึกคะแนน');
   }catch(e){setStatus(e instanceof Error?e.message:'เปรียบเทียบไม่ได้')}
  }
- function currentDraftContext(){
+ function currentDraftContext(override:{scope:string;values:SyncMemory}|null=memory){
   if(busy||!twoWay||direction!=='both'||!snapshot||!matches||!confirmed||!w||!c||w.maxScore!==c.maxScore)throw Error('กรุณายืนยันรายชื่อและเปรียบเทียบคะแนนล่าสุดก่อน');
   const auth=firebaseServices().auth,user=auth.currentUser;if(!user)throw Error('กรุณาเข้าสู่ระบบ');
   const sheet=snapshot.rows.map(s=>({...s,...snapshot.read(s.row,c.column)}));
   const web=report.students.map(s=>{const cell=s.cells.find(x=>x.workId===w.id);if(!cell)throw Error('ข้อมูลเว็บไม่ครบ');return {studentId:s.id,name:s.name,score:cell.score,submitted:cell.state!=='missing'}});
   const checked=planSheetGradeSync({direction:'import',webMax:w.maxScore,sheetMax:c.maxScore,web,sheet,matches});
-  const rows=checked.map(row=>({...row,...decideTwoWay({web:row.webScore,sheet:row.sheetScore,webSubmitted:web.find(x=>x.studentId===row.studentId)!.submitted,formula:row.state==='protected',max:w.maxScore})}));
   const roster=matches.map(m=>[m.studentId,m.row,m.name,m.sheetName]).sort((a,b)=>String(a[0]).localeCompare(String(b[0])));
   const scope=JSON.stringify([auth.app.options.projectId,user.uid,courseId,w.id,w.title,w.maxScore,fileName,snapshot.name,c.column,c.label,roster]);
-  return {scope,rows};
+  if(override&&override.scope!==scope)throw Error('ความจำคะแนนไม่ตรงกับขอบเขตปัจจุบัน กรุณาเปรียบเทียบใหม่');
+  const rows=checked.map(row=>({...row,...decideTwoWay({web:row.webScore,sheet:row.sheetScore,webSubmitted:web.find(x=>x.studentId===row.studentId)!.submitted,formula:row.state==='protected',max:w.maxScore,baseline:override?.values.get(row.studentId)})}));
+  return {scope,rows,max:w.maxScore};
  }
  draftContextRef.current=currentDraftContext;
  function saveDraft(){
@@ -126,6 +128,36 @@ export default function SheetSyncPreview({report,courseId}:{report:Report;course
    const choices=restoreReviewDraft(raw,current.scope,current.rows);
    setTwoWay(current.rows);setConflictChoices(choices);setReviewFilter('all');setStatus('กู้คืนฉบับร่าง '+Object.keys(choices).length+' รายการ · ยังไม่มีการเขียนคะแนน');
   }catch(e){setStatus(e instanceof Error?e.message:'กู้คืนฉบับร่างไม่ได้')}
+ }
+ function saveMemory(){
+  try{
+   const current=currentDraftContext(null);
+   if(!window.confirm('ยืนยันว่าใช้รายงานเว็บและไฟล์คะแนนล่าสุดจากห้องเดียวกันแล้วหรือไม่? ระบบจะบันทึกเฉพาะคะแนนตัวเลขที่ตรงกัน ไม่รวมคะแนนขัดแย้ง'))return;
+   const raw=buildSyncMemory(current.scope,current.max,current.rows,true);
+   const url=URL.createObjectURL(new Blob([raw],{type:'application/json'}));
+   const a=document.createElement('a');a.href=url;a.download='gradeflow-sync-memory.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+   setStatus('สร้างไฟล์ความจำคะแนนแล้ว · เก็บไว้ในพื้นที่ส่วนตัว');
+  }catch(e){setStatus(e instanceof Error?e.message:'บันทึกความจำคะแนนไม่ได้')}
+ }
+ async function loadMemory(file:File){
+  try{
+   if(!/\.json$/i.test(file.name)||file.size>reviewDraftMaxBytes)throw Error('รองรับไฟล์ JSON ไม่เกิน 256 KB');
+   const initial=currentDraftContext(null);
+   const raw=await file.text();
+   const current=draftContextRef.current?.(null);
+   if(!current||current.scope!==initial.scope)throw Error('ขอบเขตเปลี่ยนระหว่างอ่านไฟล์');
+   const values=readSyncMemory(raw,current.scope,current.max,current.rows);
+   if(!window.confirm('ยืนยันว่าเป็นไฟล์ความจำคะแนนที่บันทึกจากข้อมูลล่าสุดครั้งก่อนของรายวิชานี้? ผลเป็นคำแนะนำเท่านั้น'))return;
+   const next={scope:current.scope,values};
+   const reviewed=draftContextRef.current?.(next);
+   if(!reviewed)throw Error('ไม่พบผลตรวจล่าสุด');
+   setMemory(next);setTwoWay(reviewed.rows);setConflictChoices({});setReviewFilter('all');
+   setStatus('ใช้ความจำคะแนน '+values.size+' คน · เปรียบเทียบสามทางแล้ว · ยังไม่เขียนคะแนน');
+  }catch(e){setStatus(e instanceof Error?e.message:'เปิดความจำคะแนนไม่ได้')}
+ }
+ function clearMemory(){
+  try{const current=currentDraftContext(null);setMemory(null);setTwoWay(current.rows);setConflictChoices({});setReviewFilter('all');setStatus('ยกเลิกความจำคะแนนแล้ว · ใช้การเปรียบเทียบรอบแรก')}
+  catch(e){setStatus(e instanceof Error?e.message:'ยกเลิกความจำคะแนนไม่ได้')}
  }
  const visibleTwoWay=twoWay?.filter(row=>reviewFilter==='all'||(reviewFilter==='changes'&&['toWeb','toSheet'].includes(row.state))||(reviewFilter==='blocked'&&['invalid','protected','clearReview'].includes(row.state))||row.state===reviewFilter)??[];
  const conflicts=twoWay?.filter(row=>row.state==='conflict')??[];
@@ -155,8 +187,10 @@ export default function SheetSyncPreview({report,courseId}:{report:Report;course
  <div className="filters"><label>กรองผลเปรียบเทียบ<select value={reviewFilter} onChange={e=>setReviewFilter(e.target.value as typeof reviewFilter)}><option value="all">ทั้งหมด</option><option value="changes">เสนอเปลี่ยนคะแนน</option><option value="conflict">คะแนนขัดแย้ง</option><option value="blocked">ป้องกัน / ตรวจสอบ</option><option value="same">คะแนนตรงกัน</option></select></label><small>แสดง {visibleTwoWay.length}/{twoWay.length} คน · เลือกแล้ว {resolved}/{conflicts.length} รายการขัดแย้ง</small></div>
  <div className="score-table-scroll"><table><thead><tr><th>รหัส</th><th>แถว</th><th>เว็บ</th><th>ชีต</th><th>ผลตรวจ</th><th>เลือกคะแนน (ฉบับร่าง)</th></tr></thead><tbody>{visibleTwoWay.map(x=><tr key={x.studentId}><td>{x.studentId}</td><td>{x.row}</td><td>{x.webScore??'—'}</td><td>{typeof x.sheetScore==='number'||typeof x.sheetScore==='string'?String(x.sheetScore)||'—':'—'}</td><td>{({same:'ตรงกัน',toWeb:'เสนอเข้าเว็บ',toSheet:'เสนอไปชีต',conflict:'รอครูเลือก',protected:'ป้องกันสูตร',invalid:'ข้อมูลไม่ถูกต้อง',clearReview:'ตรวจสอบช่องว่าง'})[x.state]}</td><td>{x.state==='conflict'?<select aria-label={'เลือกคะแนนสำหรับ '+x.studentId} value={conflictChoices[x.studentId]??''} onChange={e=>{const choice=e.target.value;setConflictChoices(old=>{const next={...old};if(choice==='web'||choice==='sheet')next[x.studentId]=choice;else delete next[x.studentId];return next})}}><option value="">ยังไม่เลือก</option><option value="web">ใช้คะแนนเว็บ ({x.webScore??'—'})</option><option value="sheet">ใช้คะแนนชีต ({typeof x.sheetScore==='number'?x.sheetScore:'—'})</option></select>:'—'}</td></tr>)}</tbody></table></div>
  {visibleTwoWay.length===0&&<p>ไม่พบรายการในตัวกรองนี้</p>}
+ <div className="filters"><button type="button" disabled={busy} onClick={saveMemory}>บันทึกความจำคะแนนที่ตรงกัน</button><label>เปิดไฟล์ความจำคะแนน<input type="file" accept=".json,application/json" disabled={busy} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void loadMemory(file)}}/></label>{memory&&<button type="button" onClick={clearMemory}>ยกเลิกความจำคะแนน</button>}</div>
+ <small>{memory?'ใช้ความจำคะแนน '+memory.values.size+' คน · รายการที่ไม่มีความจำใช้การเปรียบเทียบรอบแรก':'ยังไม่มีความจำคะแนน · เก็บเฉพาะคะแนนตัวเลขที่ตรงกันและครูยืนยัน ไม่รวมช่องว่างหรือคะแนนขัดแย้ง'} · ใช้ไฟล์ชื่อเดิมและแท็บเดิม · เมื่อเปรียบเทียบใหม่ให้เปิดไฟล์ความจำอีกครั้ง · ไม่ใช่หลักฐานว่าซิงก์สำเร็จ</small>
  <div className="filters"><button type="button" disabled={busy||resolved===0} onClick={saveDraft}>ดาวน์โหลดฉบับร่าง</button><label>เปิดฉบับร่างเดิม<input type="file" accept=".json,application/json" disabled={busy} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void loadDraft(file)}}/></label></div>
- <small>ไฟล์ฉบับร่างมีข้อมูลนักเรียนและคะแนน โปรดเก็บในพื้นที่ส่วนตัว · โหลดไฟล์คะแนนล่าสุด จับคู่รายชื่อ และเปรียบเทียบก่อนเปิดฉบับร่าง · ระบบตรวจบัญชี รายวิชา งาน รายชื่อ แถว และคะแนนที่เลือกก่อนกู้คืน · คะแนน 0 ไม่ใช่ช่องว่าง · ยังไม่บันทึก baseline หรือเขียนคะแนนจริง</small></>}
+ <small>ไฟล์ฉบับร่างมีข้อมูลนักเรียนและคะแนน โปรดเก็บในพื้นที่ส่วนตัว · โหลดไฟล์คะแนนล่าสุด จับคู่รายชื่อ และเปรียบเทียบก่อนเปิดฉบับร่าง · ระบบตรวจบัญชี รายวิชา งาน รายชื่อ แถว และคะแนนที่เลือกก่อนกู้คืน · คะแนน 0 ไม่ใช่ช่องว่าง · ไฟล์ความจำและฉบับร่างไม่ใช่สิทธิ์เขียนคะแนนจริง</small></>}
 
  {plan&&<><p>เสนอเปลี่ยน {plan.filter(x=>x.state==='reviewImport'||x.state==='reviewExport').length} · คะแนนต่าง {plan.filter(x=>x.state==='conflict').length} · ไม่ถูกต้อง {plan.filter(x=>x.state==='invalid').length} · ตรงกัน {plan.filter(x=>x.state==='same').length}</p><div className="score-table-scroll"><table><thead><tr><th>รหัส</th><th>แถว</th><th>เว็บ</th><th>ชีต</th><th>ผลตรวจ</th></tr></thead><tbody>{plan.map(x=><tr key={x.studentId}><td>{x.studentId}</td><td>{x.row}</td><td>{x.webScore??'—'}</td><td>{typeof x.sheetScore==='number'||typeof x.sheetScore==='string'?String(x.sheetScore)||'—':'—'}</td><td>{stateLabel[x.state]}</td></tr>)}</tbody></table></div><small>ตัวอย่างเท่านั้น ไม่สามารถยืนยันเขียนคะแนนได้ในรุ่นนี้ · ใช้ไฟล์ล่าสุดและโหลดรายงานเว็บใหม่ก่อนเปรียบเทียบ</small></>}
  </details>
