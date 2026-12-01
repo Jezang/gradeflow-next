@@ -153,6 +153,24 @@ test('mobile teacher exam monitor filters review cues and simulates progress wit
  await noPageOverflow(page);
 });
 
+test('mobile exam results preserve zero and block wrong destination before review',async({page})=>{
+ await page.goto('/local/mobile-rehearsal');
+ await expect(page.locator('[data-mobile-ready="true"]')).toBeVisible();
+ await page.getByRole('button',{name:'ผลสอบทดลอง'}).click();
+ await expect(page.getByRole('heading',{name:'Exam Result Center'})).toBeVisible();
+ await expect(page.locator('.exam-monitor-card').filter({hasText:'เลขที่ 3 ·'})).toContainText('0 / 20');
+ await expect(page.getByRole('checkbox',{name:'เลือกตรวจสอบคะแนน นักเรียนจำลอง 4'})).toBeDisabled();
+ await page.getByRole('button',{name:'เลือกผู้ส่งทั้งหมด'}).click();
+ await page.getByLabel('ช่องคะแนนปลายทาง').selectOption('final');
+ await expect(page.getByRole('button',{name:'สร้างรายการตรวจสอบเท่านั้น'})).toBeDisabled();
+ await page.getByLabel('ช่องคะแนนปลายทาง').selectOption('midterm');
+ await page.getByRole('checkbox',{name:'ยืนยันว่าตรวจสอบประเภทสอบและคะแนนแล้ว'}).check();
+ await page.getByRole('button',{name:'สร้างรายการตรวจสอบเท่านั้น'}).click();
+ await expect(page.getByRole('heading',{name:'รายการจำลอง · 3 คน'})).toBeVisible();
+ await expect(page.getByText('demo-3 · 0 / 20',{exact:true})).toBeVisible();
+ await noPageOverflow(page);
+});
+
 async function openSakura(page,all=true){
  await page.goto('/local/sakura-rehearsal');
  await expect(page.locator('[data-sakura-ready="true"]')).toBeVisible();

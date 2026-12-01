@@ -108,3 +108,19 @@ test('synthetic monitor advances demo progress without modifying original rows o
  const later=simulateMonitorStep(next);assert.equal(later[0].status,'submitted');
  assert.equal(monitorSummary(later).review,2);
 });
+
+import {buildResultReview,planResultReview,demoResultAttempts} from '../lib/exam-result-demo.ts';
+import {DEFAULT_ROUNDING} from '../lib/score-rounding.ts';
+test('result center preserves real zero, leaves missing attempts ungraded and groups shuffled questions',()=>{
+ const r=buildResultReview(DEFAULT_ROUNDING);
+ assert.deepEqual(r.rows.map(x=>x.score),[20,5,0,null,null]);assert.equal(r.submitted,3);
+ assert.equal(r.average,25/3);
+ assert.deepEqual(r.items.map(q=>[q.correct,q.incorrect,q.blank,q.denominator]),[[1,2,0,3],[2,1,0,3],[1,1,1,3]]);
+ assert.equal(buildResultReview(DEFAULT_ROUNDING,[]).average,null);
+ const a=demoResultAttempts();assert.throws(()=>buildResultReview(DEFAULT_ROUNDING,[a[0],a[0]]));
+});
+test('exam score plan requires matching period and explicit selection, includes zero but not missing attempts',()=>{
+ const r=buildResultReview(DEFAULT_ROUNDING);
+ assert.deepEqual(planResultReview(r,['demo-3'],'midterm',true).rows,[{id:'demo-3',score:0}]);
+ for(const [ids,period,confirmed] of [[['demo-1'],'final',true],[['demo-1'],'midterm',false],[['demo-4'],'midterm',true],[['demo-5'],'midterm',true],[['demo-1','demo-1'],'midterm',true]])assert.throws(()=>planResultReview(r,ids,period,confirmed));
+});
