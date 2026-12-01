@@ -1,0 +1,4 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {THEMES,readTheme,groupForView,visibleMenu} from '../lib/evolution-ui.ts';
+test('preserve all three existing themes; three distinct additions',()=>{assert.deepEqual(THEMES.map(t=>t.id),['sakura','mint','night','forest','lavender','magic']);for(const t of THEMES)assert.equal(readTheme(t.id),t.id);assert.equal(readTheme('unknown'),'sakura');assert.equal(readTheme(null),'sakura')});
+test('menu groups never create entries absent from caller role-filtered list',()=>{const items=[['home','ภาพรวม'],['scanner','ตรวจงาน'],['reports','รายงาน'],['about',"What's New"]];assert.deepEqual(visibleMenu(items,'school',''),[]);assert.deepEqual(visibleMenu(items,'daily','').map(x=>x[0]),['home','scanner']);assert.deepEqual(visibleMenu(items,'daily','รายงาน').map(x=>x[0]),['reports']);assert.equal(groupForView('about'),'preferences')});
