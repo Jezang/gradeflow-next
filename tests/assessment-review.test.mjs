@@ -1,3 +1,4 @@
+import {presetToStored,presetFromStored,presetWritePlan} from '../lib/assessment-preset.ts';
 import {assessmentToStored,assessmentFromStored,assessmentWritePlan,bulkAssessmentDrafts} from '../lib/assessment-persistence.ts';
 import test from 'node:test';import assert from 'node:assert/strict';import {blankAssessment,assessmentValues,assessmentReview,CHARACTER_FIELDS,ASSESS_HEADERS,ENGLISH_SELECTION,defaultAssessmentSelection,validateSelection} from '../lib/assessment-review.ts';import {academicPreview} from '../lib/academic-bridge.ts';
 test('unassessed stays null, explicit zero stays zero and manual overall never inferred',()=>{const d=blankAssessment();assert.equal(CHARACTER_FIELDS.length,8);assert.deepEqual(assessmentValues(d),Array(17).fill(null));d.character[0]='0';d.character[1]='3';assert.equal(assessmentValues(d)[0],0);assert.equal(assessmentValues(d)[13],null);assert.equal(assessmentValues(d)[14],null)});
@@ -40,4 +41,16 @@ test('bulk assessment edits only selected students and topics, preserving zero a
  const zero=bulkAssessmentDrafts({...input,ids:['00002'],kind:'reading',level:'0'});assert.equal(zero.drafts['00002'].reading[1],'0');
  const overwrite=bulkAssessmentDrafts({...input,overwrite:true});assert.equal(overwrite.drafts['00001'].character[1],'3');
  for(const bad of [{ids:[]},{ids:['00001','00001']},{ids:['00004']},{topics:[2,2]},{topics:[9]},{level:''},{kind:'reading',topics:[6]}])assert.throws(()=>bulkAssessmentDrafts({...input,...bad}));
+});
+
+test('course assessment preset round trips English items 2, 4, 5 and rejects invalid or stale changes',()=>{
+ const selection={character:[2,4,5],reading:[2,4,5]},stored=presetToStored(selection);
+ assert.deepEqual(stored,{characterMask:26,readingMask:26});assert.deepEqual(presetFromStored(stored),selection);
+ assert.deepEqual(presetFromStored(presetToStored({character:[],reading:[]})),{character:[],reading:[]});
+ assert.equal(presetWritePlan(null,0,selection).kind,'create');
+ const old={revision:1,values:stored};assert.equal(presetWritePlan(old,1,{character:[5,2,4],reading:[4,5,2]}).kind,'unchanged');
+ const update=presetWritePlan(old,1,{character:[1,8],reading:[5]});assert.equal(update.revision,2);assert.deepEqual(update.before,stored);assert.deepEqual(update.values,{characterMask:129,readingMask:16});
+ for(const bad of [{character:[2,2],reading:[]},{character:[9],reading:[]},{character:[],reading:[6]},{character:[],reading:[1.5]}])assert.throws(()=>presetToStored(bad));
+ for(const bad of [{characterMask:256,readingMask:26},{characterMask:26,readingMask:32},{characterMask:-1,readingMask:0},{characterMask:26.5,readingMask:0}])assert.throws(()=>presetFromStored(bad));
+ assert.throws(()=>presetWritePlan(old,0,selection));
 });
