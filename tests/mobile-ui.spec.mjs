@@ -11,9 +11,12 @@ async function noPageOverflow(page){
 }
 test('actual exam score-entry component accepts zero and presents review without saving',async({page})=>{
  await page.goto('/local/mobile-rehearsal');
+ await expect(page.locator('[data-mobile-ready="true"]')).toBeVisible();
  await expect(page.getByRole('heading',{name:'กรอกคะแนน · สอบกลางภาค'})).toBeVisible();
  const input=page.getByRole('textbox',{name:'คะแนนใหม่ 00001'});
  await input.fill('0');
+ await expect(input).toHaveValue('0');
+ await expect(page.getByRole('button',{name:'ตรวจสอบก่อนบันทึกทั้งหมด'})).toBeEnabled();
  await page.getByRole('button',{name:'ตรวจสอบก่อนบันทึกทั้งหมด'}).click();
  await expect(page.getByRole('heading',{name:'ยืนยันรายการที่จะบันทึก'})).toBeVisible();
  await expect(page.getByRole('button',{name:'ยืนยันบันทึก 1 คน'})).toBeEnabled();
@@ -27,6 +30,7 @@ test('actual exam score-entry component accepts zero and presents review without
 });
 test('exam demo supports touch answers and page lifecycle fallback without real submission',async({page})=>{
  await page.goto('/local/mobile-rehearsal');
+ await expect(page.locator('[data-mobile-ready="true"]')).toBeVisible();
  await page.getByRole('button',{name:'สอบออนไลน์ทดลอง'}).click();
  await page.getByRole('button',{name:'เริ่มข้อสอบทดลอง 3 นาที'}).click();
  await page.getByText('She goes to school.',{exact:true}).click();
