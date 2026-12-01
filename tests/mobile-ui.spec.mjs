@@ -35,7 +35,9 @@ test('exam demo supports touch answers and page lifecycle fallback without real 
  await page.getByRole('button',{name:'เริ่มข้อสอบทดลอง 3 นาที'}).click();
  await page.getByText('She goes to school.',{exact:true}).click();
  await expect(page.getByText(/ตอบแล้ว 1\/3/)).toBeVisible();
- await page.evaluate(()=>{window.dispatchEvent(new Event('pagehide'));window.dispatchEvent(new Event('pageshow'));});
+ await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
+ await expect(page.getByText(/หน้าสอบไม่แสดงอยู่/)).toBeVisible();
+ await page.evaluate(()=>window.dispatchEvent(new Event('pageshow')));
  const notice=page.getByRole('dialog',{name:'ตรวจพบการออกจากหน้าสอบ'});
  await expect(notice).toBeVisible();
  await expect(notice.getByText(/ครั้งที่ 1/)).toBeVisible();
@@ -45,7 +47,9 @@ test('exam demo supports touch answers and page lifecycle fallback without real 
  await expect(page.getByText(/หน้าสอบไม่แสดง 1 ครั้ง/)).toBeVisible();
  await expect(page.getByText(/ตอบแล้ว 1\/3/)).toBeVisible();
  await expect(page.getByRole('radio',{name:'She goes to school.'})).toBeChecked();
- await page.evaluate(()=>{window.dispatchEvent(new Event('pagehide'));window.dispatchEvent(new Event('pageshow'));});
+ await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
+ await expect(page.getByText(/หน้าสอบไม่แสดงอยู่/)).toBeVisible();
+ await page.evaluate(()=>window.dispatchEvent(new Event('pageshow')));
  await expect(notice.getByText(/ครั้งที่ 2/)).toBeVisible();
  await notice.getByRole('button',{name:'รับทราบและทำข้อสอบต่อ'}).click();
  await expect(notice).toHaveCount(0);
