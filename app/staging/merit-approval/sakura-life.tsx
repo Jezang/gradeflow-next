@@ -3,10 +3,12 @@ import {useState} from 'react';
 import {AvatarScene} from '../../components/avatar-studio';
 import {DEFAULT_AVATAR} from '../../../lib/avatar-studio';
 import {HOUSE_CATALOG,ROOM_ITEMS,ROOM_THEMES,PETS,type RoomItem,type RoomTheme,type Pet,type Care,type LifeAction,type HouseShape} from '../../../lib/sakura-life';
-import {setFurnitureGift,claimFurnitureGift,TEACHER,houseSummary,purchaseHouse,furnitureSummary,purchaseFurniture,changeMeritLife,type MeritState} from '../../../lib/merit-approval-rehearsal';
+import {costumeSummary,setFurnitureGift,claimFurnitureGift,TEACHER,houseSummary,purchaseHouse,furnitureSummary,purchaseFurniture,changeMeritLife,type MeritState} from '../../../lib/merit-approval-rehearsal';
 import {DEMO_IDS} from '../../../lib/qr-merit-rehearsal';
 import {newVillage,setVillageSharing,viewVillageHome,sendVillageHeart,hasVillageHeart,setVillagePolicy,VILLAGE_FESTIVALS,type VillageFestivalId} from '../../../lib/sakura-village';
-import SakuraLifeGarden from './sakura-life-garden';
+import SakuraLifeGarden,{Bloom} from './sakura-life-garden';
+import {newGardens} from '../../../lib/sakura-life-garden';
+import ShareStudio from '../../components/share-studio';
 import VillageFestival from './village-festival';
 import './sakura-life.css';
 
@@ -26,14 +28,15 @@ function House({theme,shape='cottage'}:{theme:RoomTheme;shape?:HouseShape}){
 export default function SakuraLife({student,merit,onChange}:{student:string;merit:MeritState;onChange:(action:(s:MeritState)=>MeritState,message:string)=>void}){
  const [slot,setSlot]=useState(0),[shopFilter,setShopFilter]=useState('all'),[teacherMode,setTeacherMode]=useState(false);
  const state=merit.life,wallet=furnitureSummary(merit,student),houses=houseSummary(merit,student);
- const [mode,setMode]=useState<'home'|'village'|'garden'>('home'),[village,setVillage]=useState(newVillage),[visit,setVisit]=useState<{visitor:string;owner:string}|null>(null);
+ const [gardens,setGardens]=useState(newGardens);
+ const [mode,setMode]=useState<'home'|'village'|'garden'|'share'>('home'),[village,setVillage]=useState(newVillage),[visit,setVisit]=useState<{visitor:string;owner:string}|null>(null);
  const home=state[student];
  const visiting=visit?.visitor===student?visit.owner:null;
  const guest=visiting?viewVillageHome(village,state,student,visiting):null;
  const act=(action:LifeAction)=>onChange(s=>changeMeritLife(s,student,action),'อัปเดตบ้านจำลองแล้ว');
  return <section className="life-studio" aria-label="Sakura Life">
  <header><small>SAKURA LIFE · MY LITTLE HOME</small><h2>บ้านและสัตว์เลี้ยงของฉัน</h2><p>บ้านและของพื้นฐานฟรี · ของพิเศษใช้ Petals กระเป๋าเดียวกัน · ห้องทดลองเท่านั้น</p></header>
- <nav className="life-mode" aria-label="เมนู Sakura Life"><button type="button" aria-pressed={mode==='home'} onClick={()=>{setMode('home');setVisit(null)}}>บ้านของฉัน</button><button type="button" aria-pressed={mode==='village'} onClick={()=>setMode('village')}>หมู่บ้าน</button><button type="button" aria-pressed={mode==='garden'} onClick={()=>{setMode('garden');setVisit(null)}}>สวนดอกไม้</button></nav>
+ <nav className="life-mode" aria-label="เมนู Sakura Life"><button type="button" aria-pressed={mode==='home'} onClick={()=>{setMode('home');setVisit(null)}}>บ้านของฉัน</button><button type="button" aria-pressed={mode==='village'} onClick={()=>setMode('village')}>หมู่บ้าน</button><button type="button" aria-pressed={mode==='garden'} onClick={()=>{setMode('garden');setVisit(null)}}>สวนดอกไม้</button><button type="button" aria-pressed={mode==='share'} onClick={()=>{setMode('share');setVisit(null)}}>แชร์ภาพบ้าน</button></nav>
  <div hidden={mode!=='home'} className="life-home-panel">
  <section className="life-shop life-house-shop" aria-label="แบบบ้าน"><h3>เลือกแบบบ้าน</h3><div className="life-house-preview"><House shape={home.shape} theme={home.theme}/><strong>{HOUSE_CATALOG.find(x=>x.id===home.shape)?.name}</strong></div><div className="life-item-grid">{HOUSE_CATALOG.map(item=>{const owned=houses.owned.includes(item.id);return <article className="life-shop-card" key={item.id}><House shape={item.id} theme={home.theme}/><strong>{item.name}</strong><small>{item.cost===0?'ฟรี':item.cost+' Petals'}</small>{owned?<button type="button" aria-pressed={home.shape===item.id} aria-label={'เลือก '+item.name} onClick={()=>act({kind:'shape',shape:item.id})}>{home.shape===item.id?'ใช้อยู่':'เลือกแบบบ้าน'}</button>:<button type="button" disabled={houses.available<item.cost} aria-label={'ซื้อ '+item.name} onClick={()=>onChange(s=>purchaseHouse(s,student,item.id),'ซื้อแบบบ้านจำลองแล้ว')}>ซื้อ</button>}</article>})}</div><p>เปลี่ยนเฉพาะรูปทรงภายนอก · ของตกแต่งและสัตว์เลี้ยงยังอยู่</p></section>
  <label>ธีมบ้าน<select value={home.theme} onChange={e=>act({kind:'theme',theme:e.target.value as RoomTheme})}>{ROOM_THEMES.map(t=><option key={t} value={t}>{labels[t]}</option>)}</select></label>
@@ -54,7 +57,8 @@ export default function SakuraLife({student,merit,onChange}:{student:string;meri
  <VillageFestival assigned={village.festival}><div className="village-map">{DEMO_IDS.map((id,i)=>{const isMine=id===student,preview=viewVillageHome(village,state,student,id);return <article key={id} className="village-card"><House theme={preview?.theme??'sakura'} shape={preview?.shape??'cottage'}/><strong>{isMine?'บ้านของฉัน':'บ้านเพื่อน '+(i+1)}</strong><small>{isMine?'เจ้าของบ้าน':preview?'เปิดให้ชม':'บ้านส่วนตัว'}</small><button type="button" disabled={teacherMode||!preview||isMine} aria-label={'เยี่ยมบ้านเพื่อน '+(i+1)} onClick={()=>setVisit({visitor:student,owner:id})}>{isMine?'บ้านของเรา':preview?'เยี่ยมบ้าน':'ยังไม่เปิด'}</button></article>})}</div></VillageFestival>
  {!teacherMode&&guest&&visiting&&<section className="village-visit" aria-label="บ้านที่กำลังเยี่ยม"><h3>กำลังเยี่ยมบ้านเพื่อน {DEMO_IDS.findIndex(id=>id===visiting)+1}</h3><div className={'life-room life-'+guest.theme}><div className="life-window" aria-hidden="true"/><div className="life-slots">{guest.slots.map((item,i)=><div className="village-slot" key={i} aria-label={ROOM_ITEMS.find(x=>x.id===item)?.name??'ว่าง'}>{item?<Furniture item={item}/>:<span className="life-empty">·</span>}</div>)}</div></div><p>สัตว์เลี้ยง: {petLabels[guest.pet]} · ชมได้อย่างเดียว</p><button type="button" disabled={hasVillageHeart(village,student,visiting)} onClick={()=>setVillage(old=>sendVillageHeart(old,student,visiting))}>{hasVillageHeart(village,student,visiting)?'ส่งหัวใจแล้ว':'ส่งหัวใจให้เพื่อน'}</button><button type="button" onClick={()=>setVisit(null)}>กลับหมู่บ้าน</button></section>}
  <p>หัวใจเป็นคำทักทายเท่านั้น ไม่เพิ่มคะแนนหรือ Petals ไม่มีแชทและไม่แสดงอันดับ</p></div>
- <div hidden={mode!=='garden'} className="life-garden-panel"><SakuraLifeGarden student={student}/></div>
+ <div hidden={mode!=='garden'} className="life-garden-panel"><SakuraLifeGarden student={student} state={gardens} setState={setGardens}/></div>
+ {mode==='share'&&<section className="life-share-panel" aria-label="แชร์ภาพบ้านและสัตว์เลี้ยง"><h3>Sakura Life Share Studio</h3><p>ภาพประกอบบ้าน ตัวละคร สัตว์เลี้ยงและสวนของนักเรียนจำลองที่เลือกเท่านั้น ไม่ใส่ชื่อหรือข้อมูลการเรียน ไม่โพสต์อัตโนมัติ</p><ShareStudio key={JSON.stringify([student,home.shape,home.theme,home.pet,costumeSummary(merit,student).config,gardens[student].plots])} kind="life"><div className="life-share-art"><div className="life-share-house"><House shape={home.shape} theme={home.theme}/></div><div className="life-share-avatar"><AvatarScene config={costumeSummary(merit,student).config}/></div><div className="life-share-pet"><AvatarScene config={{...DEFAULT_AVATAR,animal:home.pet,hat:'none',pet:'none'}}/></div><div className="life-share-garden">{gardens[student].plots.map((plant,i)=><Bloom key={i} plant={plant}/>)}</div></div></ShareStudio></section>}
  <footer>ข้อมูลจำลองในหน่วยความจำเท่านั้น · รีเฟรชแล้วเริ่มใหม่ · ยังไม่มีการเยี่ยมบ้านออนไลน์จริง</footer>
  </section>
 }
