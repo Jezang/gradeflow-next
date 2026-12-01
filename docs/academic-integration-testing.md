@@ -1,0 +1,7 @@
+# Sakura academic integration testing
+
+Baseline Safe Recovery commit 2663f7a405655c23a97396ab047aafd020da3069: all eight GitHub Actions workflows completed successfully. This is a baseline, not evidence of hosted browser integration.
+
+The Firestore security suite now exercises actual client adapters (not merely handcrafted rules payloads) for qualitative assessment, optional term bonus, assessment preset, grading profile and assignment category memory. The synthetic fixture starts from absent records, creates revision one, updates to revision two, rejects stale revisions and unrelated staff access, reads back saved values, verifies zero and blank distinctions in the SGS review packet, checks one audit record for each adapter and passes the collected snapshot through the backup inspector. Original assignment score is checked unchanged. Backup reads use the owner account, consistent with profile read rules. All database work takes place in the existing test emulator.
+
+Release gates still open: confirm CI on the new head; test actual missing-only recovery UI and adapter against the emulator; verify feature-flag enabled hosted preview using a separate staging Firebase project, with synthetic records only; test refresh, interrupted autosave, cross-tab revision conflict, mobile and desktop layouts; verify no production project credentials or data are used; review backup limits and SGS target mapping separately. Do not enable or deploy to production from this checklist alone.
