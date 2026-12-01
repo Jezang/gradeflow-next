@@ -19,3 +19,19 @@ export function assessmentWritePlan(existing:{revision:number;values:StoredAsses
  if(JSON.stringify(values)===JSON.stringify(before))return {kind:'unchanged' as const,revision:expectedRevision,values,before};
  return {kind:existing?'update' as const:'create' as const,revision:expectedRevision+1,values,before};
 }
+
+/** Bulk draft editing is local only, explicit selected students and criteria.
+ * Existing assessed values (including zero) are preserved by default. */
+export function bulkAssessmentDrafts(input:{drafts:Readonly<Record<string,AssessmentDraft>>;roster:readonly string[];ids:readonly string[];kind:'character'|'reading';topics:readonly number[];level:string;overwrite:boolean}){
+ const {drafts,roster,ids,kind,topics,level,overwrite}=input;
+ const max=kind==='character'?8:5;
+ if((kind!=='character'&&kind!=='reading')||!['0','1','2','3'].includes(level)||!ids.length||ids.length>500||new Set(ids).size!==ids.length||new Set(roster).size!==roster.length||ids.some(id=>!roster.includes(id))||!topics.length||new Set(topics).size!==topics.length||topics.some(n=>!Number.isInteger(n)||n<1||n>max))throw Error('ตรวจสอบนักเรียน หัวข้อ และระดับประเมิน');
+ const next={...drafts};let changed=0,skipped=0;
+ for(const id of ids){
+  const draft=Object.hasOwn(drafts,id)?drafts[id]:blankAssessment();assessmentToStored(draft);
+  const values=[...draft[kind]];let touched=false;
+  for(const n of topics){const i=n-1;if(values[i]===level||(!overwrite&&values[i]!=='')){skipped++;continue;}values[i]=level;touched=true;changed++}
+  if(touched)next[id]={...draft,[kind]:values};
+ }
+ return {drafts:next,changed,skipped};
+}
