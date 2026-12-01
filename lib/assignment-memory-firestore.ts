@@ -1,5 +1,5 @@
 import {collection,doc,getDocFromServer,runTransaction,serverTimestamp,type Firestore} from 'firebase/firestore';
-import {validateWorkCategory,workCategoryWritePlan,type WorkCategory} from './assignment-memory';
+import {validateWorkCategory,workCategoryWritePlan,type WorkCategory} from './assignment-memory.ts';
 function reference(db:Firestore,cid:string,wid:string){for(const id of [cid,wid])if(!id||id.includes('/')||id==='.'||id==='..')throw Error('รหัสงานไม่ถูกต้อง');return doc(db,'teachingAssignments',cid,'assignmentCategories',wid)}
 export async function loadWorkCategory(db:Firestore,cid:string,wid:string){
  const snap=await getDocFromServer(reference(db,cid,wid));
