@@ -114,3 +114,36 @@ export function readSyncMemory(raw:string,scope:string,max:number,rows:readonly 
  }
  return memory;
 }
+
+// Review history describes observed snapshots and proposed decisions, not committed changes.
+export type ReviewHistoryEntry={studentId:string;row:number;web:Score;sheet:Score;baseline?:number;state:Decision['state'];choice?:ReviewChoice;proposed?:number;destination?:ReviewChoice};
+export type ReviewHistory={version:1;kind:'gradeflow-sync-review-history';writeStatus:'not-written';recordedAt:string;scope:string;max:number;entries:ReviewHistoryEntry[]};
+export function buildReviewHistory(scope:string,max:number,rows:readonly ReviewRow[],choices:Readonly<Record<string,ReviewChoice>>,memory:SyncMemory|undefined,recordedAt:string):ReviewHistory{
+ if(!scope||!Number.isFinite(max)||max<=0||!Number.isFinite(Date.parse(recordedAt))||new Date(recordedAt).toISOString()!==recordedAt)throw Error('ข้อมูลประวัติไม่ถูกต้อง');
+ const roster=memoryRoster(rows);
+ for(const [id,choice] of Object.entries(choices)){
+  const row=roster.get(id);if(!row)throw Error('ตัวเลือกไม่ตรงกับรายชื่อ');conflictEntry(row,choice);
+ }
+ if(memory)for(const [id,score] of memory)if(!roster.has(id)||!validMemoryScore(score,max))throw Error('ความจำคะแนนไม่ตรงกับรายชื่อ');
+ const entries:ReviewHistoryEntry[]=rows.map(row=>{
+  // Do not retain raw invalid text, formula text, or spreadsheet objects in history.
+  const web=validMemoryScore(row.webScore,max)?row.webScore:null;
+  const sheet=validMemoryScore(row.sheetScore,max)?row.sheetScore:null;
+  const baseline=memory?.get(row.studentId);
+  const entry:ReviewHistoryEntry={studentId:row.studentId,row:row.row,web,sheet,state:row.state,...(baseline===undefined?{}:{baseline})};
+  if(row.state==='protected'||row.state==='invalid')return {...entry,web:null,sheet:null};
+  const decision=decideTwoWay({web,sheet,webSubmitted:web!==null,formula:false,max,baseline});
+  if(decision.state!==row.state)throw Error('ผลเปรียบเทียบไม่ตรงกับประวัติ กรุณาตรวจใหม่');
+  const choice=Object.hasOwn(choices,row.studentId)?choices[row.studentId]:undefined;
+  if(row.state==='conflict'&&choice){
+   const proposed=choice==='web'?web:sheet;
+   if(proposed===null)throw Error('ไม่สามารถเสนอคะแนนว่าง');
+   return {...entry,choice,proposed,destination:choice==='web'?'sheet':'web'};
+  }
+  if(decision.state==='toWeb'||decision.state==='toSheet')return {...entry,proposed:decision.proposed,destination:decision.state==='toWeb'?'web':'sheet'};
+  return entry;
+ });
+ const result:ReviewHistory={version:1,kind:'gradeflow-sync-review-history',writeStatus:'not-written',recordedAt,scope,max,entries};
+ if(new TextEncoder().encode(JSON.stringify(result)).length>reviewDraftMaxBytes)throw Error('ประวัติเกินขนาดกำหนด');
+ return result;
+}
