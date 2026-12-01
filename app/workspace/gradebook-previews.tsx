@@ -7,7 +7,7 @@ import {restoreWorkCategories,changedWorkCategories,validateWorkCategory,type Wo
 import {loadGradingProfile,saveGradingProfile} from '../../lib/grading-profile-firestore';
 import {gradingProfileToStored} from '../../lib/grading-profile';
 import {loadBonus,saveBonus} from '../../lib/bonus-firestore';
-import {blankBonus,bonusToStored} from '../../lib/bonus-persistence';
+import {blankBonus,prepareBonusSaveBatch} from '../../lib/bonus-persistence';
 import type {BonusDraft} from '../../lib/bulk-bonus';
 import AcademicBridge from './academic-bridge';
 import type {AcademicScope} from '../../lib/academic-bridge';
@@ -87,10 +87,13 @@ export function WeightedGradePreview({ students, works, scope }: {
  const [bonusEnabled,setBonusEnabled]=useState(false),[bonuses,setBonuses]=useState<Record<string,{mid:string;final:string}>>({}),[totalPolicy,setTotalPolicy]=useState<RoundingPolicy>({...TOTAL_ROUNDING_DEFAULT});
  const standard=isStandardCourse(categories);
  const persistentBonus=!!scope&&process.env.NEXT_PUBLIC_TERM_BONUS_PILOT==='true';
- const [bonusLoaded,setBonusLoaded]=useState<{actor:string;course:string;revisions:Record<string,number>;original:Record<string,BonusDraft>}|null>(null),[bonusBusy,setBonusBusy]=useState(false),[bonusMessage,setBonusMessage]=useState('');
+ const [bonusAutoSave,setBonusAutoSave]=useState(false);
+ const bonusRosterSignature=JSON.stringify(students.map(s=>s.id).sort());
+ const [bonusLoaded,setBonusLoaded]=useState<{actor:string;course:string;signature:string;revisions:Record<string,number>;original:Record<string,BonusDraft>}|null>(null),[bonusBusy,setBonusBusy]=useState(false),[bonusMessage,setBonusMessage]=useState('');
  const bonusLock=useRef(false),bonusGeneration=useRef(0);
- useLayoutEffect(()=>()=>{bonusGeneration.current++},[scope?.course]);
- const loadedBonus=bonusLoaded?.course===scope?.course?bonusLoaded:null;
+ useLayoutEffect(()=>()=>{bonusGeneration.current++},[scope?.course,bonusRosterSignature]);
+ useEffect(()=>{setBonusAutoSave(false)},[scope?.course,bonusRosterSignature]);
+ const loadedBonus=bonusLoaded&&bonusLoaded.course===scope?.course&&bonusLoaded.signature===bonusRosterSignature?bonusLoaded:null;
  const activeBonus=standard&&bonusEnabled&&(!persistentBonus||!!loadedBonus);
  const dirtyBonus=loadedBonus?students.map(s=>s.id).filter(id=>JSON.stringify(bonuses[id]??blankBonus())!==JSON.stringify(loadedBonus.original[id]??blankBonus())):[];
  useEffect(()=>{
@@ -103,25 +106,26 @@ export function WeightedGradePreview({ students, works, scope }: {
   if((loadedBonus?dirtyBonus.length:Object.keys(bonuses).length)&&!window.confirm('โหลดคะแนนเสริมจากระบบและแทนที่ฉบับร่างที่ยังไม่บันทึก?'))return;
   const {db,auth}=firebaseServices(),actor=auth.currentUser?.uid;if(!actor){setBonusMessage('กรุณาเข้าสู่ระบบใหม่');return}
   const course=scope.course,generation=bonusGeneration.current,ids=students.map(s=>s.id);
-  bonusLock.current=true;setBonusBusy(true);setBonusMessage('');
+  setBonusAutoSave(false);bonusLock.current=true;setBonusBusy(true);setBonusMessage('');
   try{
    if(!ids.length||ids.length>500||new Set(ids).size!==ids.length)throw Error('รายชื่อไม่ถูกต้อง');
    const next:Record<string,BonusDraft>={},revisions:Record<string,number>={};
    for(let i=0;i<ids.length;i+=12){const group=ids.slice(i,i+12),results=await Promise.all(group.map(id=>loadBonus(db,course,id)));if(generation!==bonusGeneration.current||auth.currentUser?.uid!==actor)return;group.forEach((id,j)=>{Object.defineProperty(next,id,{value:results[j].draft,enumerable:true,writable:true,configurable:true});Object.defineProperty(revisions,id,{value:results[j].revision,enumerable:true,writable:true,configurable:true})})}
-   setBonuses(next);setBonusLoaded({actor,course,revisions,original:next});setBonusMessage('โหลดคะแนนเสริมแล้ว '+ids.length+' คน · เลือกเปิดใช้งานเพื่อคำนวณ');
+   setBonuses(next);setBonusLoaded({actor,course,signature:bonusRosterSignature,revisions,original:next});setBonusMessage('โหลดคะแนนเสริมแล้ว '+ids.length+' คน · เลือกเปิดใช้งานเพื่อคำนวณ');
   }catch(e){if(generation===bonusGeneration.current){setBonusLoaded(null);setBonusMessage(e instanceof Error?e.message:'โหลดคะแนนเสริมไม่ได้')}}
-  finally{bonusLock.current=false;if(generation===bonusGeneration.current)setBonusBusy(false)}
+  finally{bonusLock.current=false;setBonusBusy(false)}
  }
  async function saveBonuses(){
   if(!scope||!persistentBonus||!loadedBonus||bonusLock.current||!dirtyBonus.length)return;
-  const batch=dirtyBonus.slice(0,50);try{batch.forEach(id=>bonusToStored(bonuses[id]??blankBonus()))}catch(e){setBonusMessage(e instanceof Error?e.message:'คะแนนเสริมไม่ถูกต้อง');return}
-  const {db,auth}=firebaseServices();if(auth.currentUser?.uid!==loadedBonus.actor){setBonusMessage('บัญชีเปลี่ยน กรุณาโหลดใหม่');return}
+  let batch:ReturnType<typeof prepareBonusSaveBatch>;
+  try{batch=prepareBonusSaveBatch(dirtyBonus.slice(0,50),bonuses,loadedBonus.revisions)}catch(e){setBonusAutoSave(false);setBonusMessage(e instanceof Error?e.message:'คะแนนเสริมไม่ถูกต้อง');return}
+  const {db,auth}=firebaseServices();if(auth.currentUser?.uid!==loadedBonus.actor){setBonusAutoSave(false);setBonusMessage('บัญชีเปลี่ยน กรุณาโหลดใหม่');return}
   bonusLock.current=true;setBonusBusy(true);setBonusMessage('');const generation=bonusGeneration.current;
   const revisions={...loadedBonus.revisions},original={...loadedBonus.original};let saved=0;
-  try{for(const id of batch){if(generation!==bonusGeneration.current||auth.currentUser?.uid!==loadedBonus.actor)break;const value=bonuses[id]??blankBonus();const result=await saveBonus(db,scope.course,id,loadedBonus.actor,revisions[id]??0,value);Object.defineProperty(revisions,id,{value:result.revision,enumerable:true,writable:true,configurable:true});Object.defineProperty(original,id,{value,enumerable:true,writable:true,configurable:true});saved++}
+  try{for(const item of batch){if(generation!==bonusGeneration.current||auth.currentUser?.uid!==loadedBonus.actor){if(generation===bonusGeneration.current)setBonusAutoSave(false);break;}const {id,draft:value,revision}=item;const result=await saveBonus(db,scope.course,id,loadedBonus.actor,revision,value);Object.defineProperty(revisions,id,{value:result.revision,enumerable:true,writable:true,configurable:true});Object.defineProperty(original,id,{value,enumerable:true,writable:true,configurable:true});saved++}
   if(generation===bonusGeneration.current)setBonusMessage('บันทึกคะแนนเสริมฉบับร่าง '+saved+'/'+batch.length+' คน')}
-  catch(e){if(generation===bonusGeneration.current)setBonusMessage('บันทึกได้ '+saved+'/'+batch.length+' คน · หยุดเมื่อพบข้อผิดพลาด: '+(e instanceof Error?e.message:'ตรวจสอบสิทธิ์'))}
-  finally{bonusLock.current=false;if(generation===bonusGeneration.current){setBonusLoaded({...loadedBonus,revisions,original});setBonusBusy(false)}}
+  catch(e){if(generation===bonusGeneration.current){setBonusAutoSave(false);setBonusMessage('บันทึกได้ '+saved+'/'+batch.length+' คน · หยุด Auto Save เมื่อพบข้อผิดพลาด: '+(e instanceof Error?e.message:'ตรวจสอบสิทธิ์'))}}
+  finally{bonusLock.current=false;if(generation===bonusGeneration.current)setBonusLoaded({...loadedBonus,revisions,original});setBonusBusy(false)}
  }
 
  const persistentProfile=!!scope&&process.env.NEXT_PUBLIC_GRADING_PROFILE_PILOT==='true';
@@ -193,6 +197,11 @@ export function WeightedGradePreview({ students, works, scope }: {
   }catch(e){if(generation===memoryGeneration.current)setMemoryMessage('บันทึกได้ '+done+'/'+dirtyMemory.length+' งาน · หยุดเมื่อพบข้อผิดพลาด: '+(e instanceof Error?e.message:'ตรวจสอบสิทธิ์'))}
   finally{memoryLock.current=false;if(generation===memoryGeneration.current){setMemory({...readyMemory,revisions,saved});setMemoryBusy(false)}}
  }
+ useEffect(()=>{
+  if(!persistentBonus||!bonusAutoSave||!loadedBonus||!standard||!bonusEnabled||bonusBusy||profileBusy||memoryBusy||!dirtyBonus.length)return;
+  const timer=window.setTimeout(()=>void saveBonuses(),1200);
+  return()=>window.clearTimeout(timer);
+ });
  const display=(n:number|null|undefined)=>n==null?'—':n.toLocaleString('th-TH',{maximumFractionDigits:6});
  function setBonus(id:string,part:'mid'|'final',value:string){setBonuses(old=>({...old,[id]:{...(Object.hasOwn(old,id)?old[id]:{mid:'',final:''}),[part]:value}}))}
  const criteria = parseCriteria(draft);
@@ -235,7 +244,7 @@ export function WeightedGradePreview({ students, works, scope }: {
    <label>เกณฑ์ 4, 3.5, 3, 2.5, 2, 1.5, 1 (%)<input value={draft}
     onChange={event => setDraft(event.target.value)} /></label>
    {!validCriteria && <p role="alert">กรอกเกณฑ์ 7 ค่า จากมากไปน้อย ระหว่าง 0–100%</p>}{criteria&&<details><summary>ตรวจตัวอย่างเกณฑ์ที่นักเรียนจะเห็น</summary><table><thead><tr><th>เกรด</th><th>ร้อยละขั้นต่ำ</th></tr></thead><tbody>{GRADE_LABELS.map((label,i)=><tr key={label}><td>{label}</td><td>{criteria[i]}%</td></tr>)}<tr><td>0</td><td>ต่ำกว่า {criteria[6]}%</td></tr></tbody></table><small>ตัวอย่างเท่านั้น ยังไม่ประกาศใช้</small></details>}
-   <details><summary>คะแนนรวม · ตัวเลือกคะแนนเสริมและการปัดคะแนน</summary><p>คะแนนเสริมแยกจากคะแนนสอบจริง · ก่อนรวมสอบกลางภาคไม่เกิน 50 และช่วงปลายภาคไม่เกิน 50 · ไม่เปลี่ยนคะแนนต้นทาง</p><label><input type="checkbox" checked={standard&&bonusEnabled} disabled={!standard||bonusBusy} onChange={e=>setBonusEnabled(e.target.checked)}/> เปิดช่องคะแนนเสริมกลางภาค / ปลายภาค (ไม่บังคับ)</label>{!standard&&<p>ใช้คะแนนเสริมได้เฉพาะแม่แบบ 30/20/30/20 ที่มีหมวดตรงกัน · ฉบับร่างคะแนนเสริมจะไม่ถูกนำมารวมเมื่อเปลี่ยนแม่แบบ</p>}{persistentBonus&&<section><h4>คะแนนเสริมฉบับร่าง · Firebase (ทดลอง)</h4><div className="filters"><button type="button" disabled={bonusBusy} onClick={()=>void loadBonuses()}>โหลดคะแนนเสริมเดิม</button><button type="button" disabled={bonusBusy||!loadedBonus||!dirtyBonus.length} onClick={()=>void saveBonuses()}>บันทึกคะแนนเสริม {Math.min(50,dirtyBonus.length)} คน</button></div><p>{loadedBonus?'ยังไม่บันทึก '+dirtyBonus.length+' คน':'โหลดคะแนนจากระบบก่อนแก้ไข'} · บันทึกก่อนออกจากหน้า · ไม่ใช่การส่ง SGS</p><p role="status">{bonusMessage}</p></section>}<p>ช่องว่าง = ไม่เพิ่มคะแนน · คะแนนเสริมที่เกินเพดานจะใช้เฉพาะส่วนที่เหลือ · ไม่มีการใช้คะแนนเสริมแทนผลสอบหรืองานที่ยังไม่มีคะแนน</p>{activeBonus&&rows&&<fieldset disabled={bonusBusy}><BulkBonus students={students} drafts={bonuses} onApply={setBonuses}/></fieldset>}<h4>ปัดคะแนนรวมก่อนตัดเกรด</h4><ExamRoundingControls policy={totalPolicy} onChange={setTotalPolicy}/><button type="button" disabled={bonusBusy||(persistentBonus&&!loadedBonus)} onClick={()=>{if(window.confirm('ล้างคะแนนเสริมฉบับร่างทั้งหมด?'))setBonuses({})}}>ล้างคะแนนเสริมฉบับร่าง</button><small>{persistentBonus?'บันทึกเฉพาะคะแนนเสริมฉบับร่างด้วยปุ่มด้านบน · เกณฑ์และการปัดคะแนนบันทึกแยกใน Smart Grading Profile เมื่อเปิดใช้':'ตัวอย่างเท่านั้น ไม่บันทึกลงฐานข้อมูล'}</small></details>
+   <details><summary>คะแนนรวม · ตัวเลือกคะแนนเสริมและการปัดคะแนน</summary><p>คะแนนเสริมแยกจากคะแนนสอบจริง · ก่อนรวมสอบกลางภาคไม่เกิน 50 และช่วงปลายภาคไม่เกิน 50 · ไม่เปลี่ยนคะแนนต้นทาง</p><label><input type="checkbox" checked={standard&&bonusEnabled} disabled={!standard||bonusBusy} onChange={e=>{setBonusEnabled(e.target.checked);if(!e.target.checked)setBonusAutoSave(false)}}/> เปิดช่องคะแนนเสริมกลางภาค / ปลายภาค (ไม่บังคับ)</label>{!standard&&<p>ใช้คะแนนเสริมได้เฉพาะแม่แบบ 30/20/30/20 ที่มีหมวดตรงกัน · ฉบับร่างคะแนนเสริมจะไม่ถูกนำมารวมเมื่อเปลี่ยนแม่แบบ</p>}{persistentBonus&&<section><h4>คะแนนเสริมฉบับร่าง · Firebase (ทดลอง)</h4><div className="filters"><button type="button" disabled={bonusBusy} onClick={()=>void loadBonuses()}>โหลดคะแนนเสริมเดิม</button><button type="button" disabled={bonusBusy||!loadedBonus||!dirtyBonus.length} onClick={()=>void saveBonuses()}>บันทึกคะแนนเสริม {Math.min(50,dirtyBonus.length)} คน</button><label><input type="checkbox" checked={bonusAutoSave} disabled={bonusBusy||!loadedBonus||!standard||!bonusEnabled} onChange={e=>setBonusAutoSave(e.target.checked)}/> Auto Save คะแนนเสริม</label></div><p>{loadedBonus?'ยังไม่บันทึก '+dirtyBonus.length+' คน':'โหลดคะแนนจากระบบก่อนแก้ไข'} · Auto Save หลังหยุดแก้ไข 1.2 วินาที · รอให้รายการยังไม่บันทึกเป็น 0 ก่อนออกจากหน้า · ไม่ใช่การส่ง SGS</p><p role="status">{bonusMessage}</p></section>}<p>ช่องว่าง = ไม่เพิ่มคะแนน · คะแนนเสริมที่เกินเพดานจะใช้เฉพาะส่วนที่เหลือ · ไม่มีการใช้คะแนนเสริมแทนผลสอบหรืองานที่ยังไม่มีคะแนน</p>{activeBonus&&rows&&<fieldset disabled={bonusBusy}><BulkBonus students={students} drafts={bonuses} onApply={setBonuses}/></fieldset>}<h4>ปัดคะแนนรวมก่อนตัดเกรด</h4><ExamRoundingControls policy={totalPolicy} onChange={setTotalPolicy}/><button type="button" disabled={bonusBusy||(persistentBonus&&!loadedBonus)} onClick={()=>{if(window.confirm('ล้างคะแนนเสริมฉบับร่างทั้งหมด?'))setBonuses({})}}>ล้างคะแนนเสริมฉบับร่าง</button><small>{persistentBonus?'บันทึกเฉพาะคะแนนเสริมฉบับร่างด้วยปุ่มหรือ Auto Save · เกณฑ์และการปัดคะแนนบันทึกแยกใน Smart Grading Profile เมื่อเปิดใช้':'ตัวอย่างเท่านั้น ไม่บันทึกลงฐานข้อมูล'}</small></details>
    {!rows ? <p role="status">{waitingBonus?'เปิดใช้คะแนนเสริมไว้ · โหลดคะแนนเสริมเดิมก่อนคำนวณหรือปิดตัวเลือกคะแนนเสริม':!categorized?'กรุณาจัดหมวดงานทั้งหมดก่อนคำนวณ':'น้ำหนักรวมต้องเท่ากับ 100% และทุกหมวดที่มีน้ำหนักต้องมีงานอย่างน้อยหนึ่งรายการ'}</p>
     : <div className="score-table-scroll" tabIndex={0} role="region" aria-label="ตัวอย่างเกรดถ่วงน้ำหนัก"><table className="sakura-score-table">
      <caption>คะแนนถ่วงน้ำหนักจะแสดงเมื่อให้คะแนนครบในทุกหมวดที่มีน้ำหนัก</caption>
