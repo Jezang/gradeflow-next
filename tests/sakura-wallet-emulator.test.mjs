@@ -195,3 +195,58 @@ test('synthetic profile persists owned slots and rejects stale revision, cross-s
   assert.equal((await profile().get()).get('revision'),4);
  }finally{if(conn)await conn.close();await env.cleanup()}
 });
+
+test('private Sakura Life starter home garden and sharing consent persist with revision and isolation',async()=>{
+ const project='demo-gf-wallet-'+randomUUID().slice(0,8),sid='demo-1',uid='life-student';
+ const m=/^(127\.0\.0\.1|localhost):(\d{1,5})$/.exec(process.env.FIRESTORE_EMULATOR_HOST||'');
+ assert.ok(m&&Number(m[2])>=1&&Number(m[2])<=65535);
+ const env=await initializeTestEnvironment({projectId:project,firestore:{host:m[1],port:Number(m[2]),rules:"rules_version = '2'; service cloud.firestore { match /databases/{database}/documents { match /{path=**} { allow read, write: if false; } } }"}});
+ let conn;
+ try{
+  conn=openWalletEmulator(project);let db=conn.db;
+  const course='teachingAssignments/demo-wallet-course',batch=db.batch();
+  for(const [path,data] of [
+   ['portalConfig/student',{enabled:true}],[course,{teacherUid:'life-teacher',active:true}],
+   [course+'/roster/'+sid,{studentId:sid,active:true}],['students/'+sid,{active:true}],
+   ['studentPortalBindings/'+uid,{uid,studentId:sid,active:true,credentialVersion:'v1',minAuthTime:0}],
+   ['studentPortalOwners/'+sid,{uid,studentId:sid}],['profiles/life-teacher',{role:'teacher',active:true}]
+  ])batch.set(db.doc(path),data);
+  await batch.commit();
+  const identities={student:{uid,firebase:{sign_in_provider:'custom'},gradeflowStudentSession:'v1',auth_time:100},teacher:{uid:'life-teacher',email_verified:true}};
+  const verifier={async verifyIdToken(t,checkRevoked){assert.equal(checkRevoked,true);if(!identities[t])throw Error('Invalid token');return identities[t]}};
+  const act=(action,token='student',student=sid)=>authorizedWalletOperation(db,verifier,token,student,action);
+  const read=()=>act({kind:'life-read'});
+  const home=(revision,change)=>act({kind:'life-home',revision,change});
+  const garden=(revision,change)=>act({kind:'life-garden',revision,change});
+  const initial=await read();assert.equal(initial.revision,0);assert.equal(initial.shared,false);
+  assert.equal(initial.home.shape,'cottage');assert.deepEqual(initial.garden.plots,[null,null,null]);
+  await assert.rejects(act({kind:'life-read'},'teacher'));await assert.rejects(act({kind:'life-read'},'student','demo-2'));
+  await assert.rejects(home(0,{kind:'shape',shape:'castle'}));
+  await assert.rejects(home(0,{kind:'place',slot:2,item:'mushroom-chair'}));
+  await assert.rejects(garden(0,{kind:'harvest',plot:0}));
+  assert.equal((await db.doc('sakuraLifeRehearsal/'+sid).get()).exists,false);
+  await home(0,{kind:'shape',shape:'treehouse'});
+  await home(1,{kind:'place',slot:2,item:'snowman'});
+  await home(2,{kind:'pet',pet:'rabbit'});
+  await home(3,{kind:'care',care:'feed'});
+  await garden(4,{kind:'plant',plot:0,seed:'sakura'});
+  for(let revision=5;revision<8;revision++)await garden(revision,{kind:'water',plot:0});
+  await garden(8,{kind:'harvest',plot:0});
+  await act({kind:'life-sharing',revision:9,enabled:true});
+  const attempts=await Promise.allSettled([home(10,{kind:'theme',theme:'magic'}),home(10,{kind:'theme',theme:'mint'})]);
+  assert.equal(attempts.filter(x=>x.status==='fulfilled').length,1);
+  const saved=await read();assert.equal(saved.revision,11);assert.equal(saved.shared,true);
+  assert.equal(saved.home.pet,'rabbit');assert.equal(saved.home.full,80);
+  assert.equal(saved.home.slots[2],'snowman');assert.deepEqual(saved.garden.collection,['sakura']);
+  const client=env.authenticatedContext(uid).firestore(),direct=doc(client,'sakuraLifeRehearsal',sid);
+  await assertFails(getDoc(direct));await assertFails(setDoc(direct,{revision:999,shared:true}));
+  await conn.close();conn=null;conn=openWalletEmulator(project);db=conn.db;
+  assert.deepEqual(await read(),saved);
+  await assert.rejects(act({kind:'life-sharing',revision:10,enabled:false}));
+  const closed=await act({kind:'life-sharing',revision:11,enabled:false});
+  assert.equal(closed.shared,false);assert.equal(closed.revision,12);
+  assert.equal((await db.doc('sakuraWalletRehearsal/'+sid).get()).exists,false);
+  await db.doc('portalConfig/student').update({enabled:false});
+  await assert.rejects(read());await assert.rejects(home(12,{kind:'reset'}));
+ }finally{if(conn)await conn.close();await env.cleanup()}
+});
