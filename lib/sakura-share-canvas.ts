@@ -47,6 +47,18 @@ export async function renderSharePng(root:HTMLElement,kind:ShareKind,format:Shar
   const appearance=getComputedStyle(scene);ctx.fillStyle=appearance.backgroundColor;ctx.fillRect(150,y,780,size);ctx.strokeStyle=appearance.borderTopColor;ctx.lineWidth=9;ctx.strokeRect(150,y,780,size);
   const [b,l]=await Promise.all([imageFromSvg(base),imageFromSvg(layer)]);draw(ctx,b,235,y+15,610,size-30);draw(ctx,l,235,y+15,610,size-30);
   if(pet)draw(ctx,await imageFromSvg(pet),740,y+size-185,150,150);
+ }else if(kind==='life'){
+  // Only explicitly selected, sanitized decorative SVGs. No DOM text or student data.
+  const house=root.querySelector<SVGSVGElement>('.life-share-house svg'),avatar=root.querySelector<SVGSVGElement>('.life-share-avatar .sakura-animal'),outfit=root.querySelector<SVGSVGElement>('.life-share-avatar .avatar-studio-layer'),pet=root.querySelector<SVGSVGElement>('.life-share-pet .sakura-animal');
+  const flowers=Array.from(root.querySelectorAll<SVGSVGElement>('.life-share-garden svg'));
+  if(!house||!avatar||!outfit||!pet||flowers.length!==3)throw Error('ไม่พบภาพบ้าน');
+  const [houseImage,avatarImage,outfitImage,petImage,...gardenImages]=await Promise.all([house,avatar,outfit,pet,...flowers].map(imageFromSvg));
+  const top=story?500:285,area=story?910:590;
+  ctx.fillStyle='#e5efd9';ctx.fillRect(140,top,800,area);ctx.fillStyle='#d3e6c4';ctx.fillRect(140,top+area*.55,800,area*.45);
+  draw(ctx,houseImage,255,top+8,570,area*.50);
+  draw(ctx,avatarImage,205,top+area*.42,340,area*.37);draw(ctx,outfitImage,205,top+area*.42,340,area*.37);
+  draw(ctx,petImage,600,top+area*.45,205,area*.30);
+  gardenImages.forEach((image,i)=>draw(ctx,image,275+i*180,top+area*.77,170,area*.21));
  }else if(kind==='garden'){
   const svg=root.querySelector<SVGSVGElement>('.sakura-garden-scene');if(!svg)throw Error('ไม่พบสวน');
   draw(ctx,await imageFromSvg(svg),135,y,810,size);
