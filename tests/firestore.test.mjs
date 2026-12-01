@@ -260,3 +260,34 @@ test('qualitative assessment storage is course and roster scoped; null and zero 
  await env.withSecurityRulesDisabled(async c=>{const d=c.firestore();await updateDoc(doc(d,'students',sid),{active:true});await updateDoc(doc(d,'teachingAssignments',cid),{active:false});});
  batch=writeBatch(teacher);batch.set(doc(ref(teacher),'history','a3'),{before:next,after:values,revision:3,actor:'teacher',at:serverTimestamp()});batch.set(ref(teacher),{...payload,revision:3,auditId:'a3'});await assertFails(batch.commit());
 });
+
+test('term bonus draft storage is course and roster scoped and requires matching immutable audit',async()=>{
+ const cid='bonus-pilot',otherCid='bonus-other',sid='bonus-student',teacher=db('teacher'),admin=db('admin'),other=db('bonus-other-teacher'),student=db('bonus-login'),anon=env.unauthenticatedContext().firestore();
+ await env.withSecurityRulesDisabled(async c=>{const d=c.firestore();await setDoc(doc(d,'profiles','bonus-other-teacher'),{role:'teacher',active:true});await setDoc(doc(d,'students',sid),{code:sid,name:'Synthetic',active:true});for(const [id,uid] of [[cid,'teacher'],[otherCid,'bonus-other-teacher']]){await setDoc(doc(d,'teachingAssignments',id),{teacherUid:uid,roomId:'R1',subjectId:'ENG',termId:'T1',active:true});await setDoc(doc(d,'teachingAssignments',id,'roster',sid),{studentId:sid,name:'Synthetic',active:true});}});
+ const ref=(d,id=sid,course=cid)=>doc(d,'teachingAssignments',course,'termBonusDrafts',id);
+ const values={midCents:null,finalCents:0};
+ const payload={studentId:sid,values,revision:1,updatedBy:'teacher',updatedAt:serverTimestamp()};
+ await assertFails(setDoc(ref(other),{...payload,updatedBy:'bonus-other-teacher'}));
+ await assertFails(setDoc(ref(teacher,sid,otherCid),payload));
+ await assertFails(setDoc(ref(teacher,'unknown'),{...payload,studentId:'unknown'}));
+ for(const invalid of [{...values,midCents:5001},{...values,finalCents:-1},{...values,midCents:1.5},{midCents:0},{...values,score:100}])await assertFails(setDoc(ref(teacher),{...payload,values:invalid}));
+ await assertFails(setDoc(ref(teacher),{...payload,revision:2}));
+ await assertSucceeds(setDoc(ref(teacher),payload));
+ assert.deepEqual((await assertSucceeds(getDoc(ref(admin)))).data().values,values);
+ for(const client of [other,student,anon])await assertFails(getDoc(ref(client)));
+ assert.equal((await assertSucceeds(getDoc(ref(other,sid,otherCid)))).exists(),false);
+ const next={...values,midCents:125},history=doc(ref(teacher),'history','a1'),audit={before:values,after:next,revision:2,actor:'teacher',at:serverTimestamp()};
+ const update={...payload,values:next,revision:2,auditId:'a1',updatedAt:serverTimestamp()};
+ await assertFails(setDoc(ref(teacher),update));
+ await assertFails(setDoc(history,audit));
+ let batch=writeBatch(teacher);batch.set(history,{...audit,after:values});batch.set(ref(teacher),update);await assertFails(batch.commit());
+ batch=writeBatch(teacher);batch.set(history,audit);batch.set(ref(teacher),update);await assertSucceeds(batch.commit());
+ assert.equal((await assertSucceeds(getDoc(ref(teacher)))).data().revision,2);
+ await assertFails(updateDoc(history,{after:values}));await assertFails(deleteDoc(history));await assertFails(deleteDoc(ref(teacher)));
+ await assertFails(getDoc(doc(ref(other),'history','a1')));
+ await assertFails(setDoc(ref(teacher),update));
+ await env.withSecurityRulesDisabled(c=>updateDoc(doc(c.firestore(),'students',sid),{active:false}));
+ batch=writeBatch(teacher);batch.set(doc(ref(teacher),'history','a2'),{before:next,after:values,revision:3,actor:'teacher',at:serverTimestamp()});batch.set(ref(teacher),{...payload,revision:3,auditId:'a2'});await assertFails(batch.commit());
+ await env.withSecurityRulesDisabled(async c=>{const d=c.firestore();await updateDoc(doc(d,'students',sid),{active:true});await updateDoc(doc(d,'teachingAssignments',cid),{active:false});});
+ batch=writeBatch(teacher);batch.set(doc(ref(teacher),'history','a3'),{before:next,after:values,revision:3,actor:'teacher',at:serverTimestamp()});batch.set(ref(teacher),{...payload,revision:3,auditId:'a3'});await assertFails(batch.commit());
+});
