@@ -82,7 +82,7 @@ test('costumes share score wallet, respect pending reservations, and equip only 
  assert.equal(costumeSummary(worn,'demo-1').config.frame,'rose');
  assert.equal(costumeSummary(worn,'demo-2').config.frame,'none');
  assert.equal(costumeSummary(resetCostume(worn,'demo-1'),'demo-1').config.frame,'none');
- assert.equal(costumeSummary(resetCostume(worn,'demo-1'),'demo-1').owned.length,1);
+ assert.equal(costumeSummary(resetCostume(worn,'demo-1'),'demo-1').owned.length,costumeSummary(empty,'demo-1').owned.length+1);
  assert.equal(walletSummary(empty,'demo-1').balance,12);
 });
 test('costume purchase reduces score eligibility and rejected request releases reserved petals',()=>{
@@ -95,4 +95,28 @@ test('costume purchase reduces score eligibility and rejected request releases r
  assert.equal(costumeSummary(rejected,'demo-2').available,7);
  assert.throws(()=>purchaseCostume(rejected,'demo-2','unknown'));
  assert.throws(()=>purchaseCostume(rejected,'unknown','star-buddy'));
+});
+
+test('all students get four starter outfits without spending or claiming, even with no available petals',()=>{
+ const empty=newMeritState();
+ for(const id of ['demo-1','demo-2','demo-3']){
+  const start=costumeSummary(empty,id);
+  assert.equal(start.owned.length,4);
+  for(const item of ['starter-sakura','starter-matcha','starter-lavender','starter-school']){
+   assert.ok(start.owned.includes(item));
+   const worn=equipCostume(empty,id,item);
+   assert.equal(walletSummary(worn,id).balance,walletSummary(empty,id).balance);
+   assert.equal(worn.purchases.length,0);
+   assert.throws(()=>purchaseCostume(empty,id,item));
+  }
+ }
+ const pending=requestMerit(empty,'demo-3','before',1);
+ assert.equal(costumeSummary(pending,'demo-3').available,0);
+ const school=equipCostume(pending,'demo-3','starter-school');
+ assert.equal(costumeSummary(school,'demo-3').config.outfit,'uniform');
+ assert.equal(costumeSummary(school,'demo-1').config.outfit,'rose');
+ assert.equal(costumeSummary(school,'demo-3').reserved,5);
+ const approved=decideMerit(school,'demo-request-1','approved','OK',TEACHER);
+ assert.equal(walletSummary(approved,'demo-3').balance,0);
+ assert.equal(costumeSummary(equipCostume(approved,'demo-3','starter-matcha'),'demo-3').config.outfit,'mint');
 });
