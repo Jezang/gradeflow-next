@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import BulkBonus from './bulk-bonus';
 import { previewBulkRoster, type RosterPreviewRow } from '../../lib/bulk-roster-preview';
 import { summarizeWeightedGrades, type GradeWork } from '../../lib/weighted-grade-preview';
 import ExamRoundingControls from './exam-rounding-controls';
@@ -113,7 +114,7 @@ export function WeightedGradePreview({ students, works }: {
    <label>เกณฑ์ 4, 3.5, 3, 2.5, 2, 1.5, 1 (%)<input value={draft}
     onChange={event => setDraft(event.target.value)} /></label>
    {!validCriteria && <p role="alert">กรอกเกณฑ์ 7 ค่า จากมากไปน้อย ระหว่าง 0–100%</p>}{criteria&&<details><summary>ตรวจตัวอย่างเกณฑ์ที่นักเรียนจะเห็น</summary><table><thead><tr><th>เกรด</th><th>ร้อยละขั้นต่ำ</th></tr></thead><tbody>{GRADE_LABELS.map((label,i)=><tr key={label}><td>{label}</td><td>{criteria[i]}%</td></tr>)}<tr><td>0</td><td>ต่ำกว่า {criteria[6]}%</td></tr></tbody></table><small>ตัวอย่างเท่านั้น ยังไม่ประกาศใช้</small></details>}
-   <details><summary>คะแนนรวม · ตัวเลือกคะแนนเสริมและการปัดคะแนน</summary><p>คะแนนเสริมแยกจากคะแนนสอบจริง · ก่อนรวมสอบกลางภาคไม่เกิน 50 และช่วงปลายภาคไม่เกิน 50 · ไม่เปลี่ยนคะแนนต้นทาง</p><label><input type="checkbox" checked={activeBonus} disabled={!standard} onChange={e=>setBonusEnabled(e.target.checked)}/> เปิดช่องคะแนนเสริมกลางภาค / ปลายภาค (ไม่บังคับ)</label>{!standard&&<p>ใช้คะแนนเสริมได้เฉพาะแม่แบบ 30/20/30/20 ที่มีหมวดตรงกัน · ฉบับร่างคะแนนเสริมจะไม่ถูกนำมารวมเมื่อเปลี่ยนแม่แบบ</p>}<p>ช่องว่าง = ไม่เพิ่มคะแนน · คะแนนเสริมที่เกินเพดานจะใช้เฉพาะส่วนที่เหลือ · ไม่มีการใช้คะแนนเสริมแทนผลสอบหรืองานที่ยังไม่มีคะแนน</p><h4>ปัดคะแนนรวมก่อนตัดเกรด</h4><ExamRoundingControls policy={totalPolicy} onChange={setTotalPolicy}/><button type="button" onClick={()=>{if(window.confirm('ล้างคะแนนเสริมฉบับร่างทั้งหมด?'))setBonuses({})}}>ล้างคะแนนเสริมฉบับร่าง</button><small>ตัวอย่างเท่านั้น ไม่บันทึกลงฐานข้อมูล</small></details>
+   <details><summary>คะแนนรวม · ตัวเลือกคะแนนเสริมและการปัดคะแนน</summary><p>คะแนนเสริมแยกจากคะแนนสอบจริง · ก่อนรวมสอบกลางภาคไม่เกิน 50 และช่วงปลายภาคไม่เกิน 50 · ไม่เปลี่ยนคะแนนต้นทาง</p><label><input type="checkbox" checked={activeBonus} disabled={!standard} onChange={e=>setBonusEnabled(e.target.checked)}/> เปิดช่องคะแนนเสริมกลางภาค / ปลายภาค (ไม่บังคับ)</label>{!standard&&<p>ใช้คะแนนเสริมได้เฉพาะแม่แบบ 30/20/30/20 ที่มีหมวดตรงกัน · ฉบับร่างคะแนนเสริมจะไม่ถูกนำมารวมเมื่อเปลี่ยนแม่แบบ</p>}<p>ช่องว่าง = ไม่เพิ่มคะแนน · คะแนนเสริมที่เกินเพดานจะใช้เฉพาะส่วนที่เหลือ · ไม่มีการใช้คะแนนเสริมแทนผลสอบหรืองานที่ยังไม่มีคะแนน</p>{activeBonus&&rows&&<BulkBonus students={students} drafts={bonuses} onApply={setBonuses}/>}<h4>ปัดคะแนนรวมก่อนตัดเกรด</h4><ExamRoundingControls policy={totalPolicy} onChange={setTotalPolicy}/><button type="button" onClick={()=>{if(window.confirm('ล้างคะแนนเสริมฉบับร่างทั้งหมด?'))setBonuses({})}}>ล้างคะแนนเสริมฉบับร่าง</button><small>ตัวอย่างเท่านั้น ไม่บันทึกลงฐานข้อมูล</small></details>
    {!rows ? <p role="status">{!categorized?'กรุณาจัดหมวดงานทั้งหมดก่อนคำนวณ':'น้ำหนักรวมต้องเท่ากับ 100% และทุกหมวดที่มีน้ำหนักต้องมีงานอย่างน้อยหนึ่งรายการ'}</p>
     : <div className="score-table-scroll" tabIndex={0} role="region" aria-label="ตัวอย่างเกรดถ่วงน้ำหนัก"><table className="sakura-score-table">
      <caption>คะแนนถ่วงน้ำหนักจะแสดงเมื่อให้คะแนนครบในทุกหมวดที่มีน้ำหนัก</caption>
