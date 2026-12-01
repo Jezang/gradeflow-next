@@ -31,7 +31,7 @@ export const SGS_COPY_FIELDS=[
  {key:'finalTotal',index:9,max:50,label:'รวมปลายภาคหลังเสริม / 50'},
  {key:'roundedTotal',index:12,max:100,label:'รวมหลังปัด / 100'},
 ] as const;
-export function sgsClipboardPlan(data:ReturnType<typeof academicPreview>,targetIds:string,fieldKey:string){
+export function sgsClipboardPlan(data:ReturnType<typeof academicPreview>,targetIds:string,fieldKey:string,allowIncompleteOtherFields=false){
  const field=SGS_COPY_FIELDS.find(f=>f.key===fieldKey);
  if(!field)throw Error('เลือกช่องคะแนน');
  if(typeof targetIds!=='string'||targetIds.length>5000)throw Error('รายการรหัสไม่ถูกต้อง');
@@ -41,7 +41,7 @@ export function sgsClipboardPlan(data:ReturnType<typeof academicPreview>,targetI
  if(source.size!==data.rows.length||ids.some(id=>!source.has(id)))throw Error('รายชื่อไม่ตรงกับรายวิชาที่เลือก');
  const rows=ids.map(id=>{
   const row=source.get(id)!;const value=row.cells[field.index];
-  if(!row.ready||typeof value!=='number'||!Number.isFinite(value)||value<0||value>field.max)throw Error('มีคะแนนไม่ครบหรือผิดปกติ ไม่สามารถคัดลอกทั้งห้องได้');
+  if((!row.ready&&!(allowIncompleteOtherFields&&row.cells[14]==='คะแนนยังไม่ครบ'&&SGS_MOCK_KEYS.some(k=>k===fieldKey)))||typeof value!=='number'||!Number.isFinite(value)||value<0||value>field.max)throw Error('มีคะแนนไม่ครบหรือผิดปกติ ไม่สามารถคัดลอกทั้งห้องได้');
   const text=String(value);
   if(!/^\d+(?:\.\d{1,8})?$/.test(text))throw Error('คะแนนมีทศนิยมละเอียดเกิน 8 ตำแหน่ง โปรดตรวจและกำหนดวิธีปัดก่อนคัดลอก');
   return {id,name:String(row.cells[1]),value:text};
@@ -148,4 +148,16 @@ export function sgsNumberedSlotPlan(input:{sourceIds:readonly string[];assignmen
   return {id:row.id,values};
  });
  return {rows,filled,unchanged,missing};
+}
+
+/** Four-component default for this teacher. Midterm/final can be prepared
+ * independently before the other half is complete. No bonus redistribution. */
+export const SGS_STANDARD_STAGES=['mid','final','all'] as const;
+export type SgsStandardStage=typeof SGS_STANDARD_STAGES[number];
+export function sgsStandardPlan(data:ReturnType<typeof academicPreview>,targetIds:string,stage:SgsStandardStage){
+ if(!SGS_STANDARD_STAGES.includes(stage))throw Error('เลือกช่วงคะแนนให้ถูกต้อง');
+ const keys=stage==='mid'?SGS_MOCK_KEYS.slice(0,2):stage==='final'?SGS_MOCK_KEYS.slice(2):SGS_MOCK_KEYS;
+ const plans=keys.map(key=>sgsClipboardPlan(data,targetIds,key,true));
+ const rows=plans[0].rows.map((row,i)=>({id:row.id,name:row.name,values:plans.map(plan=>plan.rows[i].value)}));
+ return {fields:plans.map(plan=>plan.field),rows,keyed:rows.map(row=>[row.id,...row.values].join('\t')).join('\n')};
 }
