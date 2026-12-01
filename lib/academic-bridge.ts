@@ -211,3 +211,16 @@ export function sgsStandardPlan(data:ReturnType<typeof academicPreview>,targetId
  const rows=plans[0].rows.map((row,i)=>({id:row.id,name:row.name,values:plans.map(plan=>plan.rows[i].value),changed:prior?keys.map(key=>differs(row.id,key)):null,previous:prior?keys.map(key=>prior.get(row.id)![SGS_MOCK_KEYS.indexOf(key)]):null}));
  return {fields,rows,keyed:rows.map(row=>[row.id,...row.values].join('\t')).join('\n'),changedCount,unchangedCount};
 }
+
+/** Portable private reference, not an SGS receipt. Exact scope and roster checked on load. */
+export function sgsReferenceFile(scope:AcademicScope,data:ReturnType<typeof academicPreview>,createdAt:string){
+ if(!Object.values(scope).every(safeText)||!Number.isFinite(Date.parse(createdAt)))throw Error('ข้อมูลอ้างอิงไม่ถูกต้อง');
+ return JSON.stringify({schema:'gradeflow-sgs-reference-v1',scope:{course:scope.course,term:scope.term,room:scope.room,subject:scope.subject},createdAt,kind:'gradeflow-reference-only',scores:sgsScoreSnapshot(data)},null,2);
+}
+export function readSgsReferenceFile(scope:AcademicScope,data:ReturnType<typeof academicPreview>,raw:string){
+ if(typeof raw!=='string'||raw.length>90000)throw Error('ไฟล์ข้อมูลอ้างอิงมีขนาดเกินกำหนด');
+ let value;try{value=JSON.parse(raw)}catch{throw Error('ไฟล์ข้อมูลอ้างอิงไม่ถูกต้อง')}
+ if(!value||value.schema!=='gradeflow-sgs-reference-v1'||value.kind!=='gradeflow-reference-only'||typeof value.createdAt!=='string'||!Number.isFinite(Date.parse(value.createdAt))||!value.scope||!['course','term','room','subject'].every(k=>value.scope[k]===scope[k as keyof AcademicScope])||typeof value.scores!=='string')throw Error('ไฟล์ไม่ตรงกับรายวิชา ห้อง หรือภาคเรียนนี้');
+ sgsBaseline(data,value.scores);
+ return {scores:value.scores as string,createdAt:value.createdAt as string};
+}
