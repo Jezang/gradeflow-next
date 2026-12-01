@@ -1,3 +1,4 @@
+import {assessmentToStored,assessmentFromStored,assessmentWritePlan} from '../lib/assessment-persistence.ts';
 import test from 'node:test';import assert from 'node:assert/strict';import {blankAssessment,assessmentValues,assessmentReview,CHARACTER_FIELDS,ASSESS_HEADERS,ENGLISH_SELECTION,defaultAssessmentSelection,validateSelection} from '../lib/assessment-review.ts';import {academicPreview} from '../lib/academic-bridge.ts';
 test('unassessed stays null, explicit zero stays zero and manual overall never inferred',()=>{const d=blankAssessment();assert.equal(CHARACTER_FIELDS.length,8);assert.deepEqual(assessmentValues(d),Array(17).fill(null));d.character[0]='0';d.character[1]='3';assert.equal(assessmentValues(d)[0],0);assert.equal(assessmentValues(d)[13],null);assert.equal(assessmentValues(d)[14],null)});
 test('invalid evaluation and impossible attendance rejected',()=>{assert.throws(()=>assessmentValues({...blankAssessment(),readingOverall:'4'}));assert.throws(()=>assessmentValues({...blankAssessment(),planned:'10',attended:'11'}));assert.throws(()=>assessmentValues({...blankAssessment(),planned:'-1'}));assert.equal(assessmentValues({...blankAssessment(),planned:'20',attended:'0'})[16],0)});
@@ -19,4 +20,14 @@ test('English PP.5 export keeps fixed columns, selected zeros, unselected blanks
  assert.deepEqual(second.slice(-17),Array(17).fill(null));
  for(const row of [first,second])assert.deepEqual(row.slice(0,-17),data.rows.find(r=>r.cells[0]===row[0]).cells);
  assert.deepEqual(assessmentReview(scope,data,{'00001':d},defaultAssessmentSelection()).slice(5).find(row=>row[0]==='00001').slice(-17,-9),[3,0,3,3,3,3,3,3]);
+});
+
+test('persistent assessment preserves hidden criteria, zero and incomplete drafts',()=>{
+ const d=blankAssessment();d.character[0]='3';d.character[1]='0';d.reading[3]='2';d.planned='20';d.attended='0';
+ const stored=assessmentToStored(d);assert.deepEqual(stored.character,[3,0,null,null,null,null,null,null]);assert.equal(stored.reading[3],2);assert.equal(stored.attended,0);
+ assert.deepEqual(assessmentFromStored(stored),d);assert.equal(assessmentWritePlan(null,0,blankAssessment()).kind,'unchanged');
+ const create=assessmentWritePlan(null,0,d);assert.equal(create.kind,'create');assert.equal(create.revision,1);
+ const old={revision:1,values:stored};assert.equal(assessmentWritePlan(old,1,d).kind,'unchanged');
+ const next={...d,readingOverall:'3'};const update=assessmentWritePlan(old,1,next);assert.equal(update.kind,'update');assert.equal(update.revision,2);assert.deepEqual(update.before,stored);assert.equal(update.values.readingOverall,3);
+ assert.throws(()=>assessmentWritePlan(old,0,next));assert.throws(()=>assessmentWritePlan(null,1,next));assert.throws(()=>assessmentWritePlan(old,1,{...next,attended:'21'}));assert.throws(()=>assessmentFromStored({...stored,character:[4,...stored.character.slice(1)]}));assert.throws(()=>assessmentFromStored({...stored,reading:[null]}));
 });
