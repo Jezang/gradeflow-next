@@ -1,0 +1,45 @@
+/* Scoped Evolution foundation. */
+.teacher-hub.forest{--garden-bg:#f1f6e9;--garden-card:#fffef8;--garden-ink:#334a36;--garden-muted:#576c51;--garden-border:#d9e4ca;--garden-link:#38613c;--sakura-accent:#426747;--sakura-soft:#e0ecd3;--sakura-mint:#f1ead6}
+.teacher-hub.lavender{--garden-bg:#f7f4fc;--garden-card:#fff;--garden-ink:#433a57;--garden-muted:#615775;--garden-border:#e2d8f1;--garden-link:#674b98;--sakura-accent:#674b98;--sakura-soft:#ece4f8;--sakura-mint:#e5effa}
+.teacher-hub.magic{--garden-bg:#f7f1fc;--garden-card:#fffdf9;--garden-ink:#403353;--garden-muted:#675678;--garden-border:#e4d6f0;--garden-link:#65468e;--sakura-accent:#65468e;--sakura-soft:#e9dcf5;--sakura-mint:#f9edce}
+.teacher-hub:is(.forest,.lavender,.magic) .hub-garden-hero{background:linear-gradient(120deg,var(--garden-card),var(--sakura-soft));border-color:var(--garden-border)}
+.teacher-hub:is(.forest,.lavender,.magic) .hub-garden-hero:before{display:none}
+.teacher-hub:is(.forest,.lavender,.magic) .primary{background:var(--sakura-accent);color:white}
+.teacher-hub .evolution-menu-groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+.teacher-hub .evolution-menu-groups button{font-size:12px;line-height:1.4;padding:7px;min-height:42px}
+.teacher-hub .evolution-menu-groups button[aria-pressed=true]{background:var(--sakura-soft);color:var(--sakura-accent);border-color:var(--sakura-accent);font-weight:700}
+.evolution-settings{display:grid;gap:9px;max-width:320px}
+.evolution-settings select{width:100%}
+.evolution-motion-check{display:flex;gap:8px;align-items:center}
+.evolution-motion-check input{width:20px;height:20px;min-height:0}
+.evolution-mascot{width:70px;height:84px;position:relative;display:grid;place-items:center;flex:none;pointer-events:none}
+.evolution-mascot .sakura-animal{width:58px;height:66px}
+.evolution-wizard-hat{position:absolute;width:56px;top:-8px;left:7px}
+.evolution-star{position:absolute;right:0;top:9px;color:#a77b43;font-size:18px}
+.evolution-mascot.is-moving{animation:evolution-float 5s ease-in-out infinite}
+.evolution-mascot.is-moving .evolution-star{animation:evolution-twinkle 4s ease-in-out infinite}
+@keyframes evolution-float{0%,100%{transform:translate(0,0)}50%{transform:translate(-7px,-4px)}}
+@keyframes evolution-twinkle{0%,100%{opacity:.65;transform:scale(.85)}50%{opacity:1;transform:scale(1.1)}}
+.teacher-hub .hub-garden-hero>.evolution-mascot{position:absolute;right:12px;bottom:8px;z-index:1}
+.teacher-hub .hub-hero-copy{padding-right:70px}
+.student-preview.student-portal[data-theme=forest]{--accent:#426747;--soft:#f0f6e6;--hero-end:#dce9ca;--surface-border:#d5e3c6;--hybrid-ink:#344936}
+.student-preview.student-portal[data-theme=lavender]{--accent:#674b98;--soft:#f6f1fc;--hero-end:#e4d9f6;--surface-border:#e4d9f4;--hybrid-ink:#443653}
+.student-preview.student-portal[data-theme=magic]{--accent:#65468e;--soft:#f8f1fc;--hero-end:#e8d9f6;--surface-border:#e5d5ef;--hybrid-ink:#403353}
+.evolution-student-header{position:relative}
+.evolution-student-header>.evolution-mascot{position:absolute;right:10px;top:18px}
+.evolution-student-header>h1,.evolution-student-header>p{padding-right:75px}
+.evolution-student-preferences{width:100%;margin-top:8px}
+.evolution-roadmap details,.evolution-student-preferences{border:1px solid var(--garden-border,var(--surface-border,#ddd));border-radius:10px;padding:10px;margin-bottom:8px}
+.evolution-roadmap summary,.evolution-student-preferences summary{cursor:pointer;font-weight:650;min-height:32px}
+.evolution-roadmap summary small{display:inline;margin-left:8px;font-weight:400}
+.evolution-roadmap ul{padding-left:22px;margin:8px 0}
+@media(prefers-reduced-motion:reduce){.evolution-mascot,.evolution-star{animation:none!important}}
+@media(max-width:420px){.evolution-mascot{width:62px;height:74px}.evolution-mascot .sakura-animal{width:50px}.evolution-wizard-hat{width:48px}.teacher-hub .hub-hero-copy{padding-right:48px}}
+
+.avatar-studio{margin:12px 0;padding:12px;border:1px solid var(--garden-border,var(--surface-border,#ddd));border-radius:14px}.avatar-studio summary{cursor:pointer;font-weight:650}.avatar-studio-scene{position:relative;overflow:hidden;border:5px solid;border-radius:18px;max-width:280px;height:214px;margin:12px auto;display:grid;place-items:center}.avatar-studio-character{width:160px;height:180px;position:relative}.avatar-studio-character>.sakura-animal{width:160px!important;height:180px!important;display:block}.avatar-studio-layer{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.avatar-studio-pet{position:absolute;width:56px;bottom:12px;right:8px}.avatar-studio-sparkle{position:absolute;left:14px;top:14px;color:#a58359;font-size:22px}.avatar-studio-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.avatar-studio-fields select{width:100%;min-width:0}.avatar-studio-fields label{min-width:0}@media(max-width:340px){.avatar-studio-fields{grid-template-columns:1fr}}
+
+.world-demo-stats{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.world-demo-shop{display:grid;gap:8px;max-height:300px;overflow:auto}.world-demo-item{display:flex;align-items:center;justify-content:space-between;gap:8px;border:1px solid var(--surface-border,#ddd);border-radius:10px;padding:8px;margin:5px 0}.world-demo-item small{display:block}.world-demo-item button{flex-shrink:0}
+
+.sakura-garden-scene{display:block;width:100%;max-width:440px;height:auto;margin:10px auto;border-radius:16px}
+
+.sakura-share-source{max-width:320px;margin:8px auto}.sakura-share-champion{width:150px;display:block;margin:auto}.sakura-share-preview{display:block;max-width:min(100%,300px);max-height:480px;object-fit:contain;margin:12px auto;border-radius:12px}

@@ -9,6 +9,11 @@ import ViewingWindowNotice from './viewing-window-notice';
 import PersonalLinkPanel from './personal-link-panel';
 import '../student-preview/student-preview.css';
 import './student.css';
+import StudentCriteria from './student-criteria';
+import '../components/evolution.css';
+import {EvolutionThemePicker,EvolutionMascot,useEvolutionTheme,EvolutionRoadmap} from '../components/evolution-ui';
+import AvatarStudio from '../components/avatar-studio';
+import StudentWorldDemo from '../components/student-world-demo';
 import {SakuraGrowth} from '../components/sakura-growth';
 import {TeacherContact} from '../components/sakura-contact';
 import {SakuraAnimalAvatar,SakuraRankMedal,animalAt} from '../workspace/sakura-animals';
@@ -82,6 +87,7 @@ function AdminStudentPreview({staff}:{staff:User}){
 }
 
 function SchoolGoogleLookup(){
+ const {theme,chooseTheme,motion,chooseMotion}=useEvolutionTheme('gradeflow-student-hybrid-theme');
  const [user,setUser]=useState<User|null>(null),[checking,setChecking]=useState(true),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
  useEffect(()=>{try{return onIdTokenChanged(studentAuth(),u=>{setUser(u);setChecking(false)},()=>{setUser(null);setChecking(false);setMessage('ตรวจสอบบัญชีไม่ได้ กรุณาลองอีกครั้ง')})}catch{setChecking(false);setMessage('ระบบเข้าสู่ระบบยังไม่พร้อม')}},[]);
  async function login(){if(busy)return;setBusy(true);setMessage('');try{
@@ -91,9 +97,9 @@ function SchoolGoogleLookup(){
  }catch(e){const code=(e as {code?:string}).code;setMessage(code==='auth/operation-not-allowed'?'ระบบ Google Sign-In ยังไม่เปิดใน Firebase กรุณาแจ้งคุณครู':code==='auth/unauthorized-domain'?'เว็บไซต์นี้ยังไม่ได้รับอนุญาตใน Firebase กรุณาแจ้งคุณครู':code==='auth/popup-blocked'?'อนุญาตหน้าต่างเข้าสู่ระบบ Google หรือเปิดเว็บในเบราว์เซอร์โดยตรง':'เข้าสู่ระบบ Google ไม่สำเร็จ กรุณาลองอีกครั้ง')}finally{setBusy(false)}}
  async function logout(){setMessage('');try{await signOut(studentAuth())}catch{setMessage('ออกจากระบบไม่ได้ กรุณาปิดหน้านี้')}}
  const eligible=user?.emailVerified===true&&/^(?:\d{3})?\d{5}@spw\.ac\.th$/i.test(user.email??'');
- return <main className="student-preview student-portal hybrid-student" data-theme="sakura"><header><h1>🌸 คะแนนของฉัน</h1><p>Sakura Student Portal · โรงเรียนสามพรานวิทยา</p></header><ViewingWindowNotice/>
+ return <main className="student-preview student-portal hybrid-student" data-theme={theme}><header className="evolution-student-header"><h1>🌸 คะแนนของฉัน</h1><p>Sakura Student Portal · โรงเรียนสามพรานวิทยา</p><EvolutionMascot theme={theme} motion={motion}/><details className="evolution-student-preferences"><summary>ธีมและการตกแต่ง</summary><EvolutionThemePicker theme={theme} onTheme={chooseTheme} motion={motion} onMotion={chooseMotion}/><AvatarStudio/><StudentWorldDemo/></details></header><ViewingWindowNotice/>
  {checking?<LoadingPreview label="กำลังตรวจสอบบัญชี…"/>:eligible&&user?<><section><h2>บัญชีนักเรียน</h2><p>{user.email}</p><button type="button" onClick={()=>void logout()}>ออกจากระบบ</button></section><SchoolGoogleResults key={user.uid} user={user}/></>:<section><h2>เข้าสู่ระบบนักเรียน</h2><p>ใช้บัญชี Gmail ของโรงเรียน บัญชีตัวเลข@spw.ac.th ไม่ต้องสร้างบัญชีใหม่</p><button type="button" disabled={busy} onClick={()=>void login()}>{busy?'กำลังเข้าสู่ระบบ…':'เข้าสู่ระบบด้วย Google'}</button>{user&&<button type="button" onClick={()=>void logout()}>ออกจากบัญชีที่ไม่ใช่บัญชีนักเรียน</button>}</section>}
- {message&&<p role="alert">{message}</p>}<TeacherContact/><Link href="/">กลับหน้าหลัก</Link></main>
+ {message&&<p role="alert">{message}</p>}<TeacherContact/><section><details className="evolution-student-preferences"><summary>What’s New · แผนพัฒนา 2.0</summary><EvolutionRoadmap/></details></section><Link href="/">กลับหน้าหลัก</Link></main>
 }
 async function schoolGoogleRequest(user:User,body:object,signal:AbortSignal,previewNumber?:string){
  const auth=previewNumber!==undefined?firebaseServices().auth:studentAuth();
@@ -106,7 +112,7 @@ async function schoolGoogleRequest(user:User,body:object,signal:AbortSignal,prev
 }
 function SchoolGoogleResults({user,previewNumber}:{user:User;previewNumber?:string}){
  const [terms,setTerms]=useState<Term[]>([]),[term,setTerm]=useState(''),[result,setResult]=useState<Result|null>(null),[expires,setExpires]=useState(0),[message,setMessage]=useState(''),[refresh,setRefresh]=useState(0),[filter,setFilter]=useState<'all'|'graded'|'pending'|'missing'>('all');
- const [tab,setTab]=useState<'scores'|'champions'>('scores');
+ const [tab,setTab]=useState<'scores'|'champions'|'criteria'>('scores');
  const active=useRef<AbortController|null>(null);
  const clear=(text:string)=>{active.current?.abort();setTerms([]);setTerm('');setResult(null);setExpires(0);setTab('scores');setMessage(text)};
  useEffect(()=>{
@@ -125,7 +131,7 @@ function SchoolGoogleResults({user,previewNumber}:{user:User;previewNumber?:stri
   return()=>{controller.abort();window.clearTimeout(timer);window.clearInterval(poll);document.removeEventListener('visibilitychange',hide);window.removeEventListener('pagehide',pagehide)}
  },[user.uid,previewNumber,expires]);
  async function change(next:string){active.current?.abort();const controller=new AbortController();active.current=controller;setTerm(next);setFilter('all');setResult(null);setMessage('กำลังโหลดคะแนน…');try{const data=await schoolGoogleRequest(user,{termId:next},AbortSignal.any([controller.signal,AbortSignal.timeout(30000)]),previewNumber);if(!controller.signal.aborted){setResult(data);setExpires(data.expiresAt);setMessage('')}}catch{if(!controller.signal.aborted)clear('โหลดคะแนนไม่ได้ กรุณาลองอีกครั้ง')}}
- return <>{terms.length>0&&expires>Date.now()&&<section><label>ภาคเรียน<select value={term} onChange={e=>void change(e.target.value)}>{terms.map(t=><option key={t.id} value={t.id}>{t.label}</option>)}</select></label></section>}{result&&expires>Date.now()&&<><div className="school-champion-switch" role="group" aria-label="เมนูนักเรียน"><button type="button" aria-pressed={tab==='scores'} onClick={()=>setTab('scores')}>คะแนนและงาน</button><button type="button" aria-pressed={tab==='champions'} onClick={()=>setTab('champions')}>🌸 Sakura Champions</button></div><div hidden={tab!=='scores'}><SakuraGrowth submitted={result.works.filter(w=>w.submitted).length} total={result.works.length}><SubmissionHistory works={result.works}/></SakuraGrowth><section><h2>คะแนนสะสม</h2><strong>{result.summary.points} / {result.summary.possible}</strong></section><SubjectOverview works={result.works}/><section><h2>งานของฉัน</h2><label>สถานะงาน<select value={filter} onChange={e=>setFilter(e.target.value as typeof filter)}><option value="all">ทั้งหมด</option><option value="graded">ตรวจแล้ว</option><option value="pending">รอตรวจ</option><option value="missing">ยังไม่ส่ง</option></select></label>{(filter==='all'||filter==='missing')&&<WorkGroup label="ยังไม่ส่ง" works={result.works.filter(w=>!w.submitted)}/>}{(filter==='all'||filter==='pending')&&<WorkGroup label="ส่งแล้วรอตรวจ" works={result.works.filter(w=>w.submitted&&w.score===null)}/>}{(filter==='all'||filter==='graded')&&<WorkGroup label="ตรวจแล้ว" works={result.works.filter(w=>w.submitted&&w.score!==null)}/>}</section></div>{tab==='champions'&&<SchoolChampions key={user.uid+'-'+term} user={user} term={term} result={result} previewNumber={previewNumber} onDenied={()=>clear('หมดสิทธิ์ดูคะแนน กรุณาเข้าสู่ระบบใหม่')}/>}</>}{message&&<section><p role="status">{message}</p>{!message.startsWith('กำลัง')&&<button type="button" onClick={()=>setRefresh(x=>x+1)}>โหลดคะแนนอีกครั้ง</button>}</section>}</>
+ return <>{terms.length>0&&expires>Date.now()&&<section><label>ภาคเรียน<select value={term} onChange={e=>void change(e.target.value)}>{terms.map(t=><option key={t.id} value={t.id}>{t.label}</option>)}</select></label></section>}{result&&expires>Date.now()&&<><div className="school-champion-switch" role="group" aria-label="เมนูนักเรียน"><button type="button" aria-pressed={tab==='scores'} onClick={()=>setTab('scores')}>คะแนนและงาน</button><button type="button" aria-pressed={tab==='champions'} onClick={()=>setTab('champions')}>🌸 Sakura Champions</button><button type="button" aria-pressed={tab==='criteria'} onClick={()=>setTab('criteria')}>เกณฑ์คะแนน</button></div><div hidden={tab!=='scores'}><SakuraGrowth submitted={result.works.filter(w=>w.submitted).length} total={result.works.length}><SubmissionHistory works={result.works}/></SakuraGrowth><section><h2>คะแนนสะสม</h2><strong>{result.summary.points} / {result.summary.possible}</strong></section><SubjectOverview works={result.works}/><section><h2>งานของฉัน</h2><label>สถานะงาน<select value={filter} onChange={e=>setFilter(e.target.value as typeof filter)}><option value="all">ทั้งหมด</option><option value="graded">ตรวจแล้ว</option><option value="pending">รอตรวจ</option><option value="missing">ยังไม่ส่ง</option></select></label>{(filter==='all'||filter==='missing')&&<WorkGroup label="ยังไม่ส่ง" works={result.works.filter(w=>!w.submitted)}/>}{(filter==='all'||filter==='pending')&&<WorkGroup label="ส่งแล้วรอตรวจ" works={result.works.filter(w=>w.submitted&&w.score===null)}/>}{(filter==='all'||filter==='graded')&&<WorkGroup label="ตรวจแล้ว" works={result.works.filter(w=>w.submitted&&w.score!==null)}/>}</section></div>{tab==='criteria'&&<StudentCriteria key={term} works={result.works}/>}{tab==='champions'&&<SchoolChampions key={user.uid+'-'+term} user={user} term={term} result={result} previewNumber={previewNumber} onDenied={()=>clear('หมดสิทธิ์ดูคะแนน กรุณาเข้าสู่ระบบใหม่')}/>}</>}{message&&<section><p role="status">{message}</p>{!message.startsWith('กำลัง')&&<button type="button" onClick={()=>setRefresh(x=>x+1)}>โหลดคะแนนอีกครั้ง</button>}</section>}</>
 }
 
 function SchoolChampions({user,term,result,onDenied,previewNumber}:{user:User;term:string;result:Result;onDenied:()=>void;previewNumber?:string}){

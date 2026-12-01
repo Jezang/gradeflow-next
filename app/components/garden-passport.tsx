@@ -1,0 +1,21 @@
+'use client';
+import {GARDEN_ITEMS,gardenStage,passportBadges,type GardenConfig} from '../../lib/sakura-garden';
+import type {WorldState} from '../../lib/student-world-demo';
+export function GardenScene({state}:{state:WorldState}){
+ const stage=gardenStage(state.xp),house=state.garden.house,dec=state.garden.decoration;
+ return <svg className="sakura-garden-scene" viewBox="0 0 320 205" role="img" aria-label={'สวนซากุระ ระยะเติบโต '+(stage+1)+' จาก 3'}>
+ <rect width="320" height="205" rx="16" fill="#e9e5f6"/><circle cx="265" cy="31" r="17" fill="#ffedb7"/><path d="M0 143Q79 102 160 137T320 126V205H0Z" fill="#b8d7b3"/><path d="M0 173Q82 141 160 170T320 153V205H0Z" fill="#a3c6a0"/>
+ <g stroke="#8c6f6d" strokeWidth="4" strokeLinecap="round"><path d={stage===0?'M90 170V144':stage===1?'M90 170V104L72 87M90 116L111 99':'M90 170V83L58 56M90 105L126 67'} fill="none"/></g>
+ {stage===0?<><ellipse cx="82" cy="141" rx="10" ry="5" fill="#78b496" transform="rotate(30 82 141)"/><ellipse cx="99" cy="135" rx="10" ry="5" fill="#78b496" transform="rotate(-30 99 135)"/></>:<g fill={stage===1?'#b9d5ad':'#efb8cc'} stroke={stage===1?'#91bda2':'#dda0bd'} strokeWidth="1.5">{(stage===1?[[71,85,18],[101,83,22],[118,103,17]]:[[48,62,26],[81,43,30],[117,55,31],[135,84,23],[79,83,31],[45,93,23]]).map(([x,y,r],i)=><circle key={i} cx={x} cy={y} r={r}/>)}</g>}
+ {stage===2&&<g fill="#fff3f7">{[[40,56],[81,30],[118,67],[59,90],[101,85],[134,89]].map(([x,y],i)=><g key={i} transform={'translate('+x+' '+y+')'}>{[0,72,144,216,288].map(a=><ellipse key={a} cy="-3" rx="2.3" ry="3.5" transform={'rotate('+a+')'}/>)}<circle r="1.5" fill="#e5bd6e"/></g>)}</g>}
+ {house!=='none'&&<g stroke="#9c8292" strokeWidth="2" strokeLinejoin="round"><rect x="184" y="102" width="102" height="66" rx="5" fill="#fff2e9"/><path d="M172 105L235 52L298 105Z" fill={house==='garden:house-magic'?'#a28ac5':'#dfa3be'}/><rect x="225" y="127" width="23" height="41" rx="10" fill="#c4b5d9"/><rect x="198" y="118" width="18" height="18" rx="4" fill="#f6d99c"/><rect x="256" y="118" width="18" height="18" rx="4" fill="#f6d99c"/></g>}
+ {dec==='garden:pond'&&<g><ellipse cx="158" cy="180" rx="45" ry="14" fill="#b3d8e6" stroke="#83b5c6" strokeWidth="2"/><path d="M137 178q12-5 24 0" stroke="#f6fbff" strokeWidth="2" fill="none"/></g>}
+ {dec==='garden:bench'&&<g stroke="#a08470" strokeWidth="3"><path d="M130 151h53v9h-53zM130 165h53v7h-53z" fill="#efd1b4"/><path d="M136 160v23m41-23v23"/></g>}
+ {dec==='garden:lantern'&&<g stroke="#9b847e" strokeWidth="3"><path d="M152 181v-48h15" fill="none"/><path d="M159 138h16v19h-16z" fill="#ffe7a1"/></g>}
+ {dec==='garden:flowers'&&<g>{[127,143,159,175,191].map((x,i)=><g key={x}><path d={'M'+x+' 182v-13'} stroke="#739b78" strokeWidth="2"/><circle cx={x} cy={166-i%2*5} r="6" fill={i%2?'#f8db8c':'#efb2cc'}/></g>)}</g>}
+ <g fill="#fff4c9"><circle cx="31" cy="181" r="2"/><circle cx="294" cy="188" r="2"/><circle cx="65" cy="192" r="2"/></g></svg>;
+}
+export default function GardenPassport({state,tab,onBuy,onEquip}:{state:WorldState;tab:'garden'|'passport';onBuy:(id:string)=>void;onEquip:(slot:keyof GardenConfig,id:string)=>void}){
+ if(tab==='passport')return <section><h3>Sakura Passport</h3><p>ตราความก้าวหน้าจากกิจกรรมจำลองของตนเอง ไม่จัดอันดับหรือเปิดเผยข้อมูลเพื่อน</p>{passportBadges(state).map(b=><div className="world-demo-item" key={b.id}><span>{b.label}</span><strong>{b.earned?'ได้รับแล้ว':'ยังไม่ปลดล็อก'}</strong></div>)}</section>;
+ return <section><h3>Sakura Garden</h3><GardenScene state={state}/><p>ต้นไม้ระยะ {gardenStage(state.xp)+1}/3 · เติบโตตาม XP จากกิจกรรมเรียนรู้ ไม่เหี่ยวหรือลดระดับเมื่อไม่ได้เข้าเรียน</p><div className="avatar-studio-fields">{(['house','decoration'] as const).map(slot=><label key={slot}>{slot==='house'?'บ้าน':'ของตกแต่ง'}<select value={state.garden[slot]} onChange={e=>onEquip(slot,e.target.value)}><option value="none">ไม่วาง</option>{GARDEN_ITEMS.filter(i=>i.slot===slot&&state.owned.includes(i.id)).map(i=><option key={i.id} value={i.id}>{i.label}</option>)}</select></label>)}</div><h4>ร้านของตกแต่งสวน</h4>{GARDEN_ITEMS.map(i=><div className="world-demo-item" key={i.id}><span>{i.label}<small>{i.price} Coin</small></span><button type="button" disabled={state.owned.includes(i.id)||state.coin<i.price} onClick={()=>onBuy(i.id)}>{state.owned.includes(i.id)?'มีแล้ว':'แลก'}</button></div>)}</section>;
+}

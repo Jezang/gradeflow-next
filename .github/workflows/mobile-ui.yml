@@ -1,0 +1,32 @@
+name: Mobile UI compatibility
+on:
+  pull_request:
+    paths:
+      - 'app/**'
+      - 'lib/**'
+      - 'tests/mobile-ui.spec.mjs'
+      - 'playwright.mobile.config.mjs'
+      - 'package*.json'
+      - 'next.config.mjs'
+      - '.github/workflows/mobile-ui.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: gradeflow-mobile-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  mobile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - run: npm install --no-save --package-lock=false --no-audit --no-fund @playwright/test@1.56.1
+      - run: npx playwright install --with-deps chromium webkit
+      - run: npx playwright test --config=playwright.mobile.config.mjs

@@ -1,3 +1,4 @@
+import {academicBackupPath,inspectAcademicBackup} from './academic-backup.ts';
 export type BackupRow={path:string;data:Record<string,unknown>};
 export const MAX_ROWS=5000;
 export const MAX_BYTES=10*1024*1024;
@@ -5,7 +6,7 @@ export const ROOTS=['students','rooms','subjects','terms','teachingAssignments',
 export function allowedPath(path:string){
  const p=path.split('/');if(p.some(s=>!s||s==='.'||s==='..'||s.length>1500))return false;
  if(p.length===2)return ROOTS.some(s=>s===p[0]);
- if(p[0]==='teachingAssignments')return (p.length===4&&['roster','work'].includes(p[2]))||(p.length===6&&p[2]==='work'&&p[4]==='submissions')||(p.length===8&&p[2]==='work'&&p[4]==='submissions'&&p[6]==='history');
+ if(p[0]==='teachingAssignments')return academicBackupPath(path)!==null||(p.length===4&&['roster','work'].includes(p[2]))||(p.length===6&&p[2]==='work'&&p[4]==='submissions')||(p.length===8&&p[2]==='work'&&p[4]==='submissions'&&p[6]==='history');
  if(p[0]==='legacyArchives')return (p.length===4&&p[2]==='assignments')||(p.length===6&&p[2]==='assignments'&&p[4]==='students');
  return false;
 }
@@ -23,6 +24,7 @@ export function inspectBackup(raw:unknown){
   if(p[0]==='teachingAssignments'&&kind==='roster'&&!rows.has('students/'+p[3]))issues.push('ไม่พบข้อมูลนักเรียน: '+path);
   if(p[0]==='teachingAssignments'&&kind==='submissions'){const work=rows.get(p.slice(0,4).join('/'));if(!rows.has(p.slice(0,2).join('/')+'/roster/'+p[5]))issues.push('ไม่พบรายชื่อในรายวิชา: '+path);if(data.studentId!==p[5]||typeof data.submitted!=='boolean'||(data.submitted===false&&data.score!==null)||(data.score!==null&&(typeof data.score!=='number'||!Number.isFinite(data.score)||data.score<0||typeof work?.maxScore!=='number'||data.score>work.maxScore)))issues.push('คะแนนหรือสถานะไม่ถูกต้อง: '+path)}
  }
+ issues.push(...inspectAcademicBackup(rows,equalBackup));
  return {total:rows.size,counts,issues};
 }
 

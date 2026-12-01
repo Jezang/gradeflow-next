@@ -7,9 +7,9 @@ import {parseBangkokDate,timestampMillis} from '../../lib/work-tracking';
 import {syncStudentWork} from '../../lib/student-auto-sync-client';
 type Result={id:string;room:string;state:'saved'|'deadline'|'failed'|'sync';message:string};
 type Plan={id:string;draft:{title:string;maxScore:number};due:number|null;targets:CourseRow[]};
-export default function MultiClassAssignment({uid,admin,anchor,rows,ready,blocked,setParentBusy,onCreated}:{uid:string;admin:boolean;anchor:CourseRow;rows:CourseRow[];ready:boolean;blocked:boolean;setParentBusy:(value:boolean)=>void;onCreated:(id:string,score:string)=>void}){
+export default function MultiClassAssignment({uid,admin,anchor,rows,ready,blocked,setParentBusy,onCreated,initialTitle='',initialScore='10'}:{initialTitle?:string;initialScore?:string;uid:string;admin:boolean;anchor:CourseRow;rows:CourseRow[];ready:boolean;blocked:boolean;setParentBusy:(value:boolean)=>void;onCreated:(id:string,score:string)=>void}){
  const targets=assignmentTargets(rows,anchor,uid,admin);
- const [chosen,setChosen]=useState<string[]>([anchor.id]),[title,setTitle]=useState(''),[score,setScore]=useState('10'),[due,setDue]=useState(''),[busy,setBusy]=useState(false),[plan,setPlan]=useState<Plan|null>(null),[results,setResults]=useState<Result[]>([]),[message,setMessage]=useState('');
+ const [chosen,setChosen]=useState<string[]>([anchor.id]),[title,setTitle]=useState(initialTitle),[score,setScore]=useState(initialScore),[due,setDue]=useState(''),[busy,setBusy]=useState(false),[plan,setPlan]=useState<Plan|null>(null),[results,setResults]=useState<Result[]>([]),[message,setMessage]=useState('');
  const lock=useRef(false);
  useEffect(()=>{if(!plan&&ready)setChosen(old=>old.filter(id=>targets.some(t=>t.id===id)))},[ready,rows,anchor.id,plan]);
  const disabled=blocked||busy||!ready||plan!==null;
@@ -83,7 +83,7 @@ export default function MultiClassAssignment({uid,admin,anchor,rows,ready,blocke
   {results.length>0&&<ul>{results.map(r=><li key={r.id}>ห้อง {r.room} · {r.message}</li>)}</ul>}
   {plan&&!busy&&<div className="filters">
    {remaining.length>0&&<button type="button" disabled={blocked||!ready} onClick={()=>void execute(plan,remaining)}>ลองอีกครั้งเฉพาะ {remaining.length} ห้อง (ไม่สร้างซ้ำ)</button>}
-   <button type="button" disabled={blocked} onClick={()=>{if(remaining.length&&!window.confirm('ยังมีรายการที่ไม่เสร็จสิ้น ออกจากคำขอนี้หรือไม่?'))return;setPlan(null);setResults([]);setMessage('');setTitle('');setDue('')}}>เริ่มสร้างงานรายการใหม่</button>
+   <button type="button" disabled={blocked} onClick={()=>{if(remaining.length&&!window.confirm('ยังมีรายการที่ไม่เสร็จสิ้น ออกจากคำขอนี้หรือไม่?'))return;setPlan(null);setResults([]);setMessage('');setTitle(initialTitle);setScore(initialScore);setDue('')}}>เริ่มสร้างงานรายการใหม่</button>
   </div>}
   <small>บันทึกแยกตามห้อง ไม่เปลี่ยนคะแนนเดิม · หากบันทึกบางห้องไม่สำเร็จ ให้ลองใหม่ในคำขอเดิมก่อนออกจากหน้านี้</small>
  </div>

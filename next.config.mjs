@@ -8,10 +8,19 @@ const mode = vercelEnvironment === 'preview' ? 'preview'
 const studentPortalAllowed = mode === 'preview' || mode === 'emulator' ||
   (mode === 'production' && process.env.STUDENT_PORTAL_PRODUCTION_ENABLED === 'true');
 
+const academicPilotAllowed = mode === 'preview' || mode === 'emulator';
+const pilot = key => academicPilotAllowed && process.env[key] === 'true' ? 'true' : 'false';
+
 export default {
   async headers(){return [{source:'/student/link',headers:[{key:'Referrer-Policy',value:'no-referrer'},{key:'Cache-Control',value:'no-store'},{key:'X-Robots-Tag',value:'noindex, nofollow'}]}]},
   env: {
     NEXT_PUBLIC_GRADEFLOW_FIREBASE_MODE: mode,
+    // Academic persistence and recovery are explicitly opt-in and never enabled in Production.
+    NEXT_PUBLIC_CLASS_ATTENDANCE_PILOT: pilot('NEXT_PUBLIC_CLASS_ATTENDANCE_PILOT'),
+    NEXT_PUBLIC_QUALITATIVE_ASSESSMENT_PILOT: pilot('NEXT_PUBLIC_QUALITATIVE_ASSESSMENT_PILOT'),
+    NEXT_PUBLIC_TERM_BONUS_PILOT: pilot('NEXT_PUBLIC_TERM_BONUS_PILOT'),
+    NEXT_PUBLIC_GRADING_PROFILE_PILOT: pilot('NEXT_PUBLIC_GRADING_PROFILE_PILOT'),
+    NEXT_PUBLIC_ACADEMIC_RECOVERY_PILOT: pilot('NEXT_PUBLIC_ACADEMIC_RECOVERY_PILOT'),
     NEXT_PUBLIC_MULTI_CLASS_METADATA_ENABLED: mode === 'preview' || mode === 'emulator' ||
       (mode === 'production' && process.env.MULTI_CLASS_METADATA_PRODUCTION_ENABLED === 'true')
       ? 'true' : 'false',

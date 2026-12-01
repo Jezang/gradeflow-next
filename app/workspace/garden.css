@@ -276,15 +276,14 @@
  .teacher-hub.night .champions-panel .rank .score{color:var(--sakura-accent)}
  .teacher-hub .sakura-score-table th,.teacher-hub .sakura-score-table td{overflow-wrap:anywhere}
  @media(max-width:550px){
-  .teacher-hub .sakura-scanner .sakura-score-table{min-width:0;table-layout:fixed;font-size:13px}
-  .teacher-hub .sakura-scanner .sakura-score-table th:first-child{width:35%}
-  .teacher-hub .sakura-scanner .sakura-score-table th:nth-child(2){width:33%}
-  .teacher-hub .sakura-scanner .sakura-score-table th:nth-child(3){width:32%}
-  .teacher-hub .sakura-scanner .sakura-score-table th,.teacher-hub .sakura-scanner .sakura-score-table td{padding:9px 5px}
-  .teacher-hub .sakura-scanner .score-inline-edit{min-width:0}
-  .teacher-hub .sakura-scanner .score-inline-edit input,.teacher-hub .sakura-scanner .score-inline-edit button{min-width:0;width:100%;padding:8px 4px;font-size:13px}
-  .teacher-hub .sakura-scanner .score-row-actions{display:grid;grid-template-columns:minmax(0,1fr)}
-  .teacher-hub .sakura-scanner .score-row-actions button{width:100%;padding:7px 4px;font-size:12px;white-space:normal;overflow-wrap:anywhere}
+  /* Native table scrolls locally; do not allocate 100% to the first three of five columns. */
+  .teacher-hub .sakura-scanner .sakura-score-table{min-width:570px;table-layout:auto;font-size:14px}
+  .teacher-hub .sakura-scanner .sakura-score-table th,.teacher-hub .sakura-scanner .sakura-score-table td{padding:9px 8px;overflow-wrap:normal;word-break:normal}
+  .teacher-hub .sakura-scanner .sakura-score-table th{white-space:nowrap}
+  .teacher-hub .sakura-scanner .score-inline-edit{min-width:145px}
+  .teacher-hub .sakura-scanner .score-inline-edit input,.teacher-hub .sakura-scanner .score-inline-edit button{width:100%;padding:8px;font-size:16px}
+  .teacher-hub .sakura-scanner .score-row-actions{display:flex;flex-wrap:wrap;min-width:140px}
+  .teacher-hub .sakura-scanner .score-row-actions button{min-width:64px;min-height:44px;padding:8px;font-size:14px;white-space:nowrap;overflow-wrap:normal}
   .teacher-hub .demo-student{align-items:flex-start;flex-direction:column;gap:4px}
   .teacher-hub .demo-score-state{white-space:normal;padding:5px 6px;font-size:12px}
  }
@@ -491,3 +490,147 @@
 .teacher-hub .multi-class-results{padding-inline-start:1.2rem;line-height:1.6}
 @media(max-width:600px){.teacher-hub .multi-class-panel{padding:12px}.teacher-hub .multi-class-form{grid-template-columns:minmax(0,1fr);gap:10px}.teacher-hub .multi-class-form input:not([type=checkbox]){font-size:16px}.teacher-hub .multi-class-rooms{grid-template-columns:repeat(2,minmax(0,1fr));padding:8px;gap:6px}.teacher-hub .multi-class-rooms>label{padding:7px;font-size:14px}}
 @media(max-width:350px){.teacher-hub .multi-class-rooms{grid-template-columns:minmax(0,1fr)}}
+
+/* Compact academic workspace */
+@media screen{
+ .teacher-hub .academic-gradebook,.teacher-hub .academic-bridge-shell,.teacher-hub .academic-view{min-width:0;overflow-wrap:anywhere}
+ .teacher-hub .academic-view[hidden]{display:none!important}
+ .teacher-hub .academic-summary-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:12px 0}
+ .teacher-hub .academic-summary-grid>div{min-width:0;padding:10px 12px;border:1px solid var(--garden-border);border-radius:12px;background:var(--garden-card)}
+ .teacher-hub .academic-summary-grid strong{display:block;font-size:clamp(15px,2vw,19px);font-variant-numeric:tabular-nums;line-height:1.4}
+ .teacher-hub .academic-summary-grid small{line-height:1.4}
+ .teacher-hub .academic-fold{margin:10px 0;padding:10px 12px;border:1px solid var(--garden-border);border-radius:12px;background:var(--garden-card);min-width:0}
+ .teacher-hub .academic-fold>summary,.teacher-hub .academic-view details>summary{cursor:pointer;min-height:44px;line-height:1.5;padding:9px 0;font-weight:650}
+ .teacher-hub .academic-fold[open]>summary{margin-bottom:8px;border-bottom:1px solid var(--garden-border)}
+ .teacher-hub .academic-work-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:8px}
+ .teacher-hub .academic-work-grid>label{min-width:0;border:1px solid var(--garden-border);padding:9px;border-radius:10px}
+ .teacher-hub .academic-work-grid select,.teacher-hub .academic-work-filter input:not([type=checkbox]){width:100%;min-width:0;min-height:44px}
+ .teacher-hub .academic-work-filter{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:8px;margin-bottom:10px}
+ .teacher-hub .academic-inline-check{display:flex;flex-direction:row;align-items:center;gap:8px;min-height:44px}
+ .teacher-hub .academic-inline-check input{width:20px;height:20px;flex:0 0 20px}
+ .teacher-hub .academic-bridge-shell{margin:16px 0;padding:12px;border:1px solid var(--garden-border);border-radius:14px;background:var(--garden-card)}
+ .teacher-hub .academic-bridge-nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:8px 0}
+ .teacher-hub .academic-bridge-nav>button{min-width:0;min-height:44px;padding:8px;white-space:normal;line-height:1.35}
+ .teacher-hub .academic-bridge-nav>button[aria-pressed=true]{background:var(--sakura-soft);color:var(--garden-ink);border-color:var(--garden-border);font-weight:750;box-shadow:inset 0 -3px 0 currentColor}
+ .teacher-hub .academic-scope,.teacher-hub .academic-note{margin:5px 0 8px;font-size:13px;line-height:1.45}
+ .teacher-hub .academic-view>.panel{margin:8px 0}
+ .teacher-hub .academic-gradebook .score-table-scroll{max-width:100%;overflow:auto}
+ .teacher-hub .academic-gradebook :is(button,select){min-height:44px}
+ .teacher-hub .academic-gradebook fieldset{min-width:0;max-width:100%}
+ @media(max-width:600px){
+  .teacher-hub .academic-summary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .teacher-hub .academic-summary-grid>div{padding:8px}
+  .teacher-hub .academic-work-filter{grid-template-columns:minmax(0,1fr)}
+  .teacher-hub .academic-bridge-shell,.teacher-hub .academic-fold{padding:8px}
+  .teacher-hub .academic-gradebook :is(input:not([type=checkbox]):not([type=radio]),select,textarea){font-size:16px}
+  .teacher-hub .academic-gradebook .filters>button{flex:1 1 120px;white-space:normal}
+  .teacher-hub .academic-bridge-nav>button{font-size:13px;padding:7px 4px}
+ }
+}
+
+/* Academic studio inner controls */
+@media screen{
+ .teacher-hub :is(.assessment-studio,.sgs-studio){min-width:0;overflow-wrap:anywhere}
+ .teacher-hub .assessment-mini-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:8px 0 12px}
+ .teacher-hub .assessment-mini-stats>div{padding:9px;border:1px solid var(--garden-border);border-radius:11px;background:var(--garden-card);min-width:0}
+ .teacher-hub .assessment-mini-stats strong{display:block;font-size:21px;line-height:1.35;font-variant-numeric:tabular-nums;color:var(--sakura-accent,var(--garden-ink))}
+ .teacher-hub .assessment-mini-stats small{font-size:11px;line-height:1.4}
+ .teacher-hub .assessment-presets{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-bottom:9px}
+ .teacher-hub .assessment-presets button{min-height:44px;white-space:normal;padding:8px}
+ .teacher-hub .assessment-presets button[aria-pressed=true]{background:var(--sakura-soft);color:var(--garden-ink);border-color:var(--sakura-accent,var(--garden-border));box-shadow:inset 0 -3px 0 var(--sakura-accent,var(--garden-ink));font-weight:700}
+ .teacher-hub .assessment-fold{padding:8px 10px;border:1px solid var(--garden-border);border-radius:10px;margin:10px 0;background:var(--garden-card)}
+ .teacher-hub .assessment-fold>summary{cursor:pointer;font-weight:650;min-height:36px;padding:6px 0}
+ .teacher-hub :is(.assessment-studio,.sgs-studio) fieldset{border:1px solid var(--garden-border);border-radius:12px;min-width:0;padding:10px;margin:10px 0}
+ .teacher-hub :is(.assessment-studio,.sgs-studio) legend{font-weight:650;font-size:13px;padding:0 4px}
+ .teacher-hub :is(.assessment-studio,.sgs-studio) label:has(>input[type=checkbox]),.teacher-hub .sgs-studio label:has(>input[type=radio]){display:flex;align-items:center;gap:7px;line-height:1.4;min-height:36px}
+ .teacher-hub :is(.assessment-studio,.sgs-studio) label>input:is([type=checkbox],[type=radio]){width:19px;height:19px;min-width:19px;flex:none;margin:0;accent-color:var(--sakura-accent,#a94f72)}
+ .teacher-hub .assessment-table th{white-space:normal;min-width:108px}
+ .teacher-hub .assessment-table th:first-child{min-width:48px}
+ .teacher-hub .assessment-table th:nth-child(2){min-width:132px}
+ .teacher-hub .assessment-table select{min-width:110px}
+ .teacher-hub .assessment-table tbody th{font-size:12px;line-height:1.5;text-align:left;position:static}
+ .teacher-hub .sgs-studio-heading{display:flex;align-items:center;justify-content:space-between;gap:6px}
+ .teacher-hub .sgs-studio-heading small{font-weight:650;font-variant-numeric:tabular-nums}
+ .teacher-hub .sgs-field-picker>.filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+ .teacher-hub .sgs-field-picker>.filters>label{padding:7px;border:1px solid var(--garden-border);border-radius:9px;min-width:0}
+ @media(max-width:600px){.teacher-hub .assessment-mini-stats>div{padding:7px}.teacher-hub .assessment-mini-stats strong{font-size:19px}.teacher-hub .assessment-fold{padding:6px 8px}.teacher-hub :is(.assessment-studio,.sgs-studio) fieldset{padding:8px}.teacher-hub .sgs-field-picker>.filters{grid-template-columns:minmax(0,1fr)}}
+}
+
+/* Single student assessment */
+@media screen{
+ .teacher-hub .assessment-view-toolbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin:14px 0 10px}
+ .teacher-hub .assessment-view-toolbar h4{margin:0}
+ .teacher-hub .assessment-view-toolbar>div{display:flex;gap:5px}
+ .teacher-hub .assessment-view-toolbar button{min-height:44px;font-size:13px;padding:6px 10px}
+ .teacher-hub .assessment-view-toolbar button[aria-pressed=true]{background:var(--sakura-soft);border-color:var(--sakura-accent,var(--garden-border));font-weight:700}
+ .teacher-hub .assessment-student-card{padding:14px;border:1px solid var(--garden-border);border-radius:15px;background:var(--garden-card);min-width:0}
+ .teacher-hub .assessment-student-nav{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;gap:7px;align-items:end}
+ .teacher-hub .assessment-student-nav button{height:44px;font-size:26px;padding:0}
+ .teacher-hub .assessment-student-nav select{width:100%;min-width:0;min-height:44px}
+ .teacher-hub .assessment-student-progress{display:grid;gap:6px;margin:12px 0;font-size:12px}
+ .teacher-hub .assessment-student-progress progress{width:100%;height:9px;accent-color:var(--sakura-accent,#a94f72)}
+ .teacher-hub .assessment-student-group{border-top:1px solid var(--garden-border);padding:12px 0 4px}
+ .teacher-hub .assessment-student-group h4{margin:0 0 10px}
+ .teacher-hub .assessment-level-control{display:grid;grid-template-columns:minmax(0,1fr) minmax(220px,1fr);align-items:center;gap:10px;margin:7px 0 12px}
+ .teacher-hub .assessment-level-control>span{font-size:13px;font-weight:600}
+ .teacher-hub .assessment-level-buttons{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px}
+ .teacher-hub .assessment-level-buttons>button{min-height:44px;min-width:0;padding:4px;font-variant-numeric:tabular-nums}
+ .teacher-hub .assessment-level-buttons>button[aria-pressed=true]{background:var(--sakura-soft);border-color:var(--sakura-accent,var(--garden-border));font-weight:800;box-shadow:inset 0 -3px 0 var(--sakura-accent,var(--garden-ink))}
+ .teacher-hub .assessment-hours{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .teacher-hub .assessment-hours input{width:100%;min-width:0}
+ .teacher-hub .assessment-next-student{display:block;width:100%;margin-top:12px;min-height:44px}
+ .teacher-hub .assessment-table-view[hidden]{display:none!important}
+ @media(max-width:600px){
+  .teacher-hub .assessment-student-card{padding:10px}
+  .teacher-hub .assessment-level-control{grid-template-columns:minmax(0,1fr);gap:5px}
+  .teacher-hub .assessment-student-nav label{min-width:0}
+  .teacher-hub .assessment-level-buttons>button{font-size:16px}
+ }
+}
+
+/* Mobile score review: keep the page contained and the five-column table readable. */
+.score-mobile-hint{display:none}
+@media(max-width:600px){
+ .teacher-hub .sakura-scanner,.teacher-hub .sakura-scanner>.panel{min-width:0;max-width:100%}
+ .teacher-hub .sakura-scanner .score-search-filters{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;align-items:stretch}
+ .teacher-hub .sakura-scanner .score-search-filters label{min-width:0;width:100%;max-width:100%}
+ .teacher-hub .sakura-scanner .score-search-filters input,.teacher-hub .sakura-scanner .score-search-filters select{box-sizing:border-box;min-width:0;width:100%;max-width:100%;font-size:16px;min-height:44px}
+ .teacher-hub .sakura-scanner .score-table-scroll{min-width:0;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
+ .teacher-hub .sakura-scanner .current-score-table{min-width:650px;table-layout:auto}
+ .teacher-hub .sakura-scanner .current-score-table th:nth-child(1){min-width:48px}
+ .teacher-hub .sakura-scanner .current-score-table th:nth-child(2){min-width:156px}
+ .teacher-hub .sakura-scanner .current-score-table th:nth-child(3){min-width:84px}
+ .teacher-hub .sakura-scanner .current-score-table th:nth-child(4){min-width:106px}
+ .teacher-hub .sakura-scanner .current-score-table th:nth-child(5){min-width:145px}
+ .teacher-hub .sakura-scanner .current-score-table .checking-status{white-space:nowrap;overflow-wrap:normal;word-break:normal}
+ .teacher-hub .sakura-scanner .current-score-table caption{white-space:normal}
+ .teacher-hub .sakura-scanner .checking-layout button{min-height:44px;flex:1;white-space:normal}
+ .teacher-hub .sakura-scanner .checking-cards{grid-template-columns:minmax(0,1fr)}
+ .teacher-hub .sakura-scanner .checking-card{flex-direction:row;align-items:center;padding:10px}
+ .teacher-hub .sakura-scanner .checking-card .checking-mark{align-self:center;flex:none}
+ .teacher-hub .sakura-scanner .score-mobile-hint{display:block;font-size:12px;margin:4px 0}
+}
+
+/* Exam lab: touch-friendly controls, Safari dynamic viewport and safe areas. */
+.online-exam-mobile{box-sizing:border-box;width:calc(100% - 24px);max-width:760px;margin:12px auto;padding:20px;background:var(--garden-card,#fff8fb);color:var(--garden-ink,#34483f);overflow:auto;min-height:80vh;min-height:80dvh}
+.online-exam-mobile:fullscreen,.online-exam-mobile:-webkit-full-screen{width:100%;max-width:none;height:100%;margin:0}
+.online-exam-mobile .filters{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+.online-exam-mobile button{min-height:44px;max-width:100%;font-size:16px;white-space:normal}
+.online-exam-mobile fieldset{min-width:0;border:1px solid #e3d1db}
+.online-exam-mobile .exam-touch-option{display:flex;align-items:center;gap:10px;padding:10px;min-height:44px;font-size:16px;line-height:1.45;border-radius:10px;cursor:pointer}
+.online-exam-mobile .exam-touch-option input[type=radio]{width:20px;height:20px;min-height:0;flex:none;accent-color:#963e61}
+.online-exam-mobile .exam-touch-option:has(input:checked){background:var(--sakura-soft,#f8e4ed)}
+@media(max-width:600px){
+ .online-exam-mobile{width:100%;margin:0;padding:16px;padding-left:max(16px,env(safe-area-inset-left));padding-right:max(16px,env(safe-area-inset-right));padding-bottom:calc(20px + env(safe-area-inset-bottom));min-height:100vh;min-height:100dvh;border-radius:0}
+ .online-exam-mobile h1{font-size:24px;line-height:1.25}
+ .online-exam-mobile .filters>*{min-width:0}
+ .online-exam-mobile button.primary{width:100%}
+}
+
+/* Visible, accessible return acknowledgement; native modal when supported. */
+.exam-return-dialog{box-sizing:border-box;width:min(calc(100% - 32px),400px);max-height:calc(100% - 32px);overflow:auto;padding:20px;border:1px solid #e8b9ca;border-radius:20px;background:#fff8fb;color:#34483f;box-shadow:0 12px 40px #42233430}
+.exam-return-dialog::backdrop{background:#38252f66}
+.exam-return-dialog h2{font-size:20px;color:#9b4166;line-height:1.4}
+.exam-return-dialog p{font-size:15px;line-height:1.6}
+.exam-return-dialog button{min-height:48px;width:100%;font-size:16px}
+.exam-return-dialog[open]{position:fixed;inset:0;margin:auto;height:max-content;z-index:100}
