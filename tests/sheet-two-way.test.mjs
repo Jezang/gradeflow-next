@@ -231,3 +231,18 @@ test('synthetic sync records partial failure and lost acknowledgement without bl
  const altered=structuredClone(plan);altered.operations[0].value=5;
  assert.throws(()=>rehearseSyntheticSync(altered,syntheticSync,true));
 });
+
+test('Sheets read-only pilot requires both the preview runtime and preview Firebase build', async () => {
+ const {livePreviewEnabled} = await import('../lib/sheet-live-server.ts');
+ const staging = {VERCEL:'1', VERCEL_ENV:'preview', SHEETS_PILOT_READ_ENABLED:'true'};
+ assert.equal(livePreviewEnabled(staging, 'preview'), true);
+ for (const mode of ['production', 'emulator', 'disabled', undefined]) {
+  assert.equal(livePreviewEnabled(staging, mode), false);
+ }
+ for (const env of [
+  {...staging, VERCEL_ENV:'production'}, {...staging, VERCEL:'0'},
+  {...staging, SHEETS_PILOT_READ_ENABLED:undefined},
+  {...staging, FIREBASE_AUTH_EMULATOR_HOST:'127.0.0.1:9099'},
+  {...staging, FIRESTORE_EMULATOR_HOST:'127.0.0.1:8080'},
+ ]) assert.equal(livePreviewEnabled(env, 'preview'), false);
+});
