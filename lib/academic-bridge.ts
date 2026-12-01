@@ -110,3 +110,42 @@ export function sgsMockEnglishCharacterFill(target:readonly SgsMockCharacterRow[
  });
  return {rows,filled,skipped};
 }
+
+/** Provisional numbered-slot planner. Source scores are raw assignment scores,
+ * not weighted subtotals. Only exact maxima match; no implicit conversion. */
+export type SgsSlot={number:number;max:number};
+export type SgsAssignment={id:string;max:number;scores:Readonly<Record<string,number|null>>};
+export type SgsSlotMapping={slot:number;assignmentId:string};
+export type SgsSlotRow={id:string;values:Readonly<Record<number,string>>};
+export function sgsNumberedSlotPlan(input:{sourceIds:readonly string[];assignments:readonly SgsAssignment[];slots:readonly SgsSlot[];mapping:readonly SgsSlotMapping[];target:readonly SgsSlotRow[]}){
+ const {sourceIds,assignments,slots,mapping,target}=input;
+ const unique=(a:readonly unknown[])=>new Set(a).size===a.length;
+ const validId=(id:string)=>typeof id==='string'&&/^\d{5}$/.test(id);
+ const validMax=(n:number)=>typeof n==='number'&&Number.isFinite(n)&&n>=0&&n<=1000;
+ if(!sourceIds.length||sourceIds.length>500||!sourceIds.every(validId)||!unique(sourceIds)||target.length!==sourceIds.length||!unique(target.map(r=>r.id))||target.some(r=>!validId(r.id)||!sourceIds.includes(r.id)))throw Error('รายชื่อนักเรียนไม่ตรงกันหรือรหัสซ้ำ');
+ if(!slots.length||slots.length>9||!unique(slots.map(s=>s.number))||slots.some(s=>!Number.isInteger(s.number)||s.number<1||s.number>9||!validMax(s.max)))throw Error('ช่องคะแนนปลายทางไม่ถูกต้อง');
+ if(!assignments.length||!unique(assignments.map(a=>a.id))||assignments.some(a=>typeof a.id!=='string'||!a.id.trim()||!validMax(a.max)||a.max===0))throw Error('ข้อมูลคะแนนเต็มของงานไม่ถูกต้อง');
+ if(!mapping.length||!unique(mapping.map(m=>m.slot))||!unique(mapping.map(m=>m.assignmentId)))throw Error('ต้องจับคู่งานกับช่องโดยไม่ซ้ำ');
+ const pairs=mapping.map(m=>{
+  const slot=slots.find(s=>s.number===m.slot),assignment=assignments.find(a=>a.id===m.assignmentId);
+  if(!slot||slot.max===0||!assignment||assignment.max!==slot.max)throw Error('ช่องปิดใช้งานหรือคะแนนเต็มไม่ตรงกัน');
+  return {slot,assignment};
+ });
+ let filled=0,unchanged=0,missing=0;
+ const rows=target.map(row=>{
+  const values={...row.values};
+  for(const {slot,assignment} of pairs){
+   if(!Object.hasOwn(row.values,slot.number)||typeof row.values[slot.number]!=='string')throw Error('ไม่พบช่องคะแนนปลายทาง');
+   if(!Object.hasOwn(assignment.scores,row.id))throw Error('ไม่พบข้อมูลต้นทางสำหรับนักเรียน');
+   const score=assignment.scores[row.id];
+   if(score===null){missing++;continue;}
+   if(typeof score!=='number'||!Number.isFinite(score)||score<0||score>slot.max||!/^\d+(?:\.\d{1,8})?$/.test(String(score)))throw Error('คะแนนไม่ถูกต้องหรือทศนิยมเกินกำหนด');
+   const existing=values[slot.number],expected=String(score);
+   if(existing===expected){unchanged++;continue;}
+   if(existing!=='')throw Error('พบคะแนนเดิมที่แตกต่าง · ยกเลิกแผนทั้งหมด');
+   values[slot.number]=expected;filled++;
+  }
+  return {id:row.id,values};
+ });
+ return {rows,filled,unchanged,missing};
+}
