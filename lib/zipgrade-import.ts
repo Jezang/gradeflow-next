@@ -1,3 +1,4 @@
+import {matchesExamPeriod,type ExamPeriod} from './exam-entry.ts';
 import {previewExam,type ExamRoster} from './exam-import-preview.ts';
 import type {RoundingMode} from './score-rounding.ts';
 export const ZIPGRADE_HEADERS=['QuizName','Class','FirstName','LastName','ZipGradeID','ExternalID','EarnedPoints','PossiblePoints','PercentCorrect','QuizCreated','DataExported','KeyVersion'] as const;
@@ -61,4 +62,24 @@ export function buildZipReview(preview:ZipPreview,selected:readonly string[],roo
   return {id,previous:r.previous,raw:r.raw,proposed:r.proposed,state:r.state};
  });
  return {version:1,kind:'zipgrade-review-only',writeStatus:'not-written',room:normalized,quiz:preview.meta.quiz,rawMax:preview.meta.rawMax,targetMax,entries};
+}
+
+// Bind the review to the actual selected teaching assignment and work, not a guessed CSV title.
+export type ZipExamTarget={courseId:string;workId:string;subject:string;term:string;room:string;title:string;period:ExamPeriod|null;max:number};
+export function validateZipExamTarget(target:ZipExamTarget,room:string,max:number,quiz:string){
+ const safe=(v:unknown)=>typeof v==='string'&&v.trim().length>0&&v.length<=300&&!/[\u0000-\u001f\u007f]/.test(v);
+ if(![target.courseId,target.workId,target.subject,target.term,target.room,target.title,quiz].every(safe)||
+    !normalizeZipRoom(room)||normalizeZipRoom(target.room)!==normalizeZipRoom(room)||target.max!==max||!Number.isFinite(max)||max<=0||max>10000||
+    ![null,'midterm','final'].includes(target.period))throw Error('ขอบเขตงานสอบไม่ถูกต้อง');
+ if(target.period!==null){
+  if(!matchesExamPeriod(target.title,target.period))throw Error('ชื่องานไม่ตรงกับประเภทสอบที่เลือก');
+  const opposite=target.period==='midterm'?'final':'midterm';
+  if(matchesExamPeriod(quiz,opposite))throw Error('ชื่อข้อสอบใน ZipGrade ตรงกับประเภทสอบอีกช่วงหนึ่ง');
+ }
+ return {...target,room:normalizeZipRoom(room)!};
+}
+export function buildScopedZipReview(preview:ZipPreview,selected:readonly string[],target:ZipExamTarget,confirmed:boolean){
+ const scope=validateZipExamTarget(target,target.room,target.max,preview.meta.quiz);
+ const result=buildZipReview(preview,selected,scope.room,scope.max,confirmed);
+ return {...result,target:scope,bonusPolicy:'separate-term-bonus-not-imported' as const};
 }
