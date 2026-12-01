@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {Timestamp} from 'firebase-admin/firestore';
 import {DEMO_IDS,DEMO_QR_SESSION,sessionId} from '../lib/qr-merit-rehearsal.ts';
 import {COSTUME_CATALOG} from '../lib/merit-approval-rehearsal.ts';
+import {HOUSE_CATALOG,ROOM_ITEMS} from '../lib/sakura-life.ts';
 function guard(db,student){
  const m=/^(127\.0\.0\.1|localhost):(\d{1,5})$/.exec(process.env.FIRESTORE_EMULATOR_HOST||'');
  if(!m||Number(m[2])<1||Number(m[2])>65535||process.env.VERCEL==='1'||!/^demo-gf-wallet-[a-f0-9]{8}$/.test(db.projectId)||!DEMO_IDS.includes(student))throw Error('Local synthetic wallet required');
@@ -41,9 +42,10 @@ function validate(student,w,events,requests){
   if(e.kind==='attendance'){
    const operation='attendance:'+sessionId(DEMO_QR_SESSION)+':'+student;
    if(e.operation!==operation||id!==hash(operation)||![2,5].includes(e.delta)||e.item!==null||++attendance>1)throw Error('Invalid attendance');
-  }else if(e.kind==='costume'){
-   const item=COSTUME_CATALOG.find(x=>x.id===e.item&&x.cost>0),operation='costume:'+e.item;
-   if(!item||e.operation!==operation||id!==hash(operation)||e.delta!==-item.cost||owned.includes(e.item))throw Error('Invalid purchase');
+  }else if(['costume','furniture','house','furniture-gift'].includes(e.kind)){
+   const catalog=e.kind==='costume'?COSTUME_CATALOG:e.kind==='house'?HOUSE_CATALOG:ROOM_ITEMS;
+   const item=catalog.find(x=>x.id===e.item&&x.cost>0),operation=e.kind+':'+e.item;
+   if(!item||e.operation!==operation||id!==hash(operation)||e.delta!==(e.kind==='furniture-gift'?0:-item.cost)||owned.includes(e.item))throw Error('Invalid purchase or gift');
    owned.push(e.item);
   }else if(e.kind==='request'||e.kind==='review'){
    if(!key(e.requestId)||id!==e.kind+'-'+e.requestId||!requestMap.has(e.requestId))throw Error('Orphan audit event');
