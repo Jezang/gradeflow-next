@@ -1,3 +1,4 @@
+import {planAcademicRecovery} from '../lib/academic-recovery.ts';
 import {academicRecoveryPreview} from '../lib/academic-backup.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
@@ -42,4 +43,25 @@ test('academic draft backup includes all five collections, preserves null and ze
  const diff=compareBackup(rows,rows.filter(r=>r.path!==bonus&&r.path!==bonus+'/history/H1'));
  assert.deepEqual(academicRecoveryPreview(diff.missing,diff.changed),{missing:[bonus,bonus+'/history/H1'],changed:[]});
  assert.equal(planMasterRecovery(rows,diff.missing).eligible.length,0);
+});
+
+test('safe academic recovery only plans missing revision-one drafts with exact active references',()=>{
+ const base='teachingAssignments/C',stamp={$type:'timestamp',seconds:1796094000,nanoseconds:0};
+ const parents=['profiles/T','rooms/R','subjects/ENG','terms/1'].map(path=>({path,data:{active:true}}));
+ parents.push({path:'students/S',data:{code:'S',active:true,name:'Synthetic'}},{path:base,data:{teacherUid:'T',roomId:'R',subjectId:'ENG',termId:'1',active:true}},{path:base+'/roster/S',data:{studentId:'S',active:true}},{path:base+'/work/W',data:{active:true,title:'Demo',maxScore:10}});
+ const row=(path,identity,values)=>({path:base+'/'+path,data:{...identity,values,revision:1,updatedBy:'T',updatedAt:stamp}});
+ const bonus=row('termBonusDrafts/S',{studentId:'S'},{midCents:0,finalCents:null}),preset=row('assessmentSettings/preset',{courseId:'C'},{characterMask:26,readingMask:26}),work=row('assignmentCategories/W',{workId:'W'},{category:0});
+ const source=[...parents,bonus,preset,work];
+ const plan=planAcademicRecovery(source,[...parents,preset]);
+ assert.deepEqual(plan.eligible.map(r=>r.path),[bonus.path,work.path]);assert.deepEqual(plan.eligible[0].values,{midCents:0,finalCents:null});
+ assert.equal(planAcademicRecovery(source,source).eligible.length,0);
+ const changed=parents.map(r=>r.path==='students/S'?{...r,data:{...r.data,name:'Changed'}}:r);
+ assert.ok(planAcademicRecovery(source,changed).excluded.some(r=>r.path===bonus.path));
+ const inactive=parents.map(r=>r.path===base?{...r,data:{...r.data,active:false}}:r);
+ assert.equal(planAcademicRecovery(source,inactive).eligible.length,0);
+ assert.ok(planAcademicRecovery(source,[...parents,{path:bonus.path+'/history/H',data:{}}]).excluded.some(r=>r.path===bonus.path));
+ const v2={...bonus,data:{...bonus.data,revision:2,auditId:'H'}},history={path:bonus.path+'/history/H',data:{before:{midCents:null,finalCents:null},after:bonus.data.values,revision:2,actor:'T',at:stamp}};
+ assert.equal(planAcademicRecovery([...parents,v2,history],parents).eligible.length,0);
+ assert.throws(()=>planAcademicRecovery([...parents,v2],parents));
+ assert.throws(()=>planAcademicRecovery(source,[...parents,parents[0]]));
 });
