@@ -78,3 +78,35 @@ export function sgsMockFill(target:readonly SgsMockRow[],fields:readonly SgsMock
  });
  return {rows,filled,unchanged};
 }
+
+/** Rehearsal for the pictured multi-page SGS grid. All pages must be collected
+ * before a plan is prepared; this never interacts with an external page. */
+export function sgsMockPaginatedFill(pages:readonly (readonly SgsMockRow[])[],expectedPageCount:number,fields:readonly SgsMockKey[]){
+ if(!Number.isInteger(expectedPageCount)||expectedPageCount<1||pages.length!==expectedPageCount||pages.some(page=>!page.length))throw Error('ตรวจรายชื่อให้ครบทุกหน้าก่อนกรอก');
+ const result=sgsMockFill(pages.flat(),fields);
+ let offset=0;
+ return {...result,pages:pages.map(page=>{const rows=result.rows.slice(offset,offset+page.length);offset+=page.length;return rows})};
+}
+/** Picture-inspired English qualitative rehearsal, ten visible target headings.
+ * Only 2,4,5 are eligible; missing values leave the destination untouched. */
+export type SgsMockCharacterRow={id:string;values:readonly string[]};
+export function sgsMockEnglishCharacterFill(target:readonly SgsMockCharacterRow[],source:readonly {id:string;levels:readonly (number|null)[]}[]){
+ const fields=[2,4,5] as const;
+ const validId=(id:string)=>/^\d{5}$/.test(id);
+ if(!source.length||source.length>500||target.length!==source.length||source.some(r=>!validId(r.id)||r.levels.length!==3||r.levels.some(v=>v!==null&&(!Number.isInteger(v)||v<0||v>3)))||target.some(r=>!validId(r.id)||r.values.length!==10)||new Set(source.map(r=>r.id)).size!==source.length||new Set(target.map(r=>r.id)).size!==target.length)throw Error('รหัสหรือหัวข้อประเมินไม่ถูกต้อง');
+ const byId=new Map(source.map(r=>[r.id,r.levels]));
+ let filled=0,skipped=0;
+ const rows=target.map(row=>{
+  const levels=byId.get(row.id);if(!levels)throw Error('รายชื่อไม่ตรงกัน');
+  const values=[...row.values];
+  for(const [i,n] of fields.entries()){
+   const v=levels[i];if(v===null){skipped++;continue;}
+   const expected=String(v),existing=values[n-1];
+   if(existing===expected){skipped++;continue;}
+   if(existing!=='')throw Error('พบผลประเมินเดิมที่แตกต่าง · ไม่กรอกทับ');
+   values[n-1]=expected;filled++;
+  }
+  return {id:row.id,values};
+ });
+ return {rows,filled,skipped};
+}
