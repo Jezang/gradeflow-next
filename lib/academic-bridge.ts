@@ -170,7 +170,22 @@ export function sgsBaseline(data:ReturnType<typeof academicPreview>,raw:string){
  }
  return prior;
 }
-export function sgsStandardPlan(data:ReturnType<typeof academicPreview>,targetIds:string,stage:SgsStandardStage,selectedIds?:readonly string[],selectedFields?:readonly SgsMockKey[],baseline?:string){
+/** Local score snapshot; raw four fields only, no names or credentials. */
+export function sgsScoreSnapshot(data:ReturnType<typeof academicPreview>){
+ const ids=data.rows.map(r=>String(r.cells[0]));
+ if(!ids.length||ids.length>500||new Set(ids).size!==ids.length||ids.some(id=>!/^\d{5}$/.test(id)))throw Error('รายชื่อไม่ถูกต้อง');
+ const fields=SGS_MOCK_KEYS.map(k=>SGS_COPY_FIELDS.find(f=>f.key===k)!);
+ return data.rows.map(r=>{
+  if(r.cells[14]==='ตรวจข้อมูล')throw Error('มีข้อมูลคะแนนผิดปกติ');
+  return [String(r.cells[0]),...fields.map(f=>{
+   const v=r.cells[f.index];if(v===null)return '';
+   if(typeof v!=='number'||!Number.isFinite(v)||v<0||v>f.max||!/^\d+(?:\.\d{1,8})?$/.test(String(v)))throw Error('คะแนนไม่ถูกต้องหรือทศนิยมเกินกำหนด');
+   return String(v);
+  })].join('\t');
+ }).join('\n');
+}
+export type SgsChangeFilter='changed'|'unchanged';
+export function sgsStandardPlan(data:ReturnType<typeof academicPreview>,targetIds:string,stage:SgsStandardStage,selectedIds?:readonly string[],selectedFields?:readonly SgsMockKey[],baseline?:string,changeFilter:SgsChangeFilter='changed'){
  if(!SGS_STANDARD_STAGES.includes(stage))throw Error('เลือกช่วงคะแนนให้ถูกต้อง');
  // Even selected mode requires verification of the complete destination roster.
  if(typeof targetIds!=='string'||targetIds.length>5000)throw Error('รายการรหัสไม่ถูกต้อง');
@@ -182,14 +197,17 @@ export function sgsStandardPlan(data:ReturnType<typeof academicPreview>,targetId
  const keys=selectedFields===undefined?eligible:eligible.filter(k=>selectedFields.includes(k));
  let chosen=selectedIds===undefined?ids:ids.filter(id=>selectedIds.includes(id));
  const fields=keys.map(k=>SGS_COPY_FIELDS.find(f=>f.key===k)!);
- if(baseline!==undefined){
-  const prior=sgsBaseline(data,baseline);
-  const byId=new Map(data.rows.map(r=>[String(r.cells[0]),r]));
-  chosen=chosen.filter(id=>fields.some(f=>{const current=byId.get(id)!.cells[f.index];return current!==prior.get(id)![SGS_MOCK_KEYS.indexOf(f.key as SgsMockKey)]}));
- }
- if(!chosen.length)return {fields,rows:[] as {id:string;name:string;values:string[]}[],keyed:''};
+ if(changeFilter!=='changed'&&changeFilter!=='unchanged')throw Error('ตัวกรองไม่ถูกต้อง');
+ if(changeFilter==='unchanged'&&baseline===undefined)throw Error('ต้องมีข้อมูลคะแนนเดิมก่อนใช้ตัวกรอง');
+ const prior=baseline===undefined?null:sgsBaseline(data,baseline);
+ const byId=new Map(data.rows.map(r=>[String(r.cells[0]),r]));
+ const differs=(id:string,key:SgsMockKey)=>{const f=SGS_COPY_FIELDS.find(f=>f.key===key)!;return byId.get(id)!.cells[f.index]!==prior!.get(id)![SGS_MOCK_KEYS.indexOf(key)]};
+ const changedCount=prior?chosen.filter(id=>keys.some(key=>differs(id,key))).length:null;
+ const unchangedCount=changedCount===null?null:chosen.length-changedCount;
+ if(prior)chosen=chosen.filter(id=>keys.some(key=>differs(id,key))===(changeFilter==='changed'));
+ if(!chosen.length)return {fields,rows:[] as {id:string;name:string;values:string[];changed:boolean[]|null;previous:(number|null)[]|null}[],keyed:'',changedCount,unchangedCount};
  const chosenSet=new Set(chosen),subset={...data,rows:data.rows.filter(r=>chosenSet.has(String(r.cells[0])))};
  const plans=keys.map(key=>sgsClipboardPlan(subset,chosen.join('\n'),key,true));
- const rows=plans[0].rows.map((row,i)=>({id:row.id,name:row.name,values:plans.map(plan=>plan.rows[i].value)}));
- return {fields,rows,keyed:rows.map(row=>[row.id,...row.values].join('\t')).join('\n')};
+ const rows=plans[0].rows.map((row,i)=>({id:row.id,name:row.name,values:plans.map(plan=>plan.rows[i].value),changed:prior?keys.map(key=>differs(row.id,key)):null,previous:prior?keys.map(key=>prior.get(row.id)![SGS_MOCK_KEYS.indexOf(key)]):null}));
+ return {fields,rows,keyed:rows.map(row=>[row.id,...row.values].join('\t')).join('\n'),changedCount,unchangedCount};
 }
