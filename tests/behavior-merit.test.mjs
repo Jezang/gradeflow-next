@@ -1,0 +1,6 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {simulateMerit,DEFAULT_POLICY} from '../lib/behavior-merit.ts';
+const e=(id,reason='participation',day='2026-12-01')=>({id,reason,day});
+test('daily and course caps, no coin conversion, no duplicate event',()=>{const events=Array.from({length:6},(_,i)=>e(String(i),'extra'));const r=simulateMerit(DEFAULT_POLICY,events,0);assert.equal(r.merit,40);assert.equal(r.behaviorPoints,3);assert.equal(r.maxExchange,0);assert.throws(()=>simulateMerit(DEFAULT_POLICY,[e('x'),e('x')],0));assert.throws(()=>simulateMerit(DEFAULT_POLICY,[e('x','coin')],0))});
+test('redemption stays within remaining category and term caps',()=>{const p={...DEFAULT_POLICY,termBehaviorQuarterCap:0,meritPerPoint:10,exchangePointCap:2,categoryAvailableQuarter:4};const r=simulateMerit(p,[e('a','extra')],1);assert.equal(r.maxExchange,1);assert.equal(r.cost,10);assert.equal(r.proposedTotal,1);assert.equal(simulateMerit(p,[e('a','extra')],2).eligible,false)});
+test('invalid policy and dates rejected; alternative learning reason available',()=>{assert.throws(()=>simulateMerit({...DEFAULT_POLICY,meritPerPoint:0},[],0));assert.throws(()=>simulateMerit(DEFAULT_POLICY,[e('a','help','2026-02-31')],0));assert.equal(simulateMerit(DEFAULT_POLICY,[e('a','alternative')],0).merit,10)});
