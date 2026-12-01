@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {academicPreview,ACADEMIC_HEADERS,sgsClipboardPlan,sgsMockRows,sgsMockFill,SGS_MOCK_KEYS,sgsMockPaginatedFill,sgsMockEnglishCharacterFill} from '../lib/academic-bridge.ts';
+import test from 'node:test';import assert from 'node:assert/strict';import {academicPreview,ACADEMIC_HEADERS,sgsClipboardPlan,sgsMockRows,sgsMockFill,SGS_MOCK_KEYS,sgsMockPaginatedFill,sgsMockEnglishCharacterFill,sgsNumberedSlotPlan} from '../lib/academic-bridge.ts';
 const scores=[{weight:30,earned:28,possible:30,complete:true},{weight:20,earned:18,possible:20,complete:true},{weight:30,earned:20,possible:30,complete:true},{weight:20,earned:13.5,possible:20,complete:true}];
 const base={scope:{course:'demo',term:'2/2569',subject:'TEST',room:'demo'},rows:[{id:'00001',name:'Synthetic',scores,percent:79.5}],bonusEnabled:true,bonuses:{'00001':{mid:'5',final:'1'}},policy:{mode:'nearest',decimals:0,threshold:.5},criteria:'80,75,70,65,60,55,50'};
 test('standard four parts stay separate from actual applied bonus and final rounding',()=>{const p=academicPreview(base);assert.equal(p.ready,1);assert.deepEqual(p.rows[0].cells,['00001','Synthetic',28,18,4,50,20,13.5,1,34.5,79.5,84.5,85,'4','พร้อมตรวจทาน']);assert.deepEqual(p.table[4],ACADEMIC_HEADERS)});
@@ -61,4 +61,23 @@ test('SGS English character rehearsal touches only 2,4,5 and preserves null, zer
  assert.throws(()=>sgsMockEnglishCharacterFill(target,[source[0],{id:'00003',levels:[1,2,3]}]));
  assert.throws(()=>sgsMockEnglishCharacterFill(target,[source[0],{id:'00002',levels:[4,2,3]}]));
  assert.throws(()=>sgsMockEnglishCharacterFill(result.rows,[source[0],{id:'00002',levels:[1,2,1]}]));
+});
+
+const slotFixture=()=>({sourceIds:['00001','00002'],assignments:[{id:'work-a',max:10,scores:{'00001':8,'00002':0}},{id:'work-b',max:10,scores:{'00001':null,'00002':6}}],slots:[{number:1,max:10},{number:2,max:10},{number:3,max:0}],mapping:[{slot:2,assignmentId:'work-a'},{slot:1,assignmentId:'work-b'}],target:[{id:'00002',values:{1:'',2:'',3:'preserve'}},{id:'00001',values:{1:'7',2:'',3:''}}]});
+test('SGS numbered assignment slots match explicit mappings, preserve blanks, zero and unrelated columns',()=>{
+ const f=slotFixture(),before=JSON.stringify(f),p=sgsNumberedSlotPlan(f);
+ assert.equal(p.filled,3);assert.equal(p.missing,1);assert.deepEqual(p.rows,[{id:'00002',values:{1:'6',2:'0',3:'preserve'}},{id:'00001',values:{1:'7',2:'8',3:''}}]);
+ assert.equal(JSON.stringify(f),before);
+ assert.equal(sgsNumberedSlotPlan({...f,target:p.rows}).unchanged,3);
+});
+test('SGS numbered slots reject disabled fields, mismatched maxima, duplicates, missing source data and conflicts',()=>{
+ const f=slotFixture();
+ for(const mapping of [[{slot:3,assignmentId:'work-a'}],[{slot:1,assignmentId:'unknown'}],[{slot:1,assignmentId:'work-a'},{slot:2,assignmentId:'work-a'}],[{slot:1,assignmentId:'work-a'},{slot:1,assignmentId:'work-b'}]])assert.throws(()=>sgsNumberedSlotPlan({...f,mapping}));
+ assert.throws(()=>sgsNumberedSlotPlan({...f,slots:[{number:1,max:5},{number:2,max:10}]}));
+ assert.throws(()=>sgsNumberedSlotPlan({...f,target:[f.target[0],f.target[0]]}));
+ for(const score of [11,-1,NaN,1.123456789])assert.throws(()=>sgsNumberedSlotPlan({...f,assignments:[{...f.assignments[0],scores:{'00001':score,'00002':0}},f.assignments[1]]}));
+ assert.throws(()=>sgsNumberedSlotPlan({...f,assignments:[{...f.assignments[0],scores:{'00001':8}},f.assignments[1]]}));
+ assert.throws(()=>sgsNumberedSlotPlan({...f,target:[{...f.target[0],values:{1:'',2:'9',3:''}},f.target[1]]}));
+ assert.throws(()=>sgsNumberedSlotPlan({...f,target:[{...f.target[0],values:{1:''}},f.target[1]]}));
+ assert.deepEqual(f.target[0].values,{1:'',2:'',3:'preserve'});
 });
