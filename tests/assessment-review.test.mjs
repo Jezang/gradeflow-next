@@ -91,3 +91,37 @@ test('assessment draft identity survives score changes and roster reordering but
  assert.deepEqual(result.slice(0,changed.rows[1].cells.length),changed.rows[1].cells);
  assert.equal(result.slice(-17)[1],0);assert.equal(result.slice(-17)[11],3);
 });
+
+test('SGS rehearsal stays offline and rejects non-demo scope and cross-mode input', async () => {
+ const {readFile} = await import('node:fs/promises');
+ const extension = new URL('../extensions/sgs-rehearsal/', import.meta.url);
+ const manifest = JSON.parse(await readFile(new URL('manifest.json', extension), 'utf8'));
+ for (const field of ['permissions', 'host_permissions', 'optional_permissions', 'optional_host_permissions']) {
+  assert.deepEqual(manifest[field] ?? [], []);
+ }
+ for (const field of ['content_scripts', 'background', 'externally_connectable']) {
+  assert.equal(Object.hasOwn(manifest, field), false);
+ }
+ assert.match(manifest.content_security_policy.extension_pages, /(?:^|;)\s*connect-src 'none'(?:;|$)/);
+ const {demoPacket, assessmentPacket, parsePacket} = await import(new URL('core.mjs', extension));
+ const packet = demoPacket();
+ assert.throws(() => parsePacket(JSON.stringify({...packet, scope:{...packet.scope, room:'ACTUAL'}})));
+ assert.throws(() => parsePacket(JSON.stringify(assessmentPacket()), 'score'));
+});
+
+test('SGS rehearsal preserves zero, skips repeats and leaves every row unchanged on conflict', async () => {
+ const {demoPacket, mockRows, rehearse} = await import('../extensions/sgs-rehearsal/core.mjs');
+ const raw = JSON.stringify(demoPacket());
+ const rows = mockRows();
+ const selection = ['00003-beforeMid', '00002-midExam'];
+ const first = rehearse(raw, rows, selection);
+ assert.equal(first.rows.find(row => row.id === '00002').values.midExam, 0);
+ assert.equal(rows.find(row => row.id === '00002').values.midExam, null);
+ const repeat = rehearse(raw, first.rows, selection);
+ assert.equal(repeat.filled, 0);
+ assert.equal(repeat.already, 2);
+ rows.find(row => row.id === '00002').values.midExam = 4;
+ const before = structuredClone(rows);
+ assert.throws(() => rehearse(raw, rows, selection));
+ assert.deepEqual(rows, before);
+});

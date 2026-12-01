@@ -8,5 +8,8 @@
     "default_popup": "popup.html"
   },
   "permissions": [],
-  "host_permissions": []
+  "host_permissions": [],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'none'"
+  }
 }

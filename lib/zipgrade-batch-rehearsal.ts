@@ -27,12 +27,34 @@ export function planSyntheticZipBatch(preview:Preview,selected:readonly string[]
  });
  return {kind:'synthetic-zipgrade-plan',scope:key,entries};
 }
-export function rehearseZipBatch(plan:SyntheticExamPlan,latest:SyntheticExamSnapshot,confirmed:boolean,options:{failAt?:number;unknownAt?:number;previousReceipts?:readonly SyntheticExamReceipt[]}={}){
- const snapshot=structuredClone(latest),{key,rows}=inspect(snapshot);
- if(!confirmed||plan.kind!=='synthetic-zipgrade-plan'||plan.scope!==key||!plan.entries.length||plan.entries.length>50||new Set(plan.entries.map(e=>e.id)).size!==plan.entries.length)throw Error('Invalid batch confirmation or scope');
+function validateBatchPlan(plan: SyntheticExamPlan, latest: SyntheticExamSnapshot) {
+ const {key, rows} = inspect(latest);
+ if(plan.kind!=='synthetic-zipgrade-plan'||plan.scope!==key||!plan.entries.length||plan.entries.length>50||new Set(plan.entries.map(e=>e.id)).size!==plan.entries.length)throw Error('Invalid batch confirmation or scope');
  for(const e of plan.entries){
-  if(!rows.has(e.id)||!Number.isFinite(e.score)||e.score<0||e.score>snapshot.target.max||!validPrevious(e.previous,snapshot.target.max)||e.previous?.score===e.score||e.operationId!==opId(key,e.id,e.score,e.previous))throw Error('Invalid batch entry');
+  if(!rows.has(e.id)||!Number.isFinite(e.score)||e.score<0||e.score>latest.target.max||!validPrevious(e.previous,latest.target.max)||e.previous?.score===e.score||e.operationId!==opId(key,e.id,e.score,e.previous))throw Error('Invalid batch entry');
  }
+ return rows;
+}
+
+function expectedScore(entry: SyntheticExamPlan['entries'][number]): NonNullable<ExamPrevious> {
+ return {score:entry.score, submitted:true, auditId:'synthetic:'+entry.operationId,
+  updatedAt:(entry.previous?.updatedAt??0)+1};
+}
+
+export function reconcileSyntheticZipBatch(plan: SyntheticExamPlan, latest: SyntheticExamSnapshot) {
+ const rows = validateBatchPlan(plan, latest);
+ return plan.entries.map(entry => {
+  const row = rows.get(entry.id)!;
+  const state = !row.active ? 'changed'
+   : sameExamPrevious(row.previous, expectedScore(entry)) ? 'verified'
+   : sameExamPrevious(row.previous, entry.previous) ? 'unchanged' : 'changed';
+  return {id:entry.id, operationId:entry.operationId, state};
+ });
+}
+
+export function rehearseZipBatch(plan:SyntheticExamPlan,latest:SyntheticExamSnapshot,confirmed:boolean,options:{failAt?:number;unknownAt?:number;previousReceipts?:readonly SyntheticExamReceipt[]}={}){
+ if(!confirmed)throw Error('Invalid batch confirmation');
+ const snapshot=structuredClone(latest),rows=validateBatchPlan(plan,snapshot);
  const prior=new Map((options.previousReceipts??[]).map(r=>[r.operationId,r])),receipts:SyntheticExamReceipt[]=[];
  let stopped=false;
  for(let i=0;i<plan.entries.length;i++){
@@ -43,7 +65,7 @@ export function rehearseZipBatch(plan:SyntheticExamPlan,latest:SyntheticExamSnap
   if(earlier?.state==='saved'||earlier?.state==='unknown'){record('blocked','reconcile previous attempt');stopped=true;continue}
   if(!r.active||!sameExamPrevious(r.previous,e.previous)){record('blocked','score, revision or enrollment changed');stopped=true;continue}
   if(options.failAt===i){record('blocked','synthetic failure before write');stopped=true;continue}
-  r.previous={score:e.score,submitted:true,auditId:'synthetic:'+e.operationId,updatedAt:(e.previous?.updatedAt??0)+1};
+  r.previous=expectedScore(e);
   if(options.unknownAt===i){record('unknown','synthetic lost acknowledgement');stopped=true;continue}
   record('saved');
  }

@@ -1,6 +1,11 @@
 import {JWT} from 'google-auth-library';
 import {parsePilotSheet,type Pilot} from './sheet-live-preview.ts';
-export function livePreviewEnabled(env:NodeJS.ProcessEnv){return env.VERCEL==='1'&&env.VERCEL_ENV==='preview'&&env.SHEETS_PILOT_READ_ENABLED==='true'}
+export function livePreviewEnabled(env: NodeJS.ProcessEnv, firebaseMode: string | undefined) {
+ return env.VERCEL === '1' && env.VERCEL_ENV === 'preview' &&
+  firebaseMode === 'preview' &&
+  env.SHEETS_PILOT_READ_ENABLED === 'true' &&
+  !env.FIREBASE_AUTH_EMULATOR_HOST && !env.FIRESTORE_EMULATOR_HOST;
+}
 export async function readPilotSpreadsheet(p:Pilot,raw:string|undefined){
  const credentials=JSON.parse(raw??'');
  if(credentials?.type!=='service_account'||typeof credentials.client_email!=='string'||!/^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+\.iam\.gserviceaccount\.com$/.test(credentials.client_email)||typeof credentials.private_key!=='string'||!credentials.private_key.startsWith('-----BEGIN PRIVATE KEY-----'))throw Error('Invalid Sheets pilot credentials');

@@ -94,3 +94,23 @@ test('mobile five-column score table keeps status and actions readable without p
   expect(geometry.input).toBeLessThanOrEqual(width);
  }
 });
+
+test('mobile exam manager adds a bank question and previews a shuffled form', async ({page}) => {
+ await page.goto('/local/mobile-rehearsal');
+ await expect(page.locator('[data-mobile-ready="true"]')).toBeVisible();
+ await page.getByRole('button',{name:'จัดข้อสอบทดลอง'}).click();
+ await page.getByText('คลังคำถามตัวอย่าง',{exact:true}).click();
+ const add=page.getByRole('button',{name:'เพิ่มจากคลัง What is the past tense of go?'});
+ await add.click();
+ await expect(add).toBeDisabled();
+ await expect(page.getByRole('heading',{name:'ข้อสอบฉบับร่าง · 2 ข้อ'})).toBeVisible();
+ await page.getByLabel('เปิดสอบ (เวลาไทย)',{exact:true}).fill('2026-12-10T09:00');
+ await page.getByLabel('ปิดสอบ (เวลาไทย)',{exact:true}).fill('2026-12-10T10:00');
+ await page.getByRole('button',{name:'ตรวจสอบฉบับร่าง'}).click();
+ await page.getByRole('button',{name:'ทดลองสุ่มข้อสอบ'}).click();
+ const preview=page.getByRole('region',{name:'ตัวอย่างข้อสอบที่สุ่ม'});
+ await expect(preview.getByText(/What is the past tense of go\?/)).toBeVisible();
+ await expect(preview.getByRole('group')).toHaveCount(2);
+ await expect(preview.getByLabel('เฉลย')).toHaveCount(0);
+ await noPageOverflow(page);
+});

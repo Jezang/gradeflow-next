@@ -1,11 +1,12 @@
 import {staffGradeAdminServices} from '../../../../lib/student-admin-sdk';
 import {livePreviewEnabled,readPilotSpreadsheet} from '../../../../lib/sheet-live-server';
+import {firebaseMode} from '../../../../lib/firebase-target';
 import {pilotBinding} from '../../../../lib/sheet-live-preview';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 const json=(body:object,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});
 export async function POST(request:Request){
- if(!livePreviewEnabled(process.env))return json({error:'Pilot disabled'},503);
+ if(!livePreviewEnabled(process.env,firebaseMode))return json({error:'Pilot disabled'},503);
  const token=request.headers.get('authorization')?.match(/^Bearer ([^\s]+)$/i)?.[1];if(!token)return json({error:'Forbidden'},403);
  const reader=request.body?.getReader();if(!reader)return json({error:'Invalid'},400);
  let raw='',bytes=0,body;const decoder=new TextDecoder('utf-8',{fatal:true});
