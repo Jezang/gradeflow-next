@@ -2,7 +2,7 @@
 import {useRef,useState} from 'react';
 import {firebaseServices} from '../../lib/firebase';
 import type {LiveSheet} from '../../lib/sheet-live-preview';
-import {buildReviewDraft,restoreReviewDraft,reviewDraftMaxBytes,buildSyncMemory,readSyncMemory,decideTwoWay,suggestColumnMappings,type ReviewRow,type SyncMemory} from '../../lib/sheet-two-way';
+import {buildReviewDraft,restoreReviewDraft,reviewDraftMaxBytes,buildSyncMemory,readSyncMemory,buildReviewHistory,decideTwoWay,suggestColumnMappings,type ReviewRow,type SyncMemory,type ReviewHistory} from '../../lib/sheet-two-way';
 import type {Workbook,Worksheet} from 'exceljs';
 import type {advisorPreview} from '../../lib/advisor-preview';
 import {planSheetGradeSync,reviewSheetMatches,sheetScoreColumns,type SyncDirection,type SheetGrade,type SheetColumn} from '../../lib/sheet-grade-sync';
@@ -39,6 +39,7 @@ export default function SheetSyncPreview({report,courseId}:{report:Report;course
  const [reviewFilter,setReviewFilter]=useState<'all'|'changes'|'conflict'|'blocked'|'same'>('all');
  const [conflictChoices,setConflictChoices]=useState<Record<string,'web'|'sheet'>>({});
  const lock=useRef(false);
+ const historyRef=useRef<ReviewHistory[]>([]);
  const [memory,setMemory]=useState<{scope:string;values:SyncMemory}|null>(null);
  const draftContextRef=useRef<null|((override?:{scope:string;values:SyncMemory}|null)=>{scope:string;rows:ReviewRow[];max:number})>(null);
  function reset(){setPlan(null);setTwoWay(null);setMemory(null);setConfirmed(false);setManual({})}
@@ -159,6 +160,28 @@ export default function SheetSyncPreview({report,courseId}:{report:Report;course
   try{const current=currentDraftContext(null);setMemory(null);setTwoWay(current.rows);setConflictChoices({});setReviewFilter('all');setStatus('ยกเลิกความจำคะแนนแล้ว · ใช้การเปรียบเทียบรอบแรก')}
   catch(e){setStatus(e instanceof Error?e.message:'ยกเลิกความจำคะแนนไม่ได้')}
  }
+ function exportReviewHistory(){
+  try{
+   const current=currentDraftContext();
+   const recordedAt=new Date().toISOString();
+   const values=memory?.values;
+   const displayed=buildReviewHistory(current.scope,current.max,twoWay??[],conflictChoices,values,recordedAt);
+   const latest=buildReviewHistory(current.scope,current.max,current.rows,conflictChoices,values,recordedAt);
+   if(JSON.stringify(displayed.entries)!==JSON.stringify(latest.entries))throw Error('ข้อมูลที่แสดงเปลี่ยนแล้ว กรุณาเปรียบเทียบใหม่ก่อนบันทึกประวัติ');
+   if(!window.confirm('บันทึกประวัติการตรวจคะแนนรอบนี้เป็นไฟล์ส่วนตัว? รายการทั้งหมดเป็นข้อเสนอ ยังไม่ได้เขียนคะแนน'))return;
+   // Keep only the current scope, at most ten snapshots and a bounded file size.
+   const entries=[...historyRef.current.filter(item=>item.scope===current.scope).slice(-9),latest];
+   let raw=JSON.stringify({version:1,kind:'gradeflow-sync-review-journal',writeStatus:'not-written',records:entries});
+   while(entries.length>1&&new TextEncoder().encode(raw).length>reviewDraftMaxBytes){
+    entries.shift();raw=JSON.stringify({version:1,kind:'gradeflow-sync-review-journal',writeStatus:'not-written',records:entries});
+   }
+   if(new TextEncoder().encode(raw).length>reviewDraftMaxBytes)throw Error('ประวัติเกินขนาดกำหนด');
+   const url=URL.createObjectURL(new Blob([raw],{type:'application/json'}));
+   const a=document.createElement('a');a.href=url;a.download='gradeflow-sync-history-'+recordedAt.replace(/[:.]/g,'-')+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+   historyRef.current=entries;
+   setStatus('สร้างไฟล์ประวัติการตรวจ '+entries.length+' รอบ · ไม่ได้เขียนคะแนน');
+  }catch(e){setStatus(e instanceof Error?e.message:'บันทึกประวัติไม่ได้')}
+ }
  const visibleTwoWay=twoWay?.filter(row=>reviewFilter==='all'||(reviewFilter==='changes'&&['toWeb','toSheet'].includes(row.state))||(reviewFilter==='blocked'&&['invalid','protected','clearReview'].includes(row.state))||row.state===reviewFilter)??[];
  const conflicts=twoWay?.filter(row=>row.state==='conflict')??[];
  const resolved=conflicts.filter(row=>conflictChoices[row.studentId]!==undefined).length;
@@ -190,6 +213,8 @@ export default function SheetSyncPreview({report,courseId}:{report:Report;course
  <div className="filters"><button type="button" disabled={busy} onClick={saveMemory}>บันทึกความจำคะแนนที่ตรงกัน</button><label>เปิดไฟล์ความจำคะแนน<input type="file" accept=".json,application/json" disabled={busy} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void loadMemory(file)}}/></label>{memory&&<button type="button" onClick={clearMemory}>ยกเลิกความจำคะแนน</button>}</div>
  <small>{memory?'ใช้ความจำคะแนน '+memory.values.size+' คน · รายการที่ไม่มีความจำใช้การเปรียบเทียบรอบแรก':'ยังไม่มีความจำคะแนน · เก็บเฉพาะคะแนนตัวเลขที่ตรงกันและครูยืนยัน ไม่รวมช่องว่างหรือคะแนนขัดแย้ง'} · ใช้ไฟล์ชื่อเดิมและแท็บเดิม · เมื่อเปรียบเทียบใหม่ให้เปิดไฟล์ความจำอีกครั้ง · ไม่ใช่หลักฐานว่าซิงก์สำเร็จ</small>
  <div className="filters"><button type="button" disabled={busy||resolved===0} onClick={saveDraft}>ดาวน์โหลดฉบับร่าง</button><label>เปิดฉบับร่างเดิม<input type="file" accept=".json,application/json" disabled={busy} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void loadDraft(file)}}/></label></div>
+ <div className="filters"><button type="button" disabled={busy} onClick={exportReviewHistory}>บันทึกและดาวน์โหลดประวัติการตรวจ</button></div>
+ <small>ประวัติบันทึกวันเวลาจากอุปกรณ์ คะแนนที่ตรวจพบ คะแนนร่วมเดิม และข้อเสนอเปลี่ยนคะแนน · สูงสุด 10 รอบในหน้าที่เปิดอยู่และขอบเขตเดียวกัน (หรือน้อยกว่าตามขนาดไฟล์) · ไม่ใช่หลักฐานการเขียนคะแนน · ไม่เก็บ Cloud หรืออัตโนมัติ</small>
  <small>ไฟล์ฉบับร่างมีข้อมูลนักเรียนและคะแนน โปรดเก็บในพื้นที่ส่วนตัว · โหลดไฟล์คะแนนล่าสุด จับคู่รายชื่อ และเปรียบเทียบก่อนเปิดฉบับร่าง · ระบบตรวจบัญชี รายวิชา งาน รายชื่อ แถว และคะแนนที่เลือกก่อนกู้คืน · คะแนน 0 ไม่ใช่ช่องว่าง · ไฟล์ความจำและฉบับร่างไม่ใช่สิทธิ์เขียนคะแนนจริง</small></>}
 
  {plan&&<><p>เสนอเปลี่ยน {plan.filter(x=>x.state==='reviewImport'||x.state==='reviewExport').length} · คะแนนต่าง {plan.filter(x=>x.state==='conflict').length} · ไม่ถูกต้อง {plan.filter(x=>x.state==='invalid').length} · ตรงกัน {plan.filter(x=>x.state==='same').length}</p><div className="score-table-scroll"><table><thead><tr><th>รหัส</th><th>แถว</th><th>เว็บ</th><th>ชีต</th><th>ผลตรวจ</th></tr></thead><tbody>{plan.map(x=><tr key={x.studentId}><td>{x.studentId}</td><td>{x.row}</td><td>{x.webScore??'—'}</td><td>{typeof x.sheetScore==='number'||typeof x.sheetScore==='string'?String(x.sheetScore)||'—':'—'}</td><td>{stateLabel[x.state]}</td></tr>)}</tbody></table></div><small>ตัวอย่างเท่านั้น ไม่สามารถยืนยันเขียนคะแนนได้ในรุ่นนี้ · ใช้ไฟล์ล่าสุดและโหลดรายงานเว็บใหม่ก่อนเปรียบเทียบ</small></>}
