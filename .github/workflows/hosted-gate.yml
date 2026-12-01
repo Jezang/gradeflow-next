@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [valid-preview, missing-config, production-mode, write-pilot]
+        scenario: [valid-preview, missing-config, production-mode, write-pilot, student-portal]
     env:
       GF_HOSTED_GATE_SCENARIO: ${{ matrix.scenario }}
     steps:
