@@ -7,6 +7,7 @@ on:
       - 'tests/academic-browser.spec.mjs'
       - 'firestore.rules'
       - 'firebase.json'
+      - 'firebase.academic.json'
       - 'next.config.mjs'
       - 'package*.json'
       - 'playwright.academic.config.mjs'
@@ -32,4 +33,4 @@ jobs:
       - run: npm install --no-save --package-lock=false --no-audit --no-fund @playwright/test@1.56.1
       - run: npx playwright install --with-deps chromium
       - name: Local synthetic browser persistence
-        run: npx --yes firebase-tools@14 emulators:exec --only auth,firestore --project demo-gradeflow "npx playwright test --config=playwright.academic.config.mjs"
+        run: npx --yes firebase-tools@14 emulators:exec --config firebase.academic.json --only auth,firestore --project demo-gradeflow "npx playwright test --config=playwright.academic.config.mjs"
