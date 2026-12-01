@@ -52,3 +52,23 @@ test('teacher exam draft rejects reversed windows, excessive duration, bad keys 
   assert.ok(validateExamDraft(draft).length>0);assert.throws(()=>reviewExamDraft(draft));
  }
 });
+
+import {buildSyntheticExamForm,gradeSyntheticForm} from '../lib/exam-randomizer.ts';
+test('randomized forms retain correct option mapping without leaking answer keys',()=>{
+ const d={...teacherDraft,questions:[...teacherDraft.questions,{id:'q2',prompt:'Second question',options:['One','Two','Three','Four'],correct:2,points:3}]};
+ for(const seed of [1,2,10,123456,4294967295]){
+  const {form,key}=buildSyntheticExamForm(d,seed,60000);
+  assert.deepEqual(buildSyntheticExamForm(d,seed,60000),{form,key});
+  assert.ok(!JSON.stringify(form).includes('correct'));
+  for(const q of form.questions){const original=d.questions.find(v=>v.prompt===q.prompt),k=key.answers.find(v=>v.id===q.id);assert.equal(q.options.find(v=>v.id===k.correctOptionId).text,original.options[original.correct]);}
+  assert.equal(gradeSyntheticForm(key,key.answers.map(q=>({id:q.id,optionId:q.correctOptionId}))).scaled,20);
+  assert.equal(gradeSyntheticForm(key,[]).scaled,0);
+  assert.throws(()=>gradeSyntheticForm(key,[{id:'q-1',optionId:'bad'}]));
+  assert.throws(()=>gradeSyntheticForm(key,[{id:'q-1',optionId:'o-1'},{id:'q-1',optionId:'o-1'}]));
+ }
+ assert.throws(()=>buildSyntheticExamForm(d,0,60000));assert.throws(()=>buildSyntheticExamForm(d,1,d.closesAt));
+ assert.equal(buildSyntheticExamForm(d,1,d.closesAt-1000).form.deadline,d.closesAt);
+ const fixed=buildSyntheticExamForm({...d,shuffleQuestions:false,shuffleOptions:false},1,60000).form;
+ assert.deepEqual(fixed.questions.map(q=>q.prompt),d.questions.map(q=>q.prompt));
+ assert.deepEqual(fixed.questions[1].options.map(o=>o.text),d.questions[1].options);
+});
