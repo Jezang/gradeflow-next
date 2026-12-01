@@ -17,3 +17,14 @@ export function bonusWritePlan(existing:{revision:number;values:StoredBonus}|nul
  if(values.midCents===before.midCents&&values.finalCents===before.finalCents)return {kind:'unchanged' as const,revision:expectedRevision,values,before};
  return {kind:existing?'update' as const:'create' as const,revision:expectedRevision+1,values,before};
 }
+
+/** Preflight the entire selected batch before any transaction starts. */
+export function prepareBonusSaveBatch(ids:readonly string[],drafts:Readonly<Record<string,BonusDraft>>,revisions:Readonly<Record<string,number>>){
+ if(!ids.length||ids.length>50||new Set(ids).size!==ids.length)throw Error('เลือกชุดบันทึก 1–50 คน');
+ return ids.map(id=>{
+  if(!Object.hasOwn(revisions,id)||!Number.isSafeInteger(revisions[id])||revisions[id]<0)throw Error('รายชื่อเปลี่ยน กรุณาโหลดคะแนนเสริมใหม่');
+  const draft=Object.hasOwn(drafts,id)?drafts[id]:blankBonus();
+  bonusToStored(draft);
+  return {id,revision:revisions[id],draft:{...draft}};
+ });
+}
