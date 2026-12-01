@@ -9,7 +9,7 @@ function seeded(seed:number){
 function shuffle<T>(items:readonly T[],random:()=>number){const out=[...items];for(let i=out.length-1;i>0;i--){const j=Math.floor(random()*(i+1));[out[i],out[j]]=[out[j],out[i]]}return out}
 export type StudentExamQuestion={id:string;prompt:string;options:{id:string;text:string}[];points:number};
 export type SyntheticExamForm={kind:'synthetic-student-form';title:string;targetMax:number;deadline:number;questions:StudentExamQuestion[]};
-export type SyntheticExamKey={kind:'synthetic-private-key';answers:{id:string;correctOptionId:string;points:number;options:string[]}[];targetMax:number};
+export type SyntheticExamKey={kind:'synthetic-private-key';answers:{id:string;sourceQuestionId:string;correctOptionId:string;points:number;options:string[]}[];targetMax:number};
 export function buildSyntheticExamForm(draft:ExamDraft,seed:number,now:number){
  const d=reviewExamDraft(draft).exam;
  if(examWindow(d,now)!=='open')throw Error('Exam window is not open');
@@ -21,7 +21,7 @@ export function buildSyntheticExamForm(draft:ExamDraft,seed:number,now:number){
   const options=q.options.map((text,j)=>({text,correct:j===q.correct}));
   const arranged=d.shuffleOptions?shuffle(options,random):options;
   const publicOptions=arranged.map((o,j)=>({id:'o-'+(j+1),text:o.text}));
-  answers.push({id,correctOptionId:publicOptions[arranged.findIndex(o=>o.correct)].id,points:q.points,options:publicOptions.map(o=>o.id)});
+  answers.push({id,sourceQuestionId:q.id,correctOptionId:publicOptions[arranged.findIndex(o=>o.correct)].id,points:q.points,options:publicOptions.map(o=>o.id)});
   return {id,prompt:q.prompt,options:publicOptions,points:q.points};
  });
  const form:SyntheticExamForm={kind:'synthetic-student-form',title:d.title,targetMax:d.targetMax,deadline:Math.min(d.closesAt,now+d.durationMinutes*60000),questions};
