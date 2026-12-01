@@ -3,7 +3,9 @@
 import { useState } from 'react';
 import { previewBulkRoster, type RosterPreviewRow } from '../../lib/bulk-roster-preview';
 import { summarizeWeightedGrades, type GradeWork } from '../../lib/weighted-grade-preview';
-import { provisionalGrade } from '../../lib/ranking';
+import ExamRoundingControls from './exam-rounding-controls';
+import {TOTAL_ROUNDING_DEFAULT,isStandardCourse,previewTermTotal,gradeFromTotal,parseOptionalBonus} from '../../lib/term-total-preview';
+import type {RoundingPolicy} from '../../lib/score-rounding';
 import {parseCriteria,GRADE_LABELS,standardCourseCategories,allWorksCategorized} from '../../lib/smart-criteria';
 
 const rosterStatus: Record<RosterPreviewRow['status'], string> = {
@@ -70,6 +72,11 @@ export function WeightedGradePreview({ students, works }: {
  const [categories, setCategories] = useState(initialCategories);
  const [assignments, setAssignments] = useState<Record<string, number>>({});
  const [draft, setDraft] = useState(thresholds.join(', '));
+ const [bonusEnabled,setBonusEnabled]=useState(false),[bonuses,setBonuses]=useState<Record<string,{mid:string;final:string}>>({}),[totalPolicy,setTotalPolicy]=useState<RoundingPolicy>({...TOTAL_ROUNDING_DEFAULT});
+ const standard=isStandardCourse(categories);
+ const activeBonus=standard&&bonusEnabled;
+ const display=(n:number|null|undefined)=>n==null?'—':n.toLocaleString('th-TH',{maximumFractionDigits:6});
+ function setBonus(id:string,part:'mid'|'final',value:string){setBonuses(old=>({...old,[id]:{...(Object.hasOwn(old,id)?old[id]:{mid:'',final:''}),[part]:value}}))}
  const criteria = parseCriteria(draft);
  const validCriteria = criteria!==null;
  const categorized=allWorksCategorized(works.map(w=>w.id),assignments,categories.length);
@@ -106,20 +113,24 @@ export function WeightedGradePreview({ students, works }: {
    <label>เกณฑ์ 4, 3.5, 3, 2.5, 2, 1.5, 1 (%)<input value={draft}
     onChange={event => setDraft(event.target.value)} /></label>
    {!validCriteria && <p role="alert">กรอกเกณฑ์ 7 ค่า จากมากไปน้อย ระหว่าง 0–100%</p>}{criteria&&<details><summary>ตรวจตัวอย่างเกณฑ์ที่นักเรียนจะเห็น</summary><table><thead><tr><th>เกรด</th><th>ร้อยละขั้นต่ำ</th></tr></thead><tbody>{GRADE_LABELS.map((label,i)=><tr key={label}><td>{label}</td><td>{criteria[i]}%</td></tr>)}<tr><td>0</td><td>ต่ำกว่า {criteria[6]}%</td></tr></tbody></table><small>ตัวอย่างเท่านั้น ยังไม่ประกาศใช้</small></details>}
+   <details><summary>คะแนนรวม · ตัวเลือกคะแนนเสริมและการปัดคะแนน</summary><p>คะแนนเสริมแยกจากคะแนนสอบจริง · ก่อนรวมสอบกลางภาคไม่เกิน 50 และช่วงปลายภาคไม่เกิน 50 · ไม่เปลี่ยนคะแนนต้นทาง</p><label><input type="checkbox" checked={activeBonus} disabled={!standard} onChange={e=>setBonusEnabled(e.target.checked)}/> เปิดช่องคะแนนเสริมกลางภาค / ปลายภาค (ไม่บังคับ)</label>{!standard&&<p>ใช้คะแนนเสริมได้เฉพาะแม่แบบ 30/20/30/20 ที่มีหมวดตรงกัน · ฉบับร่างคะแนนเสริมจะไม่ถูกนำมารวมเมื่อเปลี่ยนแม่แบบ</p>}<p>ช่องว่าง = ไม่เพิ่มคะแนน · คะแนนเสริมที่เกินเพดานจะใช้เฉพาะส่วนที่เหลือ · ไม่มีการใช้คะแนนเสริมแทนผลสอบหรืองานที่ยังไม่มีคะแนน</p><h4>ปัดคะแนนรวมก่อนตัดเกรด</h4><ExamRoundingControls policy={totalPolicy} onChange={setTotalPolicy}/><button type="button" onClick={()=>{if(window.confirm('ล้างคะแนนเสริมฉบับร่างทั้งหมด?'))setBonuses({})}}>ล้างคะแนนเสริมฉบับร่าง</button><small>ตัวอย่างเท่านั้น ไม่บันทึกลงฐานข้อมูล</small></details>
    {!rows ? <p role="status">{!categorized?'กรุณาจัดหมวดงานทั้งหมดก่อนคำนวณ':'น้ำหนักรวมต้องเท่ากับ 100% และทุกหมวดที่มีน้ำหนักต้องมีงานอย่างน้อยหนึ่งรายการ'}</p>
     : <div className="score-table-scroll" tabIndex={0} role="region" aria-label="ตัวอย่างเกรดถ่วงน้ำหนัก"><table className="sakura-score-table">
      <caption>คะแนนถ่วงน้ำหนักจะแสดงเมื่อให้คะแนนครบในทุกหมวดที่มีน้ำหนัก</caption>
      <thead><tr><th scope="col">นักเรียน</th>{categories.map((category, i) =>
       <th key={i} scope="col">{category.name.trim() || 'หมวด ' + (i + 1)}</th>)}
-      <th scope="col">คะแนนถ่วงน้ำหนัก</th><th scope="col">เกรดจำลอง</th></tr></thead>
+      {standard&&<><th scope="col">กลางภาค / 50</th>{activeBonus&&<th scope="col">เสริมกลางภาค</th>}<th scope="col">ปลายภาค / 50</th>{activeBonus&&<th scope="col">เสริมปลายภาค</th>}</>}
+      <th scope="col">รวมเดิม</th><th scope="col">รวมหลังเสริม</th><th scope="col">รวมหลังปัด</th><th scope="col">เกรดจำลอง</th></tr></thead>
      <tbody>{rows.map(row => {
-      const grade = row.percent !== null && criteria!==null
-       ? provisionalGrade({ ...row, expected: 1, submitted: 1, graded: 1, points: row.percent, maximum: 100 }, criteria)
-       : null;
+      const bonus=Object.hasOwn(bonuses,row.id)?bonuses[row.id]:{mid:'',final:''};
+      const total=previewTermTotal({scores:row.scores,percent:row.percent,standard,bonusEnabled:activeBonus,mid:bonus.mid,final:bonus.final,policy:totalPolicy});
+      const grade=total.valid?gradeFromTotal(total.rounded,criteria):null;
+      const bonusInput=(part:'mid'|'final',label:string)=><td><input aria-label={label+' '+row.id} value={bonus[part]} inputMode="decimal" maxLength={8} placeholder="—" aria-invalid={parseOptionalBonus(bonus[part])===null} onChange={e=>setBonus(row.id,part,e.target.value)} style={{width:76}}/><small>{parseOptionalBonus(bonus[part])===null?'คะแนนเสริมไม่ถูกต้อง':total[part]?.applied==null?'รอคะแนนครบ':'ใช้จริง +'+display(total[part]?.applied)}</small></td>;
       return <tr key={row.id}><th scope="row">{row.name} · {row.id}</th>
        {row.scores.map((score, i) => <td key={i}>{score.expected === 0 ? '—' : score.graded === 0 ? 'รอคะแนน'
         : `${score.earned.toLocaleString('th-TH')} / ${score.possible.toLocaleString('th-TH')} · ตรวจ ${score.graded}/${score.expected}`}</td>)}
-       <td>{row.percent === null ? 'รอคะแนน' : row.percent.toFixed(2) + '%'}</td><td>{grade ?? '—'}</td>
+       {standard&&<><td>{display(total.mid?.total)}</td>{activeBonus&&bonusInput('mid','คะแนนเสริมกลางภาค')}<td>{display(total.final?.total)}</td>{activeBonus&&bonusInput('final','คะแนนเสริมปลายภาค')}</>}
+       <td>{display(row.percent)}</td><td>{total.valid?display(total.beforeRound):'ตรวจข้อมูล'}</td><td>{total.valid?display(total.rounded):'—'}</td><td>{grade??'—'}</td>
       </tr>;
      })}</tbody>
     </table></div>}

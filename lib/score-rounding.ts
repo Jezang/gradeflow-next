@@ -16,7 +16,7 @@ function fraction(n:number):[bigint,bigint]{
 }
 export function convertExamScore(raw:number,rawMax:number,targetMax:number,policy:RoundingPolicy){
  if(!validRounding(policy)||![raw,rawMax,targetMax].every(Number.isFinite)||rawMax<=0||targetMax<=0||raw<0||raw>rawMax||rawMax>10000||targetMax>10000)throw Error('คะแนนหรือเกณฑ์ปัดไม่ถูกต้อง');
- const converted=raw/rawMax*targetMax;
+ const converted=rawMax===targetMax?raw:raw/rawMax*targetMax;
  if(policy.mode==='exact')return Math.min(targetMax,converted);
  const [a,b]=fraction(raw),[c,d]=fraction(rawMax),[e,f]=fraction(targetMax),scale=10**policy.decimals;
  const num=a*d*e*BigInt(scale),den=b*c*f,q=num/den,r=num%den;
