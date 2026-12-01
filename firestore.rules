@@ -127,6 +127,46 @@ service cloud.firestore {
    }
   }
 
+  // Optional bonus drafts: integer hundredths, isolated from actual scores.
+  match /teachingAssignments/{cid}/termBonusDrafts/{sid} {
+   function validBonus(n){return n == null || (n is int && n >= 0 && n <= 5000);}
+   function validValues(v){return v is map
+     && v.keys().hasAll(['midCents','finalCents'])
+     && v.keys().hasOnly(['midCents','finalCents'])
+     && validBonus(v.midCents) && validBonus(v.finalCents);}
+   function validRecord(){return openCourse(cid) && enrolled(cid,sid) && activeRecord('students',sid)
+     && request.resource.data.studentId == sid && validValues(request.resource.data.values)
+     && request.resource.data.revision is int && request.resource.data.revision >= 1
+     && request.resource.data.updatedBy == request.auth.uid && request.resource.data.updatedAt == request.time;}
+   function auditPath(){return /databases/$(database)/documents/teachingAssignments/$(cid)/termBonusDrafts/$(sid)/history/$(request.resource.data.auditId);}
+   allow read: if canCourse(cid);
+   allow create: if validRecord() && request.resource.data.revision == 1
+     && request.resource.data.keys().hasOnly(['studentId','values','revision','updatedBy','updatedAt']);
+   allow update: if validRecord()
+     && request.resource.data.keys().hasOnly(['studentId','values','revision','updatedBy','updatedAt','auditId'])
+     && request.resource.data.revision == resource.data.revision + 1
+     && request.resource.data.values != resource.data.values
+     && request.resource.data.auditId is string && !exists(auditPath())
+     && getAfter(auditPath()).data.before == resource.data.values
+     && getAfter(auditPath()).data.after == request.resource.data.values
+     && getAfter(auditPath()).data.revision == request.resource.data.revision
+     && getAfter(auditPath()).data.actor == request.auth.uid && getAfter(auditPath()).data.at == request.time;
+   allow delete: if false;
+   match /history/{hid} {
+    function recordPath(){return /databases/$(database)/documents/teachingAssignments/$(cid)/termBonusDrafts/$(sid);}
+    allow read: if canCourse(cid);
+    allow create: if openCourse(cid) && enrolled(cid,sid) && activeRecord('students',sid) && exists(recordPath())
+      && request.resource.data.keys().hasOnly(['before','after','revision','actor','at'])
+      && request.resource.data.before == get(recordPath()).data.values
+      && request.resource.data.after == getAfter(recordPath()).data.values
+      && request.resource.data.revision == get(recordPath()).data.revision + 1
+      && getAfter(recordPath()).data.revision == request.resource.data.revision
+      && getAfter(recordPath()).data.auditId == hid && getAfter(recordPath()).data.updatedAt == request.time
+      && request.resource.data.actor == request.auth.uid && request.resource.data.at == request.time;
+    allow update, delete: if false;
+   }
+  }
+
   // Separate class attendance; never grants access to assignment scores or points.
   match /teachingAssignments/{cid}/attendanceSessions/{session}/marks/{sid} {
    function validMark(){return openCourse(cid) && enrolled(cid,sid)
