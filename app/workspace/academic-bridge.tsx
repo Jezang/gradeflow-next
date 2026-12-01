@@ -1,6 +1,6 @@
 'use client';
 import {useLayoutEffect,useRef,useState} from 'react';
-import {academicPreview,ACADEMIC_HEADERS,sgsClipboardPlan,SGS_COPY_FIELDS,sgsMockRows,sgsMockFill,SGS_MOCK_KEYS,sgsNumberedSlotPlan,sgsStandardPlan,sgsScoreSnapshot,type SgsStandardStage,type SgsSlotRow,type SgsMockKey,type AcademicScope,type AcademicRow} from '../../lib/academic-bridge';
+import {academicPreview,ACADEMIC_HEADERS,sgsClipboardPlan,SGS_COPY_FIELDS,sgsMockRows,sgsMockFill,SGS_MOCK_KEYS,sgsNumberedSlotPlan,sgsStandardPlan,sgsScoreSnapshot,sgsReferenceFile,readSgsReferenceFile,type SgsStandardStage,type SgsSlotRow,type SgsMockKey,type AcademicScope,type AcademicRow} from '../../lib/academic-bridge';
 import {scoreExportXlsx} from '../../lib/score-export-xlsx';
 import AssessmentReview from './assessment-review';
 import type {RoundingPolicy} from '../../lib/score-rounding';
@@ -90,9 +90,21 @@ function SgsStandardClipboard({scope,data}:{scope:AcademicScope;data:ReturnType<
 
  const visible=data.rows.filter(r=>(String(r.cells[0])+' '+String(r.cells[1])).toLowerCase().includes(search.trim().toLowerCase()));
  function changeSelected(next:string[]){setSelected(next);setReviewed(false);setMessage('')}
+ const [referenceDate,setReferenceDate]=useState('');
  const revision=useRef(0);useLayoutEffect(()=>()=>{revision.current++},[]);
  let plan:ReturnType<typeof sgsStandardPlan>|null=null,error='';
  if(ids.trim()){try{if(filter!=='all'&&!baselineConfirmed)throw Error('ยืนยันข้อมูลคะแนนเดิมก่อนใช้ตัวกรอง');plan=sgsStandardPlan(data,ids,stage,selectedOnly?selected:undefined,fields,filter==='all'?undefined:baseline,filter==='unchanged'?'unchanged':'changed')}catch(e){error=e instanceof Error?e.message:'ตรวจสอบไม่ได้'}}
+ function downloadReference(){
+  if(busy)return;
+  try{const raw=sgsReferenceFile(scope,data,new Date().toISOString());const url=URL.createObjectURL(new Blob([raw],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='gradeflow-sgs-reference.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);setMessage('สร้างไฟล์คะแนนอ้างอิงแล้ว · เก็บไว้ในพื้นที่ส่วนตัว')}
+  catch(e){setMessage(e instanceof Error?e.message:'สร้างไฟล์ไม่ได้')}
+ }
+ async function loadReference(file:File){
+  if(busy)return;const rev=revision.current;setBusy(true);resetReview();setBaseline('');setBaselineConfirmed(false);setReferenceDate('');
+  try{if(file.size>90000)throw Error('ไฟล์ข้อมูลอ้างอิงมีขนาดเกินกำหนด');const loaded=readSgsReferenceFile(scope,data,await file.text());if(rev!==revision.current)return;setBaseline(loaded.scores);setReferenceDate(loaded.createdAt);setBaselineConfirmed(true);setFilter('changed');setMessage('โหลดคะแนนอ้างอิงตรงรายวิชาแล้ว · ไม่ใช่หลักฐานว่า SGS บันทึกสำเร็จ')}
+  catch(e){if(rev===revision.current)setMessage(e instanceof Error?e.message:'โหลดไฟล์ไม่ได้')}
+  finally{if(rev===revision.current)setBusy(false)}
+ }
  async function saveSnapshot(){
   if(busy)return;const rev=revision.current;setBusy(true);setMessage('');
   try{const snapshot=sgsScoreSnapshot(data);await navigator.clipboard.writeText(snapshot);if(rev===revision.current)setMessage('คัดลอกคะแนนปัจจุบันแล้ว · เก็บไว้เปรียบเทียบครั้งถัดไป ไม่ใช่หลักฐานการบันทึก SGS')}
@@ -108,8 +120,8 @@ function SgsStandardClipboard({scope,data}:{scope:AcademicScope;data:ReturnType<
  return <details className="panel" open><summary>Sakura SGS Assistant · 30–20–30–20 (แม่แบบหลัก)</summary><p>{scope.term} · {scope.subject} · {scope.room}</p><p>คะแนนต้นทาง 4 หมวด · เตรียมกลางภาคหรือปลายภาคแยกได้ · ยังไม่เชื่อม SGS จริง</p>
  <label>ช่วงคะแนน<select value={stage} disabled={busy} onChange={e=>changeStage(e.target.value as SgsStandardStage)}><option value="all">ตลอดภาคเรียน 30–20–30–20</option><option value="mid">ก่อนกลางภาค 30 + สอบกลางภาค 20</option><option value="final">หลังกลางภาค 30 + สอบปลายภาค 20</option></select></label>
  <fieldset disabled={busy}><legend>เลือกช่องคะแนนที่จะกรอก</legend><div className="filters">{eligible.map(k=><label key={k}><input type="checkbox" checked={fields.includes(k)} onChange={e=>{setFields(old=>e.target.checked?[...old,k]:old.filter(x=>x!==k));resetReview()}}/>{SGS_COPY_FIELDS.find(f=>f.key===k)?.label}</label>)}</div><small>คัดลอกเฉพาะช่องที่เลือก ตามลำดับมาตรฐาน 30–20–30–20</small></fieldset>
- <fieldset disabled={busy}><legend>ตัวกรองคะแนน</legend><label>สถานะคะแนน<select value={filter} onChange={e=>{setFilter(e.target.value as 'all'|'changed'|'unchanged');resetReview()}}><option value="all">นักเรียนทั้งหมด</option><option value="changed">คะแนนอัปเดต</option><option value="unchanged">คะแนนไม่เปลี่ยนแปลง</option></select></label><button type="button" onClick={()=>void saveSnapshot()}>คัดลอกคะแนนปัจจุบันเก็บเป็นข้อมูลอ้างอิง (TSV)</button>
- {filter!=='all'&&<><label>วางคะแนนเดิมครบทั้งห้อง (TSV: รหัส + เก็บก่อน + กลางภาค + เก็บหลัง + ปลายภาค ไม่มีหัวตาราง)<textarea rows={4} maxLength={40000} value={baseline} onChange={e=>{setBaseline(e.target.value);setBaselineConfirmed(false);resetReview()}} placeholder={'00001\t28\t18\t20\t13.5'}/></label><label><input type="checkbox" checked={baselineConfirmed} onChange={e=>{setBaselineConfirmed(e.target.checked);resetReview()}}/>ยืนยันว่าข้อมูลเดิมเป็นห้อง วิชา ภาคเรียน และลำดับช่องเดียวกัน</label><small>นำข้อมูลอ้างอิงที่เคยคัดลอกมาวางได้ · เปรียบเทียบเฉพาะช่องที่เลือก · ช่องเดิมว่างไม่เท่ากับ 0 · ไม่ใช่สถานะการบันทึกจริงใน SGS · ข้อมูลเดิมเก็บในหน้านี้ชั่วคราว</small></>}
+ <fieldset disabled={busy}><legend>ตัวกรองคะแนน</legend><label>สถานะคะแนน<select value={filter} onChange={e=>{setFilter(e.target.value as 'all'|'changed'|'unchanged');resetReview()}}><option value="all">นักเรียนทั้งหมด</option><option value="changed">คะแนนอัปเดต</option><option value="unchanged">คะแนนไม่เปลี่ยนแปลง</option></select></label><button type="button" onClick={()=>void saveSnapshot()}>คัดลอกคะแนนปัจจุบันเก็บเป็นข้อมูลอ้างอิง (TSV)</button><div className="filters"><button type="button" onClick={downloadReference}>บันทึกไฟล์คะแนนอ้างอิง</button><label>โหลดไฟล์คะแนนอ้างอิง (.json)<input type="file" accept=".json,application/json" onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void loadReference(file)}}/></label></div>{referenceDate&&<p>ข้อมูลอ้างอิงวันที่ {new Date(referenceDate).toLocaleString('th-TH',{timeZone:'Asia/Bangkok'})}</p>}<small>ไฟล์มีรหัสและคะแนนนักเรียน ควรเก็บเป็นส่วนตัว · ไม่ได้จัดเก็บบนเซิร์ฟเวอร์หรือยืนยันการ Sync SGS</small>
+ {filter!=='all'&&<><label>วางคะแนนเดิมครบทั้งห้อง (TSV: รหัส + เก็บก่อน + กลางภาค + เก็บหลัง + ปลายภาค ไม่มีหัวตาราง)<textarea rows={4} maxLength={40000} value={baseline} onChange={e=>{setBaseline(e.target.value);setBaselineConfirmed(false);setReferenceDate('');resetReview()}} placeholder={'00001\t28\t18\t20\t13.5'}/></label><label><input type="checkbox" checked={baselineConfirmed} onChange={e=>{setBaselineConfirmed(e.target.checked);resetReview()}}/>ยืนยันว่าข้อมูลเดิมเป็นห้อง วิชา ภาคเรียน และลำดับช่องเดียวกัน</label><small>นำข้อมูลอ้างอิงที่เคยคัดลอกมาวางได้ · เปรียบเทียบเฉพาะช่องที่เลือก · ช่องเดิมว่างไม่เท่ากับ 0 · ไม่ใช่สถานะการบันทึกจริงใน SGS · ข้อมูลเดิมเก็บในหน้านี้ชั่วคราว</small></>}
  </fieldset>
  <label>รหัสนักเรียนปลายทางครบทั้งห้อง (5 หลัก หนึ่งรหัสต่อบรรทัด)<textarea rows={4} maxLength={5000} value={ids} disabled={busy} onChange={e=>{setIds(e.target.value);setReviewed(false);setMessage('')}} placeholder={'00001\n00002'}/></label>
  <fieldset disabled={busy}><legend>นักเรียนที่จะเตรียมคะแนน</legend><div className="filters"><label><input type="radio" checked={!selectedOnly} onChange={()=>{setSelectedOnly(false);changeSelected([])}}/>ทั้งห้อง</label><label><input type="radio" checked={selectedOnly} onChange={()=>{setSelectedOnly(true);changeSelected([])}}/>เฉพาะนักเรียนที่เลือก</label></div>
