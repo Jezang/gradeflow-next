@@ -102,6 +102,7 @@ test('SGS rehearsal stays offline and rejects non-demo scope and cross-mode inpu
  for (const field of ['content_scripts', 'background', 'externally_connectable']) {
   assert.equal(Object.hasOwn(manifest, field), false);
  }
+ assert.match(manifest.content_security_policy.extension_pages, /(?:^|;)\s*connect-src 'none'(?:;|$)/);
  const {demoPacket, assessmentPacket, parsePacket} = await import(new URL('core.mjs', extension));
  const packet = demoPacket();
  assert.throws(() => parsePacket(JSON.stringify({...packet, scope:{...packet.scope, room:'ACTUAL'}})));
