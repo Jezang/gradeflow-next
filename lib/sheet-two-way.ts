@@ -74,3 +74,43 @@ export function restoreReviewDraft(raw:string,scope:string,rows:readonly ReviewR
  }
  return Object.fromEntries(choices);
 }
+
+// A portable, teacher-confirmed comparison snapshot; never a sync receipt or write authority.
+export type SyncMemory=ReadonlyMap<string,number>;
+function memoryRoster(rows:readonly ReviewRow[]){
+ if(!rows.length||rows.length>500)throw Error('รายชื่อไม่ถูกต้อง');
+ const ids=new Map<string,ReviewRow>(),positions=new Set<number>();
+ for(const row of rows){
+  if(!row.studentId||!Number.isSafeInteger(row.row)||row.row<5||ids.has(row.studentId)||positions.has(row.row))throw Error('พบรหัสหรือแถวซ้ำ');
+  ids.set(row.studentId,row);positions.add(row.row);
+ }
+ return ids;
+}
+function validMemoryScore(value:unknown,max:number):value is number{
+ return typeof value==='number'&&Number.isFinite(value)&&value>=0&&value<=max;
+}
+export function buildSyncMemory(scope:string,max:number,rows:readonly ReviewRow[],confirmed:boolean):string{
+ if(!confirmed||!scope||!Number.isFinite(max)||max<=0)throw Error('กรุณายืนยันข้อมูลคะแนนล่าสุดทั้งสองฝั่ง');
+ memoryRoster(rows);
+ const entries=rows.filter(row=>row.state==='same'&&validMemoryScore(row.webScore,max)&&row.webScore===row.sheetScore)
+  .map(row=>({studentId:row.studentId,row:row.row,score:row.webScore}));
+ if(!entries.length)throw Error('ไม่มีคะแนนตัวเลขที่ตรงกันให้บันทึก');
+ const raw=JSON.stringify({version:1,kind:'gradeflow-sync-memory',scope,max,entries});
+ if(new TextEncoder().encode(raw).length>reviewDraftMaxBytes)throw Error('ไฟล์เกินขนาดกำหนด');
+ return raw;
+}
+export function readSyncMemory(raw:string,scope:string,max:number,rows:readonly ReviewRow[]):SyncMemory{
+ if(!scope||!Number.isFinite(max)||max<=0||new TextEncoder().encode(raw).length>reviewDraftMaxBytes)throw Error('ไฟล์ความจำคะแนนไม่ถูกต้อง');
+ const roster=memoryRoster(rows);
+ let payload:unknown;
+ try{payload=JSON.parse(raw)}catch{throw Error('ไฟล์ความจำคะแนนไม่ถูกต้อง')}
+ if(!payload||typeof payload!=='object')throw Error('ไฟล์ความจำคะแนนไม่ถูกต้อง');
+ const data=payload as {version?:unknown;kind?:unknown;scope?:unknown;max?:unknown;entries?:unknown};
+ if(data.version!==1||data.kind!=='gradeflow-sync-memory'||data.scope!==scope||data.max!==max||!Array.isArray(data.entries)||!data.entries.length||data.entries.length>roster.size)throw Error('ความจำคะแนนไม่ตรงกับขอบเขตล่าสุด');
+ const memory=new Map<string,number>();
+ for(const entry of data.entries){
+  if(!entry||typeof entry!=='object'||typeof entry.studentId!=='string'||memory.has(entry.studentId)||!validMemoryScore(entry.score,max)||roster.get(entry.studentId)?.row!==entry.row||!roster.has(entry.studentId))throw Error('รายการความจำคะแนนไม่ถูกต้องหรือแถวเปลี่ยน');
+  memory.set(entry.studentId,entry.score);
+ }
+ return memory;
+}
