@@ -1,7 +1,7 @@
 import {defineConfig,devices} from '@playwright/test';
 // This is a local HTTP simulation, not a Vercel deployment or real Firebase project.
 const scenario=process.env.GF_HOSTED_GATE_SCENARIO;
-if(!['valid-preview','missing-config','production-mode','write-pilot'].includes(scenario))throw Error('Explicit gate scenario required');
+if(!['valid-preview','missing-config','production-mode','write-pilot','student-portal'].includes(scenario))throw Error('Explicit gate scenario required');
 const allowed=scenario==='valid-preview';
 export default defineConfig({
  testDir:'./tests',testMatch:'hosted-gate.spec.mjs',workers:1,retries:0,timeout:90000,
@@ -15,5 +15,5 @@ export default defineConfig({
  NEXT_PUBLIC_STAGING_FIREBASE_APP_ID:'1:1234567:web:abcdef',
  NEXT_PUBLIC_CLASS_ATTENDANCE_PILOT:scenario==='write-pilot'?'true':'false',
  NEXT_PUBLIC_QUALITATIVE_ASSESSMENT_PILOT:'false',NEXT_PUBLIC_TERM_BONUS_PILOT:'false',NEXT_PUBLIC_GRADING_PROFILE_PILOT:'false',NEXT_PUBLIC_ACADEMIC_RECOVERY_PILOT:'false',
- NEXT_PUBLIC_STUDENT_PORTAL_ENABLED:'false',NEXT_PUBLIC_STUDENT_PORTAL_ADMIN_ENABLED:'false',STUDENT_PORTAL_SERVER_ENABLED:'false',STUDENT_PORTAL_PRODUCTION_ENABLED:'false'}
+ NEXT_PUBLIC_STUDENT_PORTAL_ENABLED:scenario==='student-portal'?'true':'false',NEXT_PUBLIC_STUDENT_PORTAL_ADMIN_ENABLED:'false',STUDENT_PORTAL_SERVER_ENABLED:'false',STUDENT_PORTAL_PRODUCTION_ENABLED:'false'}
  }});
