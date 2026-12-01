@@ -153,9 +153,10 @@ test('mobile teacher exam monitor filters review cues and simulates progress wit
  await noPageOverflow(page);
 });
 
-async function openSakura(page){
+async function openSakura(page,all=true){
  await page.goto('/local/sakura-rehearsal');
  await expect(page.locator('[data-sakura-ready="true"]')).toBeVisible();
+ if(all)await page.getByRole('button',{name:'ดูทั้งหมด',exact:true}).click();
 }
 test('Sakura QR rehearsal rejects duplicate and expired scans and isolates attendance merit',async({page})=>{
  await openSakura(page);
@@ -206,6 +207,7 @@ test('Sakura shared wallet reserves score requests, grants free event costumes a
  await noPageOverflow(page);
  await page.reload();
  await expect(page.locator('[data-sakura-ready="true"]')).toBeVisible();
+ await page.getByRole('button',{name:'กิจกรรม',exact:true}).click();
  await expect(page.getByText('ยังไม่มีกิจกรรม',{exact:true})).toBeVisible();
 });
 test('Sakura avatar exports local PNG and invalidates preview when character changes',async({page})=>{
@@ -263,5 +265,32 @@ test('Sakura unified QR credits fund a score request or costume but cannot be sp
  await page.getByRole('button',{name:'แลก Sakura Frame',exact:true}).click();
  await expect(page.getByText('ยอดกระเป๋ากลาง 0 Petals',{exact:true})).toBeVisible();
  await expect(page.getByRole('button',{name:'สวมใส่ Sakura Frame',exact:true})).toBeEnabled();
+ await noPageOverflow(page);
+});
+
+test('Sakura compact navigation preserves shared wallet and profile state across sections',async({page})=>{
+ await openSakura(page,false);
+ const nav=page.getByRole('navigation',{name:'เมนู Sakura Studio'});
+ const go=name=>nav.getByRole('button',{name,exact:true}).click();
+ await expect(nav.getByRole('button',{name:'เช็กชื่อ',exact:true})).toHaveAttribute('aria-pressed','true');
+ await expect(page.getByRole('heading',{name:'เช็กชื่อเข้ากระเป๋ากลาง',exact:true})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Costume Shop & Wardrobe'})).toBeHidden();
+ await page.getByRole('button',{name:'เริ่มจำลองจากศูนย์',exact:true}).click();
+ await page.getByLabel('นักเรียน',{exact:true}).selectOption('demo-2');
+ await page.getByRole('button',{name:'สแกนเข้ากระเป๋ากลาง',exact:true}).click();
+ await expect(page.getByText('ยอดกระเป๋ากลาง 5 Petals',{exact:true})).toBeVisible();
+ await go('ร้านชุด');
+ await expect(page.getByRole('heading',{name:'Costume Shop & Wardrobe'})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'เช็กชื่อเข้ากระเป๋ากลาง',exact:true})).toBeHidden();
+ await page.getByLabel('หมวดร้านค้า',{exact:true}).selectOption('premium');
+ await page.getByRole('button',{name:'แลก Sakura Frame',exact:true}).click();
+ await go('เช็กชื่อ');
+ await expect(page.getByText('ยอดกระเป๋ากลาง 3 Petals',{exact:true})).toBeVisible();
+ await go('ร้านชุด');
+ await expect(page.getByRole('button',{name:'สวมใส่ Sakura Frame',exact:true})).toBeVisible();
+ await go('โปรไฟล์');
+ await page.getByLabel('ตัวละครฟรี',{exact:true}).selectOption('rabbit');
+ await go('รางวัล');await go('โปรไฟล์');
+ await expect(page.getByLabel('ตัวละครฟรี',{exact:true})).toHaveValue('rabbit');
  await noPageOverflow(page);
 });
