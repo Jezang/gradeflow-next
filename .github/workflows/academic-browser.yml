@@ -15,7 +15,7 @@ permissions:
   contents: read
 jobs:
   rehearsal:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # Playwright 1.56.1 supported runner; latest moved to 26.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
