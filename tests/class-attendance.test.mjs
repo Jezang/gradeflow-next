@@ -159,3 +159,18 @@ test('profile reflects owned outfits, free animal changes and isolates decorativ
  assert.equal(profilePreview(dressed,'demo-1').config.animal,'rabbit');
  assert.equal(p.writeStatus,'not-written');
 });
+
+import {evaluateAchievements,demoChampionsShowcase} from '../lib/champions-showcase-rehearsal.ts';
+test('champion badges reward synthetic verified effort without using petals, grades or purchases',()=>{
+ assert.equal(demoChampionsShowcase('demo-1').earnedCount,3);
+ assert.equal(demoChampionsShowcase('demo-2').earnedCount,2);
+ assert.equal(demoChampionsShowcase('demo-3').earnedCount,1);
+ assert.equal(evaluateAchievements({assigned:0,submitted:0,reflections:0,helping:0}).filter(x=>x.earned).length,0);
+ assert.throws(()=>evaluateAchievements({assigned:1,submitted:2,reflections:0,helping:0}));
+ assert.throws(()=>evaluateAchievements({assigned:3,submitted:3,reflections:-1,helping:0}));
+ assert.throws(()=>demoChampionsShowcase('unknown'));
+ const before=demoChampionsShowcase('demo-1'),state=purchaseCostume(newMeritState(),'demo-1','champion-royal');
+ assert.equal(profilePreview(state,'demo-1').hasRoyalCostume,true);
+ assert.deepEqual(demoChampionsShowcase('demo-1'),before);
+ assert.equal(before.writeStatus,'not-written');
+});
