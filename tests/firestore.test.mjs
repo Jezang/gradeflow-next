@@ -309,3 +309,21 @@ test('assessment preset storage is course scoped and requires immutable matching
  await env.withSecurityRulesDisabled(c=>updateDoc(doc(c.firestore(),'teachingAssignments',cid),{active:false}));
  const closed=writeBatch(teacher);closed.set(doc(ref(teacher),'history','a2'),{before:next,after:values,revision:3,actor:'teacher',at:serverTimestamp()});closed.set(ref(teacher),{...payload,revision:3,auditId:'a2'});await assertFails(closed.commit());
 });
+
+test('grading profile storage is course scoped and requires immutable matching audit',async()=>{
+ const cid='grading-pilot',otherCid='grading-other',teacher=db('teacher'),admin=db('admin'),other=db('grading-other-teacher'),anon=env.unauthenticatedContext().firestore();
+ await env.withSecurityRulesDisabled(async c=>{const d=c.firestore();await setDoc(doc(d,'profiles','grading-other-teacher'),{role:'teacher',active:true});for(const [id,uid] of [[cid,'teacher'],[otherCid,'grading-other-teacher']])await setDoc(doc(d,'teachingAssignments',id),{teacherUid:uid,roomId:'R1',subjectId:'ENG',termId:'T1',active:true});});
+ const ref=(d,course=cid)=>doc(d,'teachingAssignments',course,'gradingSettings','profile');
+ const values={template:'30-20-30-20',criteria:[8000,7500,7000,6500,6000,5500,5000],mode:'custom',decimals:0,thresholdCents:75,bonusEnabled:true},payload={courseId:cid,values,revision:1,updatedBy:'teacher',updatedAt:serverTimestamp()};
+ await assertFails(setDoc(ref(other),{...payload,updatedBy:'grading-other-teacher'}));
+ await assertFails(setDoc(ref(teacher,otherCid),{...payload,courseId:otherCid}));
+ for(const invalid of [{...values,criteria:[8000,8000,7000,6500,6000,5500,5000]},{...values,criteria:[10001,7500,7000,6500,6000,5500,5000]},{...values,thresholdCents:0},{...values,mode:'bad'},{...values,decimals:3},{...values,bonusEnabled:'true'},{...values,studentId:'x'}])await assertFails(setDoc(ref(teacher),{...payload,values:invalid}));
+ await assertSucceeds(setDoc(ref(teacher),payload));await assertFails(getDoc(ref(other)));await assertFails(getDoc(ref(anon)));await assertSucceeds(getDoc(ref(admin)));
+ const next={...values,bonusEnabled:false},history=doc(ref(teacher),'history','a1'),audit={before:values,after:next,revision:2,actor:'teacher',at:serverTimestamp()},update={...payload,values:next,revision:2,auditId:'a1',updatedAt:serverTimestamp()};
+ await assertFails(setDoc(ref(teacher),update));await assertFails(setDoc(history,audit));
+ const bad=writeBatch(teacher);bad.set(history,{...audit,after:values});bad.set(ref(teacher),update);await assertFails(bad.commit());
+ const batch=writeBatch(teacher);batch.set(history,audit);batch.set(ref(teacher),update);await assertSucceeds(batch.commit());
+ await assertFails(deleteDoc(history));await assertFails(deleteDoc(ref(teacher)));await assertFails(getDoc(doc(ref(other),'history','a1')));
+ await env.withSecurityRulesDisabled(c=>updateDoc(doc(c.firestore(),'teachingAssignments',cid),{active:false}));
+ const closed=writeBatch(teacher);closed.set(doc(ref(teacher),'history','a2'),{before:next,after:values,revision:3,actor:'teacher',at:serverTimestamp()});closed.set(ref(teacher),{...payload,revision:3,auditId:'a2'});await assertFails(closed.commit());
+});
