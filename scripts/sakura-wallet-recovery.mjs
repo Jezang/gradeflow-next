@@ -4,6 +4,7 @@ import {Timestamp} from 'firebase-admin/firestore';
 import {DEMO_IDS,DEMO_QR_SESSION,sessionId} from '../lib/qr-merit-rehearsal.ts';
 import {COSTUME_CATALOG} from '../lib/merit-approval-rehearsal.ts';
 import {HOUSE_CATALOG,ROOM_ITEMS} from '../lib/sakura-life.ts';
+import {lifeView,profileView} from './sakura-wallet-emulator.mjs';
 function guard(db,student){
  const m=/^(127\.0\.0\.1|localhost):(\d{1,5})$/.exec(process.env.FIRESTORE_EMULATOR_HOST||'');
  if(!m||Number(m[2])<1||Number(m[2])>65535||process.env.VERCEL==='1'||!/^demo-gf-wallet-[a-f0-9]{8}$/.test(db.projectId)||!DEMO_IDS.includes(student))throw Error('Local synthetic wallet required');
@@ -96,5 +97,69 @@ export async function restoreWalletSnapshot(db,student,snapshot){
   for(const row of payload.events)tx.create(ref.collection('events').doc(row.id),row.data);
   for(const row of payload.requests)tx.create(ref.collection('requests').doc(row.id),row.data);
   return {replayed:false,documents:1+payload.events.length+payload.requests.length};
+ });
+}
+
+// V2 is a separate emulator-only snapshot format. V1 wallet exports remain compatible.
+// Never restore sharing consent, classroom policy, auth bindings, or grade records.
+async function readLifeBundle(tx,refs){
+ const [w,life,profile]=await Promise.all([readSnapshot(tx,refs.wallet),tx.get(refs.life),tx.get(refs.profile)]);
+ return {...w,life:life.exists?life.data():null,profile:profile.exists?profile.data():null};
+}
+function lifeRefs(db,student){
+ return {wallet:db.doc('sakuraWalletRehearsal/'+student),life:db.doc('sakuraLifeRehearsal/'+student),profile:db.doc('sakuraProfileRehearsal/'+student)};
+}
+function checkedBundle(student,data){
+ if(!Array.isArray(data.events)||!Array.isArray(data.requests))throw Error('Invalid bundle ledger');
+ if(data.wallet===null){
+  if(data.events.length||data.requests.length)throw Error('Orphan wallet ledger');
+ }else validate(student,data.wallet,data.events,data.requests);
+ const owned=data.wallet?.owned??[];
+ if(data.life===null&&data.profile===null&&data.wallet===null)throw Error('Empty life bundle');
+ const audited=raw=>{
+  if(!raw||!actor(raw.updatedBy)||!timestamp(raw.updatedAt)||!integer(raw.revision)||raw.revision<1)throw Error('Invalid saved audit');
+  return {updatedBy:raw.updatedBy,updatedAt:raw.updatedAt};
+ };
+ let life=null,profile=null;
+ if(data.life!==null){
+  const audit=audited(data.life),view=lifeView({exists:true,data:()=>data.life},student,owned);
+  life={...view,...audit,shared:false};
+ }
+ if(data.profile!==null){
+  const audit=audited(data.profile),view=profileView({exists:true,data:()=>data.profile},owned);
+  profile={revision:view.revision,animal:view.animal,slots:view.slots,...audit};
+ }
+ return {wallet:data.wallet,events:data.events,requests:data.requests,life,profile};
+}
+export async function exportLifeSnapshot(db,student){
+ guard(db,student);
+ const data=await db.runTransaction(tx=>readLifeBundle(tx,lifeRefs(db,student)),{readOnly:true});
+ const payload=encode({version:2,student,...checkedBundle(student,data)}),json=JSON.stringify(payload);
+ if(Buffer.byteLength(json)>512000)throw Error('Snapshot too large');
+ return {payload,sha256:hash(json)};
+}
+export async function restoreLifeSnapshot(db,student,snapshot){
+ guard(db,student);
+ const json=JSON.stringify(snapshot?.payload);
+ if(typeof json!=='string'||Buffer.byteLength(json)>512000||hash(json)!==snapshot.sha256)throw Error('Snapshot integrity mismatch');
+ const payload=decode(snapshot.payload);
+ if(payload.version!==2||payload.student!==student)throw Error('Invalid life snapshot scope');
+ const data=checkedBundle(student,payload),expected=encode({version:2,student,...data});
+ if(JSON.stringify(expected)!==JSON.stringify(encode(payload)))throw Error('Unexpected or nonprivate snapshot data');
+ const refs=lifeRefs(db,student),documents=Number(data.wallet!==null)+Number(data.life!==null)+Number(data.profile!==null)+data.events.length+data.requests.length;
+ return db.runTransaction(async tx=>{
+  const existing=await readLifeBundle(tx,refs);
+  if(existing.wallet!==null||existing.events.length||existing.requests.length||existing.life!==null||existing.profile!==null){
+   // Compare the raw destination, not a normalized private projection: existing consent
+   // or any other change must prevent overwriting, including a replay of old data.
+   if(JSON.stringify(encode({version:2,student,...existing}))===JSON.stringify(expected))return {replayed:true,documents};
+   throw Error('Destination not empty or differs');
+  }
+  if(data.wallet!==null)tx.create(refs.wallet,data.wallet);
+  for(const row of data.events)tx.create(refs.wallet.collection('events').doc(row.id),row.data);
+  for(const row of data.requests)tx.create(refs.wallet.collection('requests').doc(row.id),row.data);
+  if(data.life!==null)tx.create(refs.life,data.life);
+  if(data.profile!==null)tx.create(refs.profile,data.profile);
+  return {replayed:false,documents};
  });
 }
