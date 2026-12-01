@@ -1,7 +1,7 @@
 import {savedAssessmentSgsPlan} from '../lib/assessment-sgs-review.ts';
 import {presetToStored,presetFromStored,presetWritePlan} from '../lib/assessment-preset.ts';
 import {assessmentToStored,assessmentFromStored,assessmentWritePlan,bulkAssessmentDrafts} from '../lib/assessment-persistence.ts';
-import test from 'node:test';import assert from 'node:assert/strict';import {blankAssessment,assessmentValues,assessmentReview,CHARACTER_FIELDS,ASSESS_HEADERS,ENGLISH_SELECTION,defaultAssessmentSelection,validateSelection} from '../lib/assessment-review.ts';import {academicPreview} from '../lib/academic-bridge.ts';
+import test from 'node:test';import assert from 'node:assert/strict';import {assessmentRosterKey,blankAssessment,assessmentValues,assessmentReview,CHARACTER_FIELDS,ASSESS_HEADERS,ENGLISH_SELECTION,defaultAssessmentSelection,validateSelection} from '../lib/assessment-review.ts';import {academicPreview} from '../lib/academic-bridge.ts';
 test('unassessed stays null, explicit zero stays zero and manual overall never inferred',()=>{const d=blankAssessment();assert.equal(CHARACTER_FIELDS.length,8);assert.deepEqual(assessmentValues(d),Array(17).fill(null));d.character[0]='0';d.character[1]='3';assert.equal(assessmentValues(d)[0],0);assert.equal(assessmentValues(d)[13],null);assert.equal(assessmentValues(d)[14],null)});
 test('invalid evaluation and impossible attendance rejected',()=>{assert.throws(()=>assessmentValues({...blankAssessment(),readingOverall:'4'}));assert.throws(()=>assessmentValues({...blankAssessment(),planned:'10',attended:'11'}));assert.throws(()=>assessmentValues({...blankAssessment(),planned:'-1'}));assert.equal(assessmentValues({...blankAssessment(),planned:'20',attended:'0'})[16],0)});
 test('export preserves scores, blanks and student ID, not official form',()=>{const scope={course:'demo',term:'2/2569',subject:'TEST',room:'demo'},scores=[30,20,30,20].map(weight=>({weight,earned:weight,possible:weight,complete:true}));const data=academicPreview({scope,rows:[{id:'00001',name:'Synthetic',scores,percent:100}],bonusEnabled:false,bonuses:{},policy:{mode:'exact',decimals:0,threshold:.5},criteria:'80,75,70,65,60,55,50'});const table=assessmentReview(scope,data,{'00001':{...blankAssessment(),readingOverall:'2'}});assert.equal(table[5][0],'00001');assert.deepEqual(table[5].slice(0,data.rows[0].cells.length),data.rows[0].cells);assert.deepEqual(table[4].slice(-17),ASSESS_HEADERS);assert.equal(table[5].at(-3),2);assert.equal(table[5].at(-1),null)});
@@ -70,4 +70,24 @@ test('SGS saved assessment review keeps zero, skips blanks and excludes unselect
  assert.throws(()=>savedAssessmentSgsPlan({...input,selection:{character:[],reading:[]}}));
  assert.throws(()=>savedAssessmentSgsPlan({...input,saved:{...input.saved,'00001':{revision:0,draft:d}}}));
  assert.throws(()=>savedAssessmentSgsPlan({...input,createdAt:'invalid'}));
+});
+
+test('assessment draft identity survives score changes and roster reordering but isolates course and roster changes',()=>{
+ const scope={course:'course-demo',term:'2/2569',room:'M2-2',subject:'ENG'};
+ const row=(id,earned)=>({id,name:'Synthetic '+id,scores:[30,20,30,20].map(weight=>({weight,earned:weight*earned,possible:weight,complete:true})),percent:100*earned});
+ const preview=(rows,s=scope)=>academicPreview({scope:s,rows,bonusEnabled:false,bonuses:{},policy:{mode:'exact',decimals:0,threshold:.5},criteria:'80,75,70,65,60,55,50'});
+ const initial=preview([row('00001',.8),row('00002',.9)]);
+ const changed=preview([row('00002',.7),row('00001',.8)]);
+ const key=assessmentRosterKey(scope,initial);
+ assert.equal(assessmentRosterKey(scope,changed),key);
+ assert.notDeepEqual(initial.table,changed.table);
+ for(const s of [{...scope,course:'different'},{...scope,term:'1/2569'},{...scope,room:'M2-4'},{...scope,subject:'THAI'}])assert.notEqual(assessmentRosterKey(s,preview([row('00001',.8),row('00002',.9)],s)),key);
+ assert.notEqual(assessmentRosterKey(scope,preview([row('00001',.8)])),key);
+ assert.notEqual(assessmentRosterKey(scope,preview([row('00001',.8),row('00003',.9)])),key);
+ assert.throws(()=>assessmentRosterKey(scope,{...initial,rows:[initial.rows[0],initial.rows[0]]}));
+ const draft=blankAssessment();draft.character[1]='0';draft.reading[3]='3';
+ const out=assessmentReview(scope,changed,{'00001':draft},ENGLISH_SELECTION);
+ const result=out.slice(5).find(r=>r[0]==='00001');
+ assert.deepEqual(result.slice(0,changed.rows[1].cells.length),changed.rows[1].cells);
+ assert.equal(result.slice(-17)[1],0);assert.equal(result.slice(-17)[11],3);
 });
