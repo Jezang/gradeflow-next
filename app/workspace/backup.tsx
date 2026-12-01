@@ -1,17 +1,11 @@
 'use client';
 import {useState,useRef} from 'react';
-import {collection,query,limit,getDocsFromServer,getDocFromServer,doc,runTransaction,serverTimestamp,Timestamp,type DocumentData} from 'firebase/firestore';
+import {collection,query,limit,getDocsFromServer,getDocFromServer,doc,runTransaction,serverTimestamp,type DocumentData} from 'firebase/firestore';
+import {restoreMissingAcademicDraft,serializeBackupValue as serialize} from '../../lib/academic-recovery-firestore';
 import {planAcademicRecovery} from '../../lib/academic-recovery';
 import {ACADEMIC_BACKUP_COLLECTIONS,academicRecoveryPreview} from '../../lib/academic-backup';
 import {firebaseServices} from '../../lib/firebase';
-import {ROOTS,MAX_ROWS,MAX_BYTES,inspectBackup,backupRows,compareBackup,planMasterRecovery,equalBackup,type BackupRow} from '../../lib/backup';
-function serialize(v:unknown):unknown{
- if(v instanceof Timestamp)return {$type:'timestamp',seconds:v.seconds,nanoseconds:v.nanoseconds};
- if(v===null||typeof v==='string'||typeof v==='boolean'||(typeof v==='number'&&Number.isFinite(v)))return v;
- if(Array.isArray(v))return v.map(serialize);
- if(v&&typeof v==='object'&&Object.getPrototypeOf(v)===Object.prototype)return Object.fromEntries(Object.entries(v).map(([k,x])=>[k,serialize(x)]));
- throw Error('พบชนิดข้อมูลที่ไม่รองรับ');
-}
+import {ROOTS,MAX_ROWS,MAX_BYTES,inspectBackup,backupRows,compareBackup,planMasterRecovery,type BackupRow} from '../../lib/backup';
 export default function Backup(){
  const [busy,setBusy]=useState(false),[message,setMessage]=useState(''),[result,setResult]=useState<ReturnType<typeof inspectBackup>|null>(null);const lock=useRef(false);
  const [source,setSource]=useState<BackupRow[]|null>(null),[live,setLive]=useState<BackupRow[]|null>(null),[diff,setDiff]=useState<ReturnType<typeof compareBackup>|null>(null);
@@ -40,16 +34,8 @@ export default function Backup(){
   try{
    for(const row of safeRecovery.eligible){
     if(auth.currentUser?.uid!==actor)throw Error('บัญชีเปลี่ยน');
-    const ref=doc(db,row.path),history=await getDocsFromServer(query(collection(ref,'history'),limit(1)));
-    if(history.metadata.fromCache||history.metadata.hasPendingWrites)throw Error('ตรวจสอบประวัติไม่ได้');
-    if(!history.empty){skipped++;continue}
-    const made=await runTransaction(db,async tx=>{
-     if(auth.currentUser?.uid!==actor)throw Error('บัญชีเปลี่ยน');
-     const target=await tx.get(ref);if(target.exists())return false;
-     for(const parent of row.parents){const snap=await tx.get(doc(db,parent.path));if(!snap.exists()||!equalBackup(serialize(snap.data()),parent.data))throw Error('ข้อมูลอ้างอิงเปลี่ยน กรุณาเปรียบเทียบใหม่')}
-     tx.set(ref,{[row.identityField]:row.identity,values:row.values,revision:1,updatedBy:actor,updatedAt:serverTimestamp()});return true;
-    });
-    if(made)created++;else skipped++;
+    const outcome=await restoreMissingAcademicDraft(db,row,actor,()=>auth.currentUser?.uid);
+    if(outcome==='created')created++;else skipped++;
    }
    setMessage('กู้ฉบับร่าง '+created+' รายการ · ข้าม '+skipped+' รายการ · กรุณาเปรียบเทียบใหม่');
   }catch(e){setMessage('หยุดการกู้คืน: สร้าง '+created+' ข้าม '+skipped+' · '+(e instanceof Error?e.message:'ตรวจสอบสิทธิ์'))}
