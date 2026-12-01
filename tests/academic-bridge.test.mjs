@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {academicPreview,ACADEMIC_HEADERS,sgsClipboardPlan,sgsMockRows,sgsMockFill,SGS_MOCK_KEYS} from '../lib/academic-bridge.ts';
+import test from 'node:test';import assert from 'node:assert/strict';import {academicPreview,ACADEMIC_HEADERS,sgsClipboardPlan,sgsMockRows,sgsMockFill,SGS_MOCK_KEYS,sgsMockPaginatedFill,sgsMockEnglishCharacterFill} from '../lib/academic-bridge.ts';
 const scores=[{weight:30,earned:28,possible:30,complete:true},{weight:20,earned:18,possible:20,complete:true},{weight:30,earned:20,possible:30,complete:true},{weight:20,earned:13.5,possible:20,complete:true}];
 const base={scope:{course:'demo',term:'2/2569',subject:'TEST',room:'demo'},rows:[{id:'00001',name:'Synthetic',scores,percent:79.5}],bonusEnabled:true,bonuses:{'00001':{mid:'5',final:'1'}},policy:{mode:'nearest',decimals:0,threshold:.5},criteria:'80,75,70,65,60,55,50'};
 test('standard four parts stay separate from actual applied bonus and final rounding',()=>{const p=academicPreview(base);assert.equal(p.ready,1);assert.deepEqual(p.rows[0].cells,['00001','Synthetic',28,18,4,50,20,13.5,1,34.5,79.5,84.5,85,'4','พร้อมตรวจทาน']);assert.deepEqual(p.table[4],ACADEMIC_HEADERS)});
@@ -38,4 +38,27 @@ test('synthetic SGS rehearsal blocks all writes for conflicts, duplicate and mis
   assert.throws(()=>sgsMockFill(target,SGS_MOCK_KEYS));assert.equal(JSON.stringify(target),before);
  }
  assert.throws(()=>sgsMockFill(sgsMockRows(),[]));assert.throws(()=>sgsMockFill(sgsMockRows(),['midExam','midExam']));
+});
+
+test('SGS rehearsal verifies every page and matches IDs across pages before fill',()=>{
+ const rows=sgsMockRows(),pages=[rows.slice(0,2),rows.slice(2)],before=JSON.stringify(pages);
+ const result=sgsMockPaginatedFill(pages,2,SGS_MOCK_KEYS);
+ assert.equal(result.filled,12);assert.deepEqual(result.pages.map(p=>p.map(r=>r.id)),[['00003','00002'],['00001']]);
+ assert.equal(result.pages[1][0].values.midExam,'18');assert.equal(JSON.stringify(pages),before);
+ assert.throws(()=>sgsMockPaginatedFill(pages,3,SGS_MOCK_KEYS));
+ assert.throws(()=>sgsMockPaginatedFill([pages[0],pages[0]],2,SGS_MOCK_KEYS));
+ assert.throws(()=>sgsMockPaginatedFill([pages[0],[]],2,SGS_MOCK_KEYS));
+});
+test('SGS English character rehearsal touches only 2,4,5 and preserves null, zero and existing other columns',()=>{
+ const row=id=>({id,values:['3','','1','','','2','3','1','2','3']});
+ const target=[row('00002'),row('00001')],source=[{id:'00001',levels:[3,null,2]},{id:'00002',levels:[0,2,1]}];
+ const before=JSON.stringify(target),result=sgsMockEnglishCharacterFill(target,source);
+ assert.equal(result.filled,5);assert.equal(result.skipped,1);
+ assert.deepEqual(result.rows[0].values,['3','0','1','2','1','2','3','1','2','3']);
+ assert.deepEqual(result.rows[1].values,['3','3','1','','2','2','3','1','2','3']);
+ assert.equal(JSON.stringify(target),before);assert.equal(sgsMockEnglishCharacterFill(result.rows,source).filled,0);
+ assert.throws(()=>sgsMockEnglishCharacterFill(target,[source[0],source[0]]));
+ assert.throws(()=>sgsMockEnglishCharacterFill(target,[source[0],{id:'00003',levels:[1,2,3]}]));
+ assert.throws(()=>sgsMockEnglishCharacterFill(target,[source[0],{id:'00002',levels:[4,2,3]}]));
+ assert.throws(()=>sgsMockEnglishCharacterFill(result.rows,[source[0],{id:'00002',levels:[1,2,1]}]));
 });
