@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {academicPreview,ACADEMIC_HEADERS,sgsClipboardPlan,sgsMockRows,sgsMockFill,SGS_MOCK_KEYS,sgsMockPaginatedFill,sgsMockEnglishCharacterFill,sgsNumberedSlotPlan} from '../lib/academic-bridge.ts';
+import test from 'node:test';import assert from 'node:assert/strict';import {academicPreview,ACADEMIC_HEADERS,sgsClipboardPlan,sgsMockRows,sgsMockFill,SGS_MOCK_KEYS,sgsMockPaginatedFill,sgsMockEnglishCharacterFill,sgsNumberedSlotPlan,sgsStandardPlan} from '../lib/academic-bridge.ts';
 const scores=[{weight:30,earned:28,possible:30,complete:true},{weight:20,earned:18,possible:20,complete:true},{weight:30,earned:20,possible:30,complete:true},{weight:20,earned:13.5,possible:20,complete:true}];
 const base={scope:{course:'demo',term:'2/2569',subject:'TEST',room:'demo'},rows:[{id:'00001',name:'Synthetic',scores,percent:79.5}],bonusEnabled:true,bonuses:{'00001':{mid:'5',final:'1'}},policy:{mode:'nearest',decimals:0,threshold:.5},criteria:'80,75,70,65,60,55,50'};
 test('standard four parts stay separate from actual applied bonus and final rounding',()=>{const p=academicPreview(base);assert.equal(p.ready,1);assert.deepEqual(p.rows[0].cells,['00001','Synthetic',28,18,4,50,20,13.5,1,34.5,79.5,84.5,85,'4','พร้อมตรวจทาน']);assert.deepEqual(p.table[4],ACADEMIC_HEADERS)});
@@ -80,4 +80,21 @@ test('SGS numbered slots reject disabled fields, mismatched maxima, duplicates, 
  assert.throws(()=>sgsNumberedSlotPlan({...f,target:[{...f.target[0],values:{1:'',2:'9',3:''}},f.target[1]]}));
  assert.throws(()=>sgsNumberedSlotPlan({...f,target:[{...f.target[0],values:{1:''}},f.target[1]]}));
  assert.deepEqual(f.target[0].values,{1:'',2:'',3:'preserve'});
+});
+
+test('standard SGS preparation defaults to four components and supports each half independently',()=>{
+ const full=academicPreview(base);
+ assert.deepEqual(sgsStandardPlan(full,'00001','all').fields.map(f=>f.max),[30,20,30,20]);
+ assert.equal(sgsStandardPlan(full,'00001','all').keyed,'00001\t28\t18\t20\t13.5');
+ const first=academicPreview({...base,rows:[{...base.rows[0],percent:null,scores:scores.map((s,i)=>i>=2?{...s,complete:false}:s)}]});
+ assert.equal(sgsStandardPlan(first,'00001','mid').keyed,'00001\t28\t18');
+ assert.throws(()=>sgsStandardPlan(first,'00001','all'));assert.throws(()=>sgsStandardPlan(first,'00001','final'));
+ const second=academicPreview({...base,rows:[{...base.rows[0],percent:null,scores:scores.map((s,i)=>i<2?{...s,complete:false}:s)}]});
+ assert.equal(sgsStandardPlan(second,'00001','final').keyed,'00001\t20\t13.5');
+ assert.throws(()=>sgsStandardPlan(second,'00001','mid'));
+ assert.throws(()=>sgsStandardPlan(full,'00002','all'));assert.throws(()=>sgsStandardPlan(full,'00001','invalid'));
+ const invalid=academicPreview({...base,bonuses:{'00001':{mid:'invalid',final:'0'}}});
+ assert.throws(()=>sgsStandardPlan(invalid,'00001','mid'));
+ const zeros=academicPreview({...base,rows:[{...base.rows[0],percent:0,scores:scores.map(s=>({...s,earned:0}))}]});
+ assert.equal(sgsStandardPlan(zeros,'00001','all').keyed,'00001\t0\t0\t0\t0');
 });
