@@ -147,3 +147,42 @@ export function buildReviewHistory(scope:string,max:number,rows:readonly ReviewR
  if(new TextEncoder().encode(JSON.stringify(result)).length>reviewDraftMaxBytes)throw Error('ประวัติเกินขนาดกำหนด');
  return result;
 }
+
+// Review journals are not write receipts. Recovery is a hypothetical comparison only.
+export type RecoveryPreviewRow={studentId:string;row:number;destination:ReviewChoice;before:Score;proposed:number;current:Score;state:'candidate'|'unchanged'|'changed'|'blocked'|'blankReview'};
+export function previewReviewRecovery(raw:string,scope:string,max:number,rows:readonly ReviewRow[]):{recordedAt:string;rows:RecoveryPreviewRow[]}{
+ if(!scope||!Number.isFinite(max)||max<=0||new TextEncoder().encode(raw).length>reviewDraftMaxBytes)throw Error('ไฟล์ประวัติไม่ถูกต้อง');
+ const roster=memoryRoster(rows);
+ let data:any;
+ try{data=JSON.parse(raw)}catch{throw Error('ไฟล์ประวัติไม่ถูกต้อง')}
+ if(data?.version!==1||data.kind!=='gradeflow-sync-review-journal'||data.writeStatus!=='not-written'||!Array.isArray(data.records)||!data.records.length||data.records.length>10)throw Error('รองรับเฉพาะประวัติการตรวจที่ยังไม่เขียนคะแนน');
+ const record=data.records[data.records.length-1];
+ if(record?.version!==1||record.kind!=='gradeflow-sync-review-history'||record.writeStatus!=='not-written'||record.scope!==scope||record.max!==max||!Array.isArray(record.entries)||record.entries.length!==roster.size||typeof record.recordedAt!=='string')throw Error('ประวัติไม่ตรงกับขอบเขตปัจจุบัน');
+ const oldRows:ReviewRow[]=[],choices:[string,ReviewChoice][]=[],baselines=new Map<string,number>(),seen=new Set<string>();
+ for(const e of record.entries){
+  if(!e||typeof e.studentId!=='string'||seen.has(e.studentId)||roster.get(e.studentId)?.row!==e.row||!roster.has(e.studentId)||!['same','toWeb','toSheet','conflict','protected','invalid','clearReview'].includes(e.state))throw Error('รายการประวัติไม่ถูกต้องหรือรายชื่อเปลี่ยน');
+  if((e.web!==null&&!validMemoryScore(e.web,max))||(e.sheet!==null&&!validMemoryScore(e.sheet,max)))throw Error('คะแนนในประวัติไม่ถูกต้อง');
+  seen.add(e.studentId);oldRows.push({studentId:e.studentId,row:e.row,webScore:e.web,sheetScore:e.sheet,state:e.state});
+  if(e.choice!==undefined){if(e.choice!=='web'&&e.choice!=='sheet')throw Error('ตัวเลือกไม่ถูกต้อง');choices.push([e.studentId,e.choice]);}
+  if(e.baseline!==undefined){if(!validMemoryScore(e.baseline,max))throw Error('คะแนนร่วมเดิมไม่ถูกต้อง');baselines.set(e.studentId,e.baseline);}
+ }
+ const verified=buildReviewHistory(scope,max,oldRows,Object.fromEntries(choices),baselines,record.recordedAt);
+ const output:RecoveryPreviewRow[]=[];
+ for(let i=0;i<verified.entries.length;i++){
+  const e=verified.entries[i],saved=record.entries[i];
+  if(e.proposed!==saved.proposed||e.destination!==saved.destination||e.web!==saved.web||e.sheet!==saved.sheet)throw Error('ข้อเสนอในประวัติไม่ตรงกับคะแนนเดิม');
+  if(e.proposed===undefined||!e.destination)continue;
+  const current=roster.get(e.studentId)!;
+  const before=e.destination==='web'?e.web:e.sheet;
+  const target=e.destination==='web'?current.webScore:current.sheetScore;
+  const source=e.destination==='web'?current.sheetScore:current.webScore;
+  const score=validMemoryScore(target,max)?target:null;
+  const targetBlank=target===null||target===undefined||target==='';
+  const state:RecoveryPreviewRow['state']=current.state==='protected'||current.state==='invalid'||(!targetBlank&&score===null)?'blocked'
+   :before===null?'blankReview'
+   :score===before?'unchanged'
+   :score===e.proposed&&source===e.proposed?'candidate':'changed';
+  output.push({studentId:e.studentId,row:e.row,destination:e.destination,before,proposed:e.proposed,current:score,state});
+ }
+ return {recordedAt:verified.recordedAt,rows:output};
+}
