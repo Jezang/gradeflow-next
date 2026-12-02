@@ -6,6 +6,10 @@ on:
       - 'lib/sakura-*.ts'
       - 'tests/sakura-life-emulator-browser.spec.mjs'
       - 'playwright.sakura-emulator.config.mjs'
+      - 'playwright.sakura-next.config.mjs'
+      - 'tests/sakura-life-next.spec.mjs'
+      - 'app/local/sakura-life-rehearsal/**'
+      - 'scripts/sakura-*.d.mts'
       - '.github/workflows/sakura-emulator-browser.yml'
       - 'package*.json'
   workflow_dispatch:
@@ -35,4 +39,4 @@ jobs:
       - run: npm install --no-save --package-lock=false --no-audit --no-fund @playwright/test@1.56.1 esbuild@0.25.0
       # Bundle only the test service as ESM; keep the application package type unchanged.
       - run: npx --no-install esbuild scripts/sakura-wallet-emulator.mjs --bundle --platform=node --format=esm --packages=external --outfile=tests/.sakura-emulator-service.mjs
-      - run: npx --yes firebase-tools@14 emulators:exec --only firestore --project demo-gradeflow "npx playwright test --config=playwright.sakura-emulator.config.mjs"
+      - run: npx --yes firebase-tools@14 emulators:exec --only firestore --project demo-gradeflow "npx playwright test --config=playwright.sakura-emulator.config.mjs && npx playwright test --config=playwright.sakura-next.config.mjs"
