@@ -20,14 +20,16 @@ test('Next local UI persists student data and restricts teacher role',async({pag
   };
   const load=async p=>{await p.getByRole('button',{name:'โหลดข้อมูลใหม่'}).click();await expect(p.getByTestId('status')).toHaveText('สำเร็จ')};
   await bind(page,'student-fixture');await page.setViewportSize({width:320,height:700});await page.goto(path);await load(page);
-  await page.getByLabel('สัตว์เลี้ยง',{exact:true}).selectOption('rabbit');await expect(page.getByTestId('home')).toHaveText('cottage / sakura / rabbit');
-  await page.getByLabel('ตัวละคร',{exact:true}).selectOption('bear');await expect(page.getByTestId('profile')).toHaveText('bear');
+  await expect(page.getByTestId('home')).toHaveText('cottage / sakura / cat');await expect(page.getByTestId('profile')).toHaveText('cat');
+  await expect(page.getByRole('combobox',{name:'สัตว์เลี้ยง',exact:true})).toBeEnabled();
+  await page.getByRole('combobox',{name:'สัตว์เลี้ยง',exact:true}).selectOption('rabbit');await expect(page.getByTestId('home')).toHaveText('cottage / sakura / rabbit');
+  await page.getByRole('combobox',{name:'ตัวละคร',exact:true}).selectOption('bear');await expect(page.getByTestId('profile')).toHaveText('bear');
   await page.getByRole('button',{name:'ปลูกซากุระ',exact:true}).first().click();await expect(page.getByTestId('plot-0')).toHaveText('sakura / 0');
   await page.getByRole('button',{name:'Matcha Starter',exact:true}).click();await expect(page.getByTestId('outfit')).toHaveText('ชุด: mint');
   await expect(page.getByRole('button',{name:'Magic Academy',exact:true})).toHaveCount(0);
   await page.getByRole('button',{name:'ให้อาหาร',exact:true}).click();await expect(page.getByRole('progressbar',{name:'อิ่ม'})).toHaveAttribute('value','80');
   await page.getByRole('button',{name:'3 · ว่าง',exact:true}).click();
-  await page.getByLabel('เฟอร์นิเจอร์',{exact:true}).selectOption('lamp');await expect(page.getByRole('button',{name:'3 · โคมไฟดาว',exact:true})).toBeVisible();
+  await page.getByRole('combobox',{name:'เฟอร์นิเจอร์',exact:true}).selectOption('lamp');await expect(page.getByRole('button',{name:'3 · โคมไฟดาว',exact:true})).toBeVisible();
   await page.reload();await load(page);await expect(page.getByTestId('home')).toHaveText('cottage / sakura / rabbit');await expect(page.getByTestId('profile')).toHaveText('bear');await expect(page.getByTestId('plot-0')).toHaveText('sakura / 0');
   await expect(page.getByTestId('outfit')).toHaveText('ชุด: mint');await expect(page.getByRole('progressbar',{name:'อิ่ม'})).toHaveAttribute('value','80');await expect(page.getByRole('button',{name:'3 · โคมไฟดาว',exact:true})).toBeVisible();
   for(let i=0;i<3;i++){await page.getByRole('button',{name:'รดน้ำ',exact:true}).click();await expect(page.getByTestId('plot-0')).toHaveText('sakura / '+(i+1))}
@@ -36,7 +38,7 @@ test('Next local UI persists student data and restricts teacher role',async({pag
   await page.goto(path+'?view=teacher');await page.getByRole('button',{name:'โหลดข้อมูลใหม่'}).click();await expect(page.getByTestId('status')).toHaveText('ไม่สำเร็จ กรุณาโหลดข้อมูลใหม่');await expect(page.getByRole('button',{name:'บันทึกนโยบาย'})).toBeDisabled();
   context=await browser.newContext({viewport:{width:320,height:700},serviceWorkers:'block'});const teacher=await context.newPage();await bind(teacher,'teacher-fixture');
   await teacher.goto(base+path+'?view=teacher');await load(teacher);await expect(teacher.getByTestId('policy')).toHaveText('0 / - / true');
-  await teacher.getByLabel('เทศกาล',{exact:true}).selectOption('magic');await teacher.getByLabel('อนุญาตเยี่ยมบ้าน').uncheck();await teacher.getByRole('button',{name:'บันทึกนโยบาย'}).click();await expect(teacher.getByTestId('policy')).toHaveText('1 / magic / false');
+  await teacher.getByRole('combobox',{name:'เทศกาล',exact:true}).selectOption('magic');await teacher.getByLabel('อนุญาตเยี่ยมบ้าน').uncheck();await teacher.getByRole('button',{name:'บันทึกนโยบาย'}).click();await expect(teacher.getByTestId('policy')).toHaveText('1 / magic / false');
   expect((await db.doc('portalConfig/student').get()).get('enabled')).toBe(false);expect((await db.doc('sakuraWalletRehearsal/demo-1').get()).exists).toBe(false);
   expect(await teacher.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1)).toBe(true);
  }finally{await context?.close();await conn.close()}
