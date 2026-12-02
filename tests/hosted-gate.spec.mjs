@@ -24,7 +24,12 @@ for(const [path,heading] of routes)test('hosted gate '+path,async({page})=>{
  }else await expect(page.getByRole('heading',{name:heading,exact:true})).toHaveCount(0);
  expect(external).toEqual([]);
 });
+test('closed gate returns HTTP 404 for the Sakura Life rehearsal',async({request})=>{
+ const response=await request.get('/local/sakura-life-rehearsal',{maxRedirects:0});
+ expect(response.status()).toBe(404);
+});
 test('hosted simulation never exposes development-only harnesses',async({request})=>{
+ test.skip(process.env.GF_HOSTED_GATE_SCENARIO==='local-opt-in-off','Other local harnesses have their own gates');
  for(const path of ['/local/sakura-rehearsal','/local/mobile-rehearsal'])expect((await request.get(path)).status()).toBe(404);
 });
 

@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'app/staging/**'
+      - 'app/local/sakura-life-rehearsal/**'
       - 'lib/staging-demo-gate.ts'
       - 'lib/firebase-environment.ts'
       - 'next.config.mjs'
@@ -27,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [valid-preview, missing-config, production-mode, write-pilot, student-portal]
+        scenario: [valid-preview, missing-config, production-mode, write-pilot, student-portal, local-opt-in-off]
     env:
       GF_HOSTED_GATE_SCENARIO: ${{ matrix.scenario }}
     steps:
