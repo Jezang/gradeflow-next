@@ -23,7 +23,15 @@ test('Next local UI persists student data and restricts teacher role',async({pag
   await page.getByLabel('สัตว์เลี้ยง',{exact:true}).selectOption('rabbit');await expect(page.getByTestId('home')).toHaveText('cottage / sakura / rabbit');
   await page.getByLabel('ตัวละคร',{exact:true}).selectOption('bear');await expect(page.getByTestId('profile')).toHaveText('bear');
   await page.getByRole('button',{name:'ปลูกซากุระ',exact:true}).first().click();await expect(page.getByTestId('plot-0')).toHaveText('sakura / 0');
+  await page.getByRole('button',{name:'Matcha Starter',exact:true}).click();await expect(page.getByTestId('outfit')).toHaveText('ชุด: mint');
+  await expect(page.getByRole('button',{name:'Magic Academy',exact:true})).toHaveCount(0);
+  await page.getByRole('button',{name:'ให้อาหาร',exact:true}).click();await expect(page.getByRole('progressbar',{name:'อิ่ม'})).toHaveAttribute('value','80');
+  await page.getByRole('button',{name:'3 · ว่าง',exact:true}).click();
+  await page.getByLabel('เฟอร์นิเจอร์',{exact:true}).selectOption('lamp');await expect(page.getByRole('button',{name:'3 · โคมไฟดาว',exact:true})).toBeVisible();
   await page.reload();await load(page);await expect(page.getByTestId('home')).toHaveText('cottage / sakura / rabbit');await expect(page.getByTestId('profile')).toHaveText('bear');await expect(page.getByTestId('plot-0')).toHaveText('sakura / 0');
+  await expect(page.getByTestId('outfit')).toHaveText('ชุด: mint');await expect(page.getByRole('progressbar',{name:'อิ่ม'})).toHaveAttribute('value','80');await expect(page.getByRole('button',{name:'3 · โคมไฟดาว',exact:true})).toBeVisible();
+  for(let i=0;i<3;i++){await page.getByRole('button',{name:'รดน้ำ',exact:true}).click();await expect(page.getByTestId('plot-0')).toHaveText('sakura / '+(i+1))}
+  await page.getByRole('button',{name:'เก็บดอกไม้',exact:true}).click();await expect(page.getByTestId('collection')).toHaveText('sakura');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1)).toBe(true);
   await page.goto(path+'?view=teacher');await page.getByRole('button',{name:'โหลดข้อมูลใหม่'}).click();await expect(page.getByTestId('status')).toHaveText('ไม่สำเร็จ กรุณาโหลดข้อมูลใหม่');await expect(page.getByRole('button',{name:'บันทึกนโยบาย'})).toBeDisabled();
   context=await browser.newContext({viewport:{width:320,height:700},serviceWorkers:'block'});const teacher=await context.newPage();await bind(teacher,'teacher-fixture');
