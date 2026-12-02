@@ -1,0 +1,35 @@
+import {test,expect} from '@playwright/test';
+import {randomUUID} from 'node:crypto';
+import {openWalletEmulator,authorizedLifeRehearsalOperation} from './.sakura-emulator-service.mjs';
+const base='http://127.0.0.1:3000',path='/local/sakura-life-rehearsal';
+test('Next local UI is inert without a bound test operation',async({page})=>{
+ await page.goto(path);await expect(page.getByRole('button',{name:'โหลดข้อมูลใหม่'})).toBeDisabled();
+ await expect(page.getByTestId('status')).toHaveText('ยังไม่ได้เชื่อมชุดทดสอบ');
+});
+test('Next local UI persists student data and restricts teacher role',async({page,browser})=>{
+ const conn=openWalletEmulator('demo-gf-wallet-'+randomUUID().slice(0,8)),db=conn.db,course='teachingAssignments/demo-wallet-course';
+ let context;
+ try{
+  const batch=db.batch();
+  for(const [path,data] of [['portalConfig/student',{enabled:false}],['sakuraLifeConfig/rehearsal',{enabled:true,mode:'emulator-only',realScoreWrites:false,sgsEnabled:false}],[course,{teacherUid:'teacher-fixture',active:true}],['profiles/teacher-fixture',{role:'teacher',active:true}],[course+'/roster/demo-1',{studentId:'demo-1',active:true}],['students/demo-1',{active:true}],['studentPortalBindings/student-fixture',{uid:'student-fixture',studentId:'demo-1',active:true,credentialVersion:'v1',minAuthTime:0}],['studentPortalOwners/demo-1',{uid:'student-fixture',studentId:'demo-1'}]])batch.set(db.doc(path),data);
+  await batch.commit();
+  const verifier={async verifyIdToken(token,revoked){expect(revoked).toBe(true);if(token==='teacher-fixture')return {uid:token,email_verified:true};if(token!=='student-fixture')throw Error('Invalid fixture');return {uid:token,firebase:{sign_in_provider:'custom'},gradeflowStudentSession:'v1',auth_time:100}}};
+  const bind=async(p,token)=>{
+   await p.context().route('**/*',route=>new URL(route.request().url()).origin===base?route.continue():route.abort());
+   await p.exposeBinding('__sakuraRehearsalOperation',({frame},action)=>{if(frame!==p.mainFrame()||new URL(frame.url()).origin!==base||new URL(frame.url()).pathname!==path)throw Error('Invalid frame');return authorizedLifeRehearsalOperation(db,verifier,token,'demo-1',action)});
+  };
+  const load=async p=>{await p.getByRole('button',{name:'โหลดข้อมูลใหม่'}).click();await expect(p.getByTestId('status')).toHaveText('สำเร็จ')};
+  await bind(page,'student-fixture');await page.setViewportSize({width:320,height:700});await page.goto(path);await load(page);
+  await page.getByLabel('สัตว์เลี้ยง',{exact:true}).selectOption('rabbit');await expect(page.getByTestId('home')).toHaveText('cottage / sakura / rabbit');
+  await page.getByLabel('ตัวละคร',{exact:true}).selectOption('bear');await expect(page.getByTestId('profile')).toHaveText('bear');
+  await page.getByRole('button',{name:'ปลูกซากุระ',exact:true}).first().click();await expect(page.getByTestId('plot-0')).toHaveText('sakura / 0');
+  await page.reload();await load(page);await expect(page.getByTestId('home')).toHaveText('cottage / sakura / rabbit');await expect(page.getByTestId('profile')).toHaveText('bear');await expect(page.getByTestId('plot-0')).toHaveText('sakura / 0');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1)).toBe(true);
+  await page.goto(path+'?view=teacher');await page.getByRole('button',{name:'โหลดข้อมูลใหม่'}).click();await expect(page.getByTestId('status')).toHaveText('ไม่สำเร็จ กรุณาโหลดข้อมูลใหม่');await expect(page.getByRole('button',{name:'บันทึกนโยบาย'})).toBeDisabled();
+  context=await browser.newContext({viewport:{width:320,height:700},serviceWorkers:'block'});const teacher=await context.newPage();await bind(teacher,'teacher-fixture');
+  await teacher.goto(base+path+'?view=teacher');await load(teacher);await expect(teacher.getByTestId('policy')).toHaveText('0 / - / true');
+  await teacher.getByLabel('เทศกาล',{exact:true}).selectOption('magic');await teacher.getByLabel('อนุญาตเยี่ยมบ้าน').uncheck();await teacher.getByRole('button',{name:'บันทึกนโยบาย'}).click();await expect(teacher.getByTestId('policy')).toHaveText('1 / magic / false');
+  expect((await db.doc('portalConfig/student').get()).get('enabled')).toBe(false);expect((await db.doc('sakuraWalletRehearsal/demo-1').get()).exists).toBe(false);
+  expect(await teacher.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1)).toBe(true);
+ }finally{await context?.close();await conn.close()}
+});
