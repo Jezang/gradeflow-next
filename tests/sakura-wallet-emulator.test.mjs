@@ -415,3 +415,65 @@ test('dedicated life rehearsal works only with portal closed, explicit local gat
   assert.equal((await portal.get()).get('enabled'),false);
  }finally{await conn.close()}
 });
+
+test('local UI adapter binds dedicated emulator operations to one verified actor and revision stream',async()=>{
+ const {createRehearsalUiAdapter:create}=await import('../scripts/sakura-life-ui-adapter.mjs');
+ const project='demo-gf-wallet-'+randomUUID().slice(0,8),conn=openWalletEmulator(project),db=conn.db;
+ const sid='demo-1',uid='adapter-student',tid='adapter-teacher',course='teachingAssignments/demo-wallet-course';
+ const valid={enabled:true,mode:'emulator-only',realScoreWrites:false,sgsEnabled:false};
+ let ui,other,teacher;
+ try{
+  const batch=db.batch();
+  for(const [path,data] of [
+   ['portalConfig/student',{enabled:false}],['sakuraLifeConfig/rehearsal',valid],
+   [course,{teacherUid:tid,active:true}],[course+'/roster/'+sid,{studentId:sid,active:true}],['students/'+sid,{active:true}],
+   [course+'/roster/demo-2',{studentId:'demo-2',active:true}],['students/demo-2',{active:true}],
+   ['studentPortalBindings/'+uid,{uid,studentId:sid,active:true,credentialVersion:'v1',minAuthTime:0}],
+   ['studentPortalOwners/'+sid,{uid,studentId:sid}],['profiles/'+tid,{role:'teacher',active:true}],
+   ['studentPortalBindings/other-student',{uid:'other-student',studentId:'demo-2',active:true,credentialVersion:'v1',minAuthTime:0}],
+   ['studentPortalOwners/demo-2',{uid:'other-student',studentId:'demo-2'}]
+  ])batch.set(db.doc(path),data);
+  await batch.commit();
+  const studentIdentity=id=>({uid:id,firebase:{sign_in_provider:'custom'},gradeflowStudentSession:'v1',auth_time:100});
+  const identities={student:studentIdentity(uid),other:studentIdentity('other-student'),teacher:{uid:tid,email_verified:true}};
+  const verifier={async verifyIdToken(token,revoked){assert.equal(revoked,true);if(!Object.hasOwn(identities,token))throw Error('Invalid token');return identities[token]}};
+  const bind=(token,student)=>create(action=>authorizedLifeRehearsalOperation(db,verifier,token,student,action));
+  ui=bind('student',sid);other=bind('other','demo-2');teacher=bind('teacher',sid);
+  for(const scope of ['life','profile','village'])await ui.load(scope);
+  assert.equal(ui.snapshot().life.revision,0);
+  await ui.home({kind:'pet',pet:'rabbit'});
+  await ui.garden({kind:'plant',plot:0,seed:'sakura'});
+  await ui.animal('bear');
+  assert.equal(ui.snapshot().life.revision,2);
+  assert.equal(ui.snapshot().profile.revision,1);
+  assert.equal(ui.snapshot().village.revision,0);
+  await ui.sharing(true);
+  await other.load('life');assert.equal(other.snapshot().life.home.pet,'cat');assert.equal(other.snapshot().life.revision,0);
+  await other.load('profile');assert.equal(other.snapshot().profile.animal,'cat');
+  await assert.rejects(ui.villageControl('magic',false));
+  assert.equal(ui.snapshot().life,null);
+  await assert.rejects(teacher.load('life'));
+  // Teacher mutation needs a read revision; dedicated service village-read is student scoped.
+  // Obtain policy through the verified student path; no teacher UI bypass is introduced.
+  const policy=(await ui.load('village')).state;
+  await authorizedLifeRehearsalOperation(db,verifier,'teacher',sid,{kind:'village-control',revision:policy.revision,festival:'magic',visitsEnabled:false});
+  await ui.load('village');assert.equal(ui.snapshot().village.festival,'magic');assert.equal(ui.snapshot().village.visitsEnabled,false);
+  await ui.load('life');
+  const second=bind('student',sid);
+  try{
+   await second.load('life');
+   await ui.home({kind:'theme',theme:'mint'});
+   await assert.rejects(second.home({kind:'theme',theme:'magic'}),/Stale life revision/);
+   assert.equal(second.snapshot().life,null);
+   await second.load('life');assert.equal(second.snapshot().life.home.theme,'mint');
+  }finally{second.close()}
+  await db.doc('sakuraLifeConfig/rehearsal').set({...valid,enabled:false});
+  await assert.rejects(ui.load('life'));assert.equal(ui.snapshot().life,null);
+  await db.doc('sakuraLifeConfig/rehearsal').set(valid);
+  ui.close();await assert.rejects(ui.load('life'));
+  const reopened=bind('student',sid);
+  try{await reopened.load('life');assert.equal(reopened.snapshot().life.home.pet,'rabbit');assert.equal(reopened.snapshot().life.garden.plots[0].seed,'sakura');assert.equal(reopened.snapshot().life.shared,true)}finally{reopened.close()}
+  assert.equal((await db.doc('sakuraWalletRehearsal/'+sid).get()).exists,false);
+  assert.equal((await db.doc('portalConfig/student').get()).get('enabled'),false);
+ }finally{ui?.close();other?.close();teacher?.close();await conn.close()}
+});
