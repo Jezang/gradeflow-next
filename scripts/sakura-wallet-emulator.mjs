@@ -96,7 +96,7 @@ export async function authorizedWalletOperation(db,verifier,token,student,action
 }
 // Separate, local-only rehearsal boundary. Never import into an application route.
 // The dedicated path deliberately cannot award points, review scores, or spend Petals.
-const LIFE_ONLY=new Set(['life-read','life-home','life-garden','life-sharing','profile-read','profile-animal','profile-equip','profile-reset','village-read','village-control','village-visit','village-heart','life-gift-control','life-gift-claim','village-teacher-read','life-gift-read']);
+const LIFE_ONLY=new Set(['life-read','life-home','life-garden','life-sharing','profile-read','profile-animal','profile-equip','profile-reset','village-read','village-control','village-visit','village-heart','life-gift-control','life-gift-claim','village-teacher-read','life-gift-read','life-inventory-read']);
 export async function authorizedLifeRehearsalOperation(db,verifier,token,student,action){
  if(process.env.VERCEL||process.env.VERCEL_ENV||process.env.NODE_ENV==='production'||!action||!LIFE_ONLY.has(action.kind))throw Error('Dedicated local life rehearsal only');
  // Snapshot the request before awaiting identity verification to prevent action mutation.
@@ -108,7 +108,7 @@ async function authorizedOperation(db,verifier,token,student,action,lifeOnly){
  const identity=await verifier.verifyIdToken(token,true);
  if(!safeUid(identity?.uid))throw Error('Invalid identity');
  const uid=identity.uid,review=['review','life-gift-control','village-control','village-teacher-read'].includes(action.kind);
- if(!lifeOnly&&['village-teacher-read','life-gift-read'].includes(action.kind))throw Error('Dedicated life rehearsal only');
+ if(!lifeOnly&&['village-teacher-read','life-gift-read','life-inventory-read'].includes(action.kind))throw Error('Dedicated life rehearsal only');
  const authorize=async tx=>{
   const course=db.doc('teachingAssignments/'+COURSE);
   const [gate,assignment,roster,record]=await tx.getAll(db.doc('portalConfig/student'),course,course.collection('roster').doc(student),db.doc('students/'+student));
@@ -128,6 +128,12 @@ async function authorizedOperation(db,verifier,token,student,action,lifeOnly){
   }
   return uid;
  };
+ if(action.kind==='life-inventory-read')return db.runTransaction(async tx=>{
+  await authorize(tx);
+  const owned=storedWallet(await tx.get(db.doc('sakuraWalletRehearsal/'+student))).owned;
+  const allowed=catalog=>catalog.filter(x=>x.cost===0||owned.includes(x.id)).map(x=>x.id);
+  return {houses:allowed(HOUSE_CATALOG),furniture:allowed(ROOM_ITEMS),costumes:allowed(COSTUME_CATALOG)};
+ });
  if(['village-control','village-read','village-visit','village-heart','village-teacher-read'].includes(action.kind))return villageOperation(db,student,action,authorize);
  if(['life-read','life-home','life-garden','life-sharing'].includes(action.kind))return lifeOperation(db,student,action,authorize);
  if(['profile-read','profile-animal','profile-equip','profile-reset'].includes(action.kind))return profileOperation(db,student,action,authorize);
