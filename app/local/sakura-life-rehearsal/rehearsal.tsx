@@ -24,12 +24,13 @@ export default function SakuraRehearsal({teacher}:{teacher:boolean}){
   ref.current=session;setReady(true);setStatus('พร้อมโหลดข้อมูลจำลอง');
   return ()=>{ref.current=null;session.life.close();session.village.close();lock.current=false;};
  },[teacher]);
- async function run(task:(s:Session)=>Promise<unknown>){
+ async function run(task:(s:Session)=>Promise<unknown>,keepPeer=false){
   const s=ref.current;if(!s||lock.current)return;
   lock.current=true;setBusy(true);setStatus('กำลังดำเนินการ');
   setVillage(null); // Do not display a previously authorized peer during another request.
+  if(!keepPeer)s.village.leave();
   try{const result=await task(s);if(result===false)throw Error('Reload required');if(ref.current===s)setStatus('สำเร็จ');}
-  catch{if(ref.current===s)setStatus('ไม่สำเร็จ กรุณาโหลดข้อมูลใหม่');}
+  catch{if(ref.current===s){s.village.leave();setStatus('ไม่สำเร็จ กรุณาโหลดข้อมูลใหม่');}}
   finally{if(ref.current===s){
    const l=s.life.snapshot(),v=s.village.snapshot();setLife(l);setVillage(v);
    if(v.policy){setFestival(v.policy.festival);setVisits(v.policy.visitsEnabled)}
@@ -55,7 +56,7 @@ export default function SakuraRehearsal({teacher}:{teacher:boolean}){
  <label><input type="checkbox" checked={!!life?.life?.shared} onChange={e=>run(s=>s.life.sharing(e.target.checked))}/> เปิดบ้านให้เพื่อนชม</label></>}</fieldset>
  <fieldset className="sr-card" disabled={disabled||!p}><legend>โปรไฟล์</legend>{p&&<><div className="sr-avatar"><AvatarScene config={p.config}/></div><label>ตัวละคร<select value={p.animal} onChange={e=>run(s=>s.life.animal(e.target.value as typeof p.animal))}>{PETS.map(x=><option value={x} key={x}>{labels[x]}</option>)}</select></label><p data-testid="profile">{p.animal}</p></>}</fieldset>
  <fieldset className="sr-card" disabled={disabled||!g}><legend>สวนดอกไม้</legend>{g?.plots.map((plant,i)=><div key={i} className="sr-plot"><strong>แปลง {i+1}</strong><span data-testid={'plot-'+i}>{plant?plant.seed+' / '+plant.growth:'ว่าง'}</span>{plant?<button onClick={()=>run(s=>s.life.garden({kind:plant.growth===3?'harvest':'water',plot:i}))}>{plant.growth===3?'เก็บดอกไม้':'รดน้ำ'}</button>:SEEDS.map(seed=><button key={seed.id} onClick={()=>run(s=>s.life.garden({kind:'plant',plot:i,seed:seed.id}))}>ปลูก{seed.name}</button>)}</div>)}</fieldset>
- <fieldset className="sr-card" disabled={disabled||!h}><legend>หมู่บ้านและของขวัญ</legend><button onClick={()=>run(s=>s.village.visit('demo-2'))}>เยี่ยมบ้านเพื่อนจำลอง</button>{village?.peer&&<><p data-testid="peer">{village.peer.home.pet} / {village.peer.hearted?'hearted':'not-hearted'}</p><button disabled={village.peer.hearted} onClick={()=>run(s=>s.village.heart())}>ส่งหัวใจ</button></>}
+ <fieldset className="sr-card" disabled={disabled||!h}><legend>หมู่บ้านและของขวัญ</legend><button onClick={()=>run(s=>s.village.visit('demo-2'))}>เยี่ยมบ้านเพื่อนจำลอง</button>{village?.peer&&<><p data-testid="peer">{village.peer.home.pet} / {village.peer.hearted?'hearted':'not-hearted'}</p><button disabled={village.peer.hearted} onClick={()=>run(s=>s.village.heart(),true)}>ส่งหัวใจ</button></>}
  <button onClick={()=>run(s=>s.village.giftRead())}>ตรวจของขวัญ</button><p data-testid="gift">{village?.gift?.item??'ไม่มีของขวัญ'}</p><button disabled={!village?.gift?.claimable} onClick={()=>run(s=>s.village.claim())}>รับของขวัญฟรี</button></fieldset></>}
  </main>;
 }
