@@ -83,3 +83,68 @@ test('browser Life/Profile/Village uses bound local emulator service only',async
   expect(blocked).toEqual([]);
  }finally{await conn.close()}
 });
+
+test('teacher browser manager loads policy, handles stale revisions and controls free gifts',async({page})=>{
+ const project='demo-gf-wallet-'+randomUUID().slice(0,8),conn=openWalletEmulator(project),db=conn.db,course='teachingAssignments/demo-wallet-course';
+ const config={enabled:true,mode:'emulator-only',realScoreWrites:false,sgsEnabled:false};
+ const denied=[];
+ const teacherHtml=`<!doctype html><html lang="th"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Teacher Village Rehearsal</title>
+ <style>*{box-sizing:border-box}body{margin:0;padding:12px;background:#fff1f6;color:#4c3a4b;font:16px system-ui}main{max-width:600px;margin:auto}section{display:grid;gap:12px;padding:12px;background:white;border-radius:16px}button,select{max-width:100%;min-height:44px;font:inherit}output{overflow-wrap:anywhere}</style>
+ <main><h1>Teacher Village Manager</h1><section><output id="status" role="status">loading</output><output id="policy"></output><label>เทศกาล<select id="festival"><option value="sakura">Sakura</option><option value="christmas">Christmas</option><option value="magic">Magic</option></select></label><label><input id="visits" type="checkbox"> อนุญาตเยี่ยมบ้าน</label><button id="save">บันทึกนโยบาย</button><button id="reload">โหลดนโยบายใหม่</button><label>ของขวัญ<select id="gift"><option value="">ปิดการแจก</option><option value="mushroom-chair">เก้าอี้เห็ด</option></select></label><button id="gift-save">บันทึกของขวัญ</button></section></main>
+ <script type="module">
+ import {createVillageSession} from '/sakura-village-session.mjs';
+ const v=createVillageSession(action=>window.teacherOperation(action)),by=id=>document.getElementById(id);
+ let busy=false;
+ const render=()=>{const s=v.snapshot();by('policy').textContent=s.policy?[s.policy.revision,s.policy.festival??'-',s.policy.visitsEnabled,s.gift?.item??'-'].join(' / '):'';if(s.policy){by('festival').value=s.policy.festival??'sakura';by('visits').checked=s.policy.visitsEnabled;by('gift').value=s.gift?.item??'';}by('save').disabled=busy||!s.policy;by('gift-save').disabled=busy||!s.policy;by('reload').disabled=busy;};
+ const run=async task=>{if(busy)return;busy=true;by('status').textContent='saving';render();try{await task();by('status').textContent='saved'}catch{by('status').textContent='reload-required'}finally{busy=false;render()}};
+ by('reload').onclick=()=>run(()=>v.teacherRead());
+ by('save').onclick=()=>{const festival=by('festival').value,visits=by('visits').checked;return run(()=>v.teacherControl(festival,visits))};
+ by('gift-save').onclick=()=>{const item=by('gift').value||null;return run(()=>v.giftControl(item))};
+ await run(()=>v.teacherRead());document.body.dataset.ready='true';
+ </script>`;
+ try{
+  const batch=db.batch();
+  for(const [path,data] of [['portalConfig/student',{enabled:false}],['sakuraLifeConfig/rehearsal',config],[course,{teacherUid:'teacher-fixture',active:true}],['profiles/teacher-fixture',{role:'teacher',active:true}],['profiles/unassigned-teacher',{role:'teacher',active:true}],[course+'/roster/demo-1',{studentId:'demo-1',active:true}],['students/demo-1',{active:true}],['studentPortalBindings/student-fixture',{uid:'student-fixture',studentId:'demo-1',active:true,credentialVersion:'v1',minAuthTime:0}],['studentPortalOwners/demo-1',{uid:'student-fixture',studentId:'demo-1'}]])batch.set(db.doc(path),data);
+  await batch.commit();
+  const verifier={async verifyIdToken(token,revoked){expect(revoked).toBe(true);if(['teacher-fixture','unassigned-teacher'].includes(token))return {uid:token,email_verified:true};if(token!=='student-fixture')throw Error('Invalid fixture');return {uid:token,firebase:{sign_in_provider:'custom'},gradeflowStudentSession:'v1',auth_time:100}}};
+  const call=(token,action)=>authorizedLifeRehearsalOperation(db,verifier,token,'demo-1',action);
+  await expect(call('student-fixture',{kind:'village-teacher-read'})).rejects.toThrow();
+  await expect(call('unassigned-teacher',{kind:'village-teacher-read'})).rejects.toThrow();
+  await page.exposeBinding('teacherOperation',({frame},action)=>{
+   if(frame!==page.mainFrame()||new URL(frame.url()).origin!==origin)throw Error('Untrusted frame');
+   return call('teacher-fixture',action);
+  });
+  await page.context().route('**/*',async route=>{
+   const req=route.request(),url=new URL(req.url());
+   if(req.method()==='GET'&&url.origin===origin){
+    if(url.pathname==='/')return route.fulfill({contentType:'text/html; charset=utf-8',body:teacherHtml});
+    if(url.pathname==='/sakura-village-session.mjs')return route.fulfill({contentType:'text/javascript',body:await readFile(new URL('../scripts/sakura-village-session.mjs',import.meta.url),'utf8')});
+    if(url.pathname==='/favicon.ico')return route.fulfill({status:204});
+   }
+   denied.push(req.method()+' '+url.origin);return route.abort();
+  });
+  await page.setViewportSize({width:320,height:700});
+  await page.goto(origin+'/');await expect(page.locator('body')).toHaveAttribute('data-ready','true');
+  await expect(page.locator('#policy')).toHaveText('0 / - / true / -');
+  await page.locator('#festival').selectOption('magic');
+  await page.locator('#visits').uncheck();
+  await page.locator('#save').click();await expect(page.locator('#policy')).toHaveText('1 / magic / false / -');
+  expect((await call('student-fixture',{kind:'village-read'})).visitsEnabled).toBe(false);
+  await call('teacher-fixture',{kind:'village-control',revision:1,festival:'christmas',visitsEnabled:true});
+  await page.locator('#save').click();await expect(page.locator('#status')).toHaveText('reload-required');
+  await expect(page.locator('#policy')).toHaveText('');await expect(page.locator('#save')).toBeDisabled();
+  await page.locator('#reload').click();await expect(page.locator('#policy')).toHaveText('2 / christmas / true / -');
+  await page.locator('#gift').selectOption('mushroom-chair');await page.locator('#gift-save').click();
+  await expect(page.locator('#policy')).toHaveText('2 / christmas / true / mushroom-chair');
+  expect(await call('student-fixture',{kind:'life-gift-read'})).toEqual({item:'mushroom-chair',claimable:true});
+  await page.locator('#gift').selectOption('');await page.locator('#gift-save').click();
+  await expect(page.locator('#policy')).toHaveText('2 / christmas / true / -');
+  expect(await call('student-fixture',{kind:'life-gift-read'})).toEqual({item:null,claimable:false});
+  await db.doc('sakuraLifeConfig/rehearsal').set({...config,enabled:false});
+  await page.locator('#reload').click();await expect(page.locator('#status')).toHaveText('reload-required');await expect(page.locator('#save')).toBeDisabled();
+  expect((await db.doc('sakuraWalletRehearsal/demo-1').get()).exists).toBe(false);
+  expect((await db.doc('portalConfig/student').get()).get('enabled')).toBe(false);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1)).toBe(true);
+  expect(denied).toEqual([]);
+ }finally{await conn.close()}
+});
