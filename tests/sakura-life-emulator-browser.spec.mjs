@@ -1,7 +1,7 @@
 import {test,expect} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
-import {openWalletEmulator,authorizedLifeRehearsalOperation} from '../scripts/sakura-wallet-emulator.mjs';
+import {openWalletEmulator,authorizedLifeRehearsalOperation} from './.sakura-emulator-service.mjs';
 
 // Browser-only test fixture. All requests are intercepted; no public or Next.js route.
 const origin='http://sakura-rehearsal.invalid';
