@@ -92,6 +92,17 @@ const COURSE='demo-wallet-course';
 const safeUid=uid=>typeof uid==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(uid);
 // Test-only server boundary. Verifier supplied by trusted caller, never by an HTTP body.
 export async function authorizedWalletOperation(db,verifier,token,student,action){
+ return authorizedOperation(db,verifier,token,student,action,false);
+}
+// Separate, local-only rehearsal boundary. Never import into an application route.
+// The dedicated path deliberately cannot award points, review scores, or spend Petals.
+const LIFE_ONLY=new Set(['life-read','life-home','life-garden','life-sharing','profile-read','profile-animal','profile-equip','profile-reset','village-read','village-control','village-visit','village-heart','life-gift-control','life-gift-claim']);
+export async function authorizedLifeRehearsalOperation(db,verifier,token,student,action){
+ if(process.env.VERCEL||process.env.VERCEL_ENV||process.env.NODE_ENV==='production'||!action||!LIFE_ONLY.has(action.kind))throw Error('Dedicated local life rehearsal only');
+ // Snapshot the request before awaiting identity verification to prevent action mutation.
+ return authorizedOperation(db,verifier,token,student,structuredClone(action),true);
+}
+async function authorizedOperation(db,verifier,token,student,action,lifeOnly){
  guardWallet(db,student);
  if(typeof token!=='string'||!token||token.length>8192||!action||typeof action!=='object')throw Error('Invalid request');
  const identity=await verifier.verifyIdToken(token,true);
@@ -100,7 +111,12 @@ export async function authorizedWalletOperation(db,verifier,token,student,action
  const authorize=async tx=>{
   const course=db.doc('teachingAssignments/'+COURSE);
   const [gate,assignment,roster,record]=await tx.getAll(db.doc('portalConfig/student'),course,course.collection('roster').doc(student),db.doc('students/'+student));
-  if(gate.get('enabled')!==true||assignment.get('active')!==true||roster.get('active')!==true||roster.get('studentId')!==student||record.get('active')!==true)throw Error('Inactive scope');
+  if(lifeOnly){
+   const config=await tx.get(db.doc('sakuraLifeConfig/rehearsal'));
+   const c=config.data();
+   if(gate.get('enabled')!==false||!c||Object.keys(c).length!==4||c.enabled!==true||c.mode!=='emulator-only'||c.realScoreWrites!==false||c.sgsEnabled!==false)throw Error('Dedicated life gate closed');
+  }else if(gate.get('enabled')!==true)throw Error('Inactive scope');
+  if(assignment.get('active')!==true||roster.get('active')!==true||roster.get('studentId')!==student||record.get('active')!==true)throw Error('Inactive scope');
   if(review){
    const profile=await tx.get(db.doc('profiles/'+uid));
    if(profile.get('active')!==true||!['teacher','admin','super_admin'].includes(profile.get('role'))||assignment.get('teacherUid')!==uid||identity.email_verified!==true)throw Error('Teacher scope denied');
