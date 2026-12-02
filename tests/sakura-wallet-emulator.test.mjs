@@ -477,3 +477,50 @@ test('local UI adapter binds dedicated emulator operations to one verified actor
   assert.equal((await db.doc('portalConfig/student').get()).get('enabled'),false);
  }finally{ui?.close();other?.close();teacher?.close();await conn.close()}
 });
+
+test('dedicated village manager reads policy, protects consent and grants one free gift without spending',async()=>{
+ const {createVillageSession:create}=await import('../scripts/sakura-village-session.mjs');
+ const project='demo-gf-wallet-'+randomUUID().slice(0,8),conn=openWalletEmulator(project),db=conn.db,course='teachingAssignments/demo-wallet-course';
+ const valid={enabled:true,mode:'emulator-only',realScoreWrites:false,sgsEnabled:false};
+ const batch=db.batch();
+ batch.set(db.doc('portalConfig/student'),{enabled:false});
+ batch.set(db.doc('sakuraLifeConfig/rehearsal'),valid);
+ batch.set(db.doc(course),{teacherUid:'teacher-1',active:true});
+ batch.set(db.doc('profiles/teacher-1'),{role:'teacher',active:true});
+ batch.set(db.doc('profiles/teacher-2'),{role:'teacher',active:true});
+ for(const sid of ['demo-1','demo-2']){
+  const uid='uid-'+sid;
+  for(const [path,data] of [[course+'/roster/'+sid,{studentId:sid,active:true}],['students/'+sid,{active:true}],['studentPortalBindings/'+uid,{uid,studentId:sid,active:true,credentialVersion:'v1',minAuthTime:0}],['studentPortalOwners/'+sid,{uid,studentId:sid}]])batch.set(db.doc(path),data);
+ }
+ const verifier={async verifyIdToken(token,revoked){assert.equal(revoked,true);if(['teacher-1','teacher-2'].includes(token))return {uid:token,email_verified:true};if(!['uid-demo-1','uid-demo-2'].includes(token))throw Error('Invalid token');return {uid:token,firebase:{sign_in_provider:'custom'},gradeflowStudentSession:'v1',auth_time:100}}};
+ const bind=(token,sid)=>action=>authorizedLifeRehearsalOperation(db,verifier,token,sid,action);
+ const owner=bind('uid-demo-2','demo-2'),student=create(bind('uid-demo-1','demo-1')),teacher=create(bind('teacher-1','demo-1')),outsider=create(bind('teacher-2','demo-1'));
+ try{
+  await batch.commit();
+  await assert.rejects(student.teacherRead());await assert.rejects(outsider.teacherRead());await assert.rejects(teacher.giftRead());
+  await teacher.teacherRead();assert.equal(teacher.snapshot().policy.revision,0);
+  await teacher.teacherControl('magic',true);
+  await student.studentRead();assert.equal(student.snapshot().policy.festival,'magic');
+  await assert.rejects(student.visit('demo-2'));
+  await owner({kind:'life-sharing',revision:0,enabled:true});
+  await student.visit('demo-2');assert.deepEqual(Object.keys(student.snapshot().peer.home).sort(),['pet','shape','slots','theme']);
+  await student.heart();await student.visit('demo-2');assert.equal(student.snapshot().peer.hearted,true);
+  assert.throws(()=>student.heart());
+  await owner({kind:'life-sharing',revision:1,enabled:false});
+  await assert.rejects(student.visit('demo-2'));assert.equal(student.snapshot().peer,null);
+  await teacher.giftControl('mushroom-chair');
+  await student.giftRead();assert.equal(student.snapshot().gift.claimable,true);
+  await student.claim();assert.equal(student.snapshot().gift.claimable,false);assert.throws(()=>student.claim());
+  await student.giftRead();assert.equal(student.snapshot().gift.claimable,false);
+  const w=(await db.doc('sakuraWalletRehearsal/demo-1').get()).data();assert.equal(w.balance,0);assert.deepEqual(w.owned,['mushroom-chair']);
+  assert.equal((await db.doc('sakuraWalletRehearsal/demo-1').collection('events').get()).size,1);
+  await teacher.teacherRead();await teacher.teacherControl('christmas',false);
+  await owner({kind:'life-sharing',revision:2,enabled:true});
+  await assert.rejects(student.visit('demo-2'));
+  await teacher.giftControl(null);await student.giftRead();assert.equal(student.snapshot().gift.item,null);
+  assert.deepEqual((await db.doc('sakuraWalletRehearsal/demo-1').get()).data(),w);
+  await db.doc('sakuraLifeConfig/rehearsal').set({...valid,enabled:false});
+  await assert.rejects(teacher.teacherRead());assert.equal(teacher.snapshot().policy,null);
+  assert.equal((await db.doc('portalConfig/student').get()).get('enabled'),false);
+ }finally{student.close();teacher.close();outsider.close();await conn.close()}
+});
