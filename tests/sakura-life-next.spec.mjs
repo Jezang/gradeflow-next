@@ -9,7 +9,7 @@ test('Next local UI is inert without a bound test operation',async({page})=>{
  await expect(page.getByTestId('festival-banner')).toHaveCount(0);
  await expect(page.getByTestId('share-studio')).toHaveCount(0);
 });
-test('Next local UI persists student data and restricts teacher role',async({page,browser})=>{
+test('Next local UI persists student data and restricts teacher role',async({page,browser},testInfo)=>{
  const conn=openWalletEmulator('demo-gf-wallet-'+randomUUID().slice(0,8)),db=conn.db,course='teachingAssignments/demo-wallet-course';
  let context,operationCount=0;
  try{
@@ -143,6 +143,7 @@ test('Next local UI persists student data and restricts teacher role',async({pag
    await expect(page.getByRole('progressbar',{name:'การเติบโตแปลง 1',exact:true})).toHaveAttribute('value',String(i+1));
   }
   await expect(page.getByTestId('growth-0')).toContainText('พร้อมเก็บดอกไม้');
+  await page.locator('#sr-garden').screenshot({path:testInfo.outputPath('visual-garden-bloom.png'),animations:'disabled'});
   await page.getByRole('button',{name:'เก็บดอกไม้',exact:true}).click();await expect(page.getByTestId('collection')).toHaveText('sakura');
   await expect(page.getByTestId('growth-0')).toHaveCount(0);
   await expect(gardenArt).toHaveAttribute('data-growth','-1');
@@ -163,5 +164,19 @@ test('Next local UI persists student data and restricts teacher role',async({pag
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1)).toBe(true);
   expect((await db.doc('portalConfig/student').get()).get('enabled')).toBe(false);expect((await db.doc('sakuraWalletRehearsal/demo-1').get()).exists).toBe(false);
   expect(await teacher.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1)).toBe(true);
+  // Capture only the authenticated synthetic fixture views after functional assertions.
+  // No traces, credentials, storage snapshots or live student data are exported.
+  const beforeVisual=operationCount;
+  for(const [view,actorPage] of [['student',page],['teacher',teacher]]){
+   await actorPage.emulateMedia({reducedMotion:'reduce'});
+   await actorPage.evaluate(()=>document.fonts.ready.then(()=>undefined));
+   for(const width of [320,390,430,1280]){
+    await actorPage.setViewportSize({width,height:width===1280?900:844});
+    await actorPage.evaluate(()=>window.scrollTo(0,0));
+    expect(await actorPage.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1)).toBe(true);
+    await actorPage.screenshot({path:testInfo.outputPath('visual-'+view+'-'+width+'.png'),fullPage:true,animations:'disabled'});
+   }
+  }
+  expect(operationCount).toBe(beforeVisual);
  }finally{await context?.close();await conn.close()}
 });

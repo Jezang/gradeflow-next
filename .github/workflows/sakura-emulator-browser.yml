@@ -41,3 +41,10 @@ jobs:
       # Bundle only the test service as ESM; keep the application package type unchanged.
       - run: npx --no-install esbuild scripts/sakura-wallet-emulator.mjs --bundle --platform=node --format=esm --packages=external --outfile=tests/.sakura-emulator-service.mjs
       - run: npx --yes firebase-tools@14 emulators:exec --only firestore --project demo-gradeflow "npx playwright test --config=playwright.sakura-emulator.config.mjs && npx playwright test --config=playwright.sakura-next.config.mjs"
+      - name: Upload synthetic visual evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase-8-visual-evidence
+          path: test-results/**/visual-*.png
+          if-no-files-found: error
+          retention-days: 7
