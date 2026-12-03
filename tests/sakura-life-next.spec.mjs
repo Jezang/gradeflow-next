@@ -28,6 +28,18 @@ test('Next local UI persists student data and restricts teacher role',async({pag
   await expect(page.getByTestId('festival-visits')).toHaveText('เปิดให้เยี่ยมบ้าน');
   await expect(page.getByRole('button',{name:'เยี่ยมบ้านเพื่อนจำลอง'})).toBeEnabled();
   const house=page.getByTestId('house-preview');
+  // Visual regression: clothing must overlay, not sit below the animal.
+  for(const testId of ['pet-avatar','wardrobe-avatar']){
+   const avatar=page.getByTestId(testId);
+   await expect(avatar.locator('.avatar-studio-layer')).toHaveCSS('position','absolute');
+   const aligned=await avatar.evaluate(el=>{
+    const base=el.querySelector('.sakura-animal'),layer=el.querySelector('.avatar-studio-layer');
+    if(!base||!layer)return false;
+    const a=base.getBoundingClientRect(),b=layer.getBoundingClientRect();
+    return a.width>0&&a.height>0&&Math.abs(a.x-b.x)<=1&&Math.abs(a.y-b.y)<=1&&Math.abs(a.width-b.width)<=1&&Math.abs(a.height-b.height)<=1;
+   });
+   expect(aligned).toBe(true);
+  }
   const gardenArt=page.getByTestId('garden-art').first();
   await expect(gardenArt).toHaveAttribute('data-growth','-1');
   await expect(gardenArt).toHaveAttribute('aria-hidden','true');
