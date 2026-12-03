@@ -471,3 +471,24 @@ if(allowed){
   await noOverflow(page);expect(blocked).toEqual([]);
  });
 }
+
+ // Ingress restrictions apply only to the explicitly opted-in hosted synthetic demo.
+ const isolatedPreview = !['production-mode','local-opt-in-off'].includes(process.env.GF_HOSTED_GATE_SCENARIO);
+ if (isolatedPreview) {
+  test('synthetic preview rejects non-demo pages, API routes and unsafe methods', async ({request}) => {
+   for (const path of ['/','/workspace','/login','/student','/student-admin','/staff/student-scores','/api/student/grades','/api/school-contact','/staging/unknown','/local/sakura-life-rehearsal']) {
+    expect((await request.get(path,{maxRedirects:0})).status(),path).toBe(404);
+   }
+   for (const method of ['POST','PUT','PATCH','DELETE']) {
+    expect((await request.fetch('/staging/merit-approval',{method,maxRedirects:0})).status(),method).toBe(404);
+    expect((await request.fetch('/api/student/grades',{method,maxRedirects:0})).status(),method).toBe(404);
+   }
+  });
+  if (allowed) test('synthetic demo sends browser connection isolation headers',async({request})=>{
+   const response=await request.get('/staging/merit-approval');
+   expect(response.status()).toBe(200);
+   expect(response.headers()['content-security-policy']).toContain("connect-src 'self'");
+   expect(response.headers()['content-security-policy']).toContain("form-action 'none'");
+   expect(response.headers()['x-robots-tag']).toContain('noindex');
+  });
+ }
