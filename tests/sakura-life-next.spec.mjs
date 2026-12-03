@@ -7,6 +7,7 @@ test('Next local UI is inert without a bound test operation',async({page})=>{
  await expect(page.getByTestId('status')).toHaveText('ยังไม่ได้เชื่อมชุดทดสอบ');
  await expect(page.getByTestId('champion-stage')).toHaveCount(0);
  await expect(page.getByTestId('festival-banner')).toHaveCount(0);
+ await expect(page.getByTestId('share-studio')).toHaveCount(0);
 });
 test('Next local UI persists student data and restricts teacher role',async({page,browser})=>{
  const conn=openWalletEmulator('demo-gf-wallet-'+randomUUID().slice(0,8)),db=conn.db,course='teachingAssignments/demo-wallet-course';
@@ -84,6 +85,24 @@ test('Next local UI persists student data and restricts teacher role',async({pag
   await page.getByRole('button',{name:'เล่นแอนิเมชันอีกครั้ง',exact:true}).click();
   await expect(medal).toHaveCSS('animation-name','none');
   expect(operationCount).toBe(beforeCelebration);
+  const beforeShare=operationCount,card=page.getByTestId('share-card');
+  await expect(card).toHaveAttribute('width','1080');
+  await expect(card).toHaveAttribute('height','1920');
+  await page.getByRole('combobox',{name:'ประเภทการ์ด'}).selectOption('house');
+  await expect(card).toHaveAttribute('data-kind','house');
+  await page.getByRole('combobox',{name:'ขนาดการ์ด'}).selectOption('square');
+  await expect(card).toHaveAttribute('height','1080');
+  await page.getByRole('combobox',{name:'ประเภทการ์ด'}).selectOption('champions');
+  await expect(card).toHaveAttribute('data-kind','champions');
+  const downloadPromise=page.waitForEvent('download');
+  await page.getByRole('button',{name:'บันทึกรูป PNG',exact:true}).click();
+  const download=await downloadPromise;
+  expect(download.suggestedFilename()).toBe('sakura-champions-square.png');
+  const bytes=await (await import('node:fs/promises')).readFile(await download.path());
+  expect(bytes.subarray(0,8).toString('hex')).toBe('89504e470d0a1a0a');
+  expect(bytes.readUInt32BE(16)).toBe(1080);expect(bytes.readUInt32BE(20)).toBe(1080);
+  expect(operationCount).toBe(beforeShare);
+
   await expect(page.getByTestId('outfit')).toHaveText('ชุด: mint');
   await page.getByRole('button',{name:'ให้อาหาร',exact:true}).click();await expect(page.getByRole('progressbar',{name:'อิ่ม'})).toHaveAttribute('value','80');
   await expect(pet).toHaveCSS('animation-name','none');
@@ -106,6 +125,7 @@ test('Next local UI persists student data and restricts teacher role',async({pag
   context=await browser.newContext({viewport:{width:320,height:700},serviceWorkers:'block'});const teacher=await context.newPage();await bind(teacher,'teacher-fixture');
   await teacher.goto(base+path+'?view=teacher');await load(teacher);
   await expect(teacher.getByTestId('champion-stage')).toHaveCount(0);
+  await expect(teacher.getByTestId('share-studio')).toHaveCount(0);
  await expect(teacher.getByTestId('policy')).toHaveText('0 / - / true');
   await teacher.getByRole('combobox',{name:'เทศกาล',exact:true}).selectOption('magic');await teacher.getByLabel('อนุญาตเยี่ยมบ้าน').uncheck();await teacher.getByRole('button',{name:'บันทึกนโยบาย'}).click();await expect(teacher.getByTestId('policy')).toHaveText('1 / magic / false');
   await expect(teacher.getByTestId('festival-banner')).toHaveAttribute('data-festival','magic');
