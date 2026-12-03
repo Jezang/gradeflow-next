@@ -2,6 +2,7 @@ name: Mobile UI compatibility
 on:
   pull_request:
     paths:
+      - 'middleware.ts'
       - 'app/**'
       - 'lib/**'
       - 'tests/mobile-ui.spec.mjs'
