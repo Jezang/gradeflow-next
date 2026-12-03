@@ -82,3 +82,19 @@
 .sr-avatar .avatar-studio-layer{pointer-events:none}
 .sr-avatar .avatar-studio-pet{position:absolute;bottom:5px;right:5px;width:30%;height:auto}
 .sr-avatar .avatar-studio-sparkle{position:absolute;top:4px;right:7px;color:#9a708e;font-size:14px;pointer-events:none}
+
+/* Local UX cleanup: use wide screens without changing mobile reading order. */
+.sr-home-overview,.sr-home-summary{display:grid;gap:8px;min-width:0;align-items:center}
+.sr-home-summary>p{font-size:.875rem;line-height:1.45;font-weight:600}
+.sr-profile-summary{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;color:#77506c;font-size:.875rem;font-weight:600}
+@media(min-width:360px){
+ .sr-home-overview{grid-template-columns:minmax(0,1fr) minmax(0,1.55fr)}
+ .sr-home-overview .sr-house-preview{grid-template-columns:minmax(0,1fr);gap:4px}
+ .sr-home-overview .sr-house-preview svg{max-height:90px}
+}
+@media(min-width:900px){
+ .sr-main[data-view=student]{max-width:1200px;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;align-content:start}
+ .sr-main[data-view=student]>header,.sr-main[data-view=student]>.sr-section-nav,.sr-main[data-view=student]>.sr-back-top{grid-column:1/-1}
+ .sr-main[data-view=student]>.sr-section-nav{grid-template-columns:repeat(6,minmax(0,1fr))}
+ .sr-main[data-view=teacher]{align-content:start}
+}
