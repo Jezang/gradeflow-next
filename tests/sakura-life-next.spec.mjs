@@ -31,6 +31,7 @@ test('Next local UI persists student data and restricts teacher role',async({pag
   // Visual regression: clothing must overlay, not sit below the animal.
   for(const testId of ['pet-avatar','wardrobe-avatar']){
    const avatar=page.getByTestId(testId);
+   await expect(avatar.getByRole('img',{name:'ตัวอย่างตัวละคร แมว',exact:true})).toBeVisible();
    await expect(avatar.locator('.avatar-studio-layer')).toHaveCSS('position','absolute');
    const aligned=await avatar.evaluate(el=>{
     const base=el.querySelector('.sakura-animal'),layer=el.querySelector('.avatar-studio-layer');
@@ -76,6 +77,8 @@ test('Next local UI persists student data and restricts teacher role',async({pag
   await expect(page.getByRole('combobox',{name:'สัตว์เลี้ยง',exact:true})).toBeEnabled();
   await page.getByRole('combobox',{name:'สัตว์เลี้ยง',exact:true}).selectOption('rabbit');await expect(page.getByTestId('home')).toHaveText('บ้านซากุระ · ธีมซากุระ · กระต่าย');
   await page.getByRole('combobox',{name:'ตัวละคร',exact:true}).selectOption('bear');await expect(page.getByTestId('profile')).toHaveText('หมี');
+  await expect(page.getByTestId('pet-avatar').getByRole('img',{name:'ตัวอย่างตัวละคร กระต่าย',exact:true})).toBeVisible();
+  await expect(page.getByTestId('wardrobe-avatar').getByRole('img',{name:'ตัวอย่างตัวละคร หมี',exact:true})).toBeVisible();
   await page.getByRole('button',{name:'ปลูกซากุระ',exact:true}).first().click();await expect(page.getByTestId('plot-0')).toHaveText('ซากุระ');await expect(page.getByTestId('plot-0')).toHaveAttribute('data-growth','0');
   await expect(gardenArt).toHaveAttribute('data-growth','0');
   await expect(page.getByRole('progressbar',{name:'การเติบโตแปลง 1',exact:true})).toHaveAttribute('value','0');
