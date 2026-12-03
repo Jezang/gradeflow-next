@@ -23,7 +23,7 @@ test('Next local UI persists student data and restricts teacher role',async({pag
   };
   const load=async p=>{await p.getByRole('button',{name:'โหลดข้อมูลใหม่'}).click();await expect(p.getByTestId('status')).toHaveText('สำเร็จ')};
   await bind(page,'student-fixture');await page.setViewportSize({width:320,height:700});await page.goto(path);await load(page);
-  await expect(page.getByTestId('home')).toHaveText('cottage / sakura / cat');await expect(page.getByTestId('profile')).toHaveText('cat');
+  await expect(page.getByTestId('home')).toHaveText('บ้านซากุระ · ธีมซากุระ · แมว');await expect(page.getByTestId('profile')).toHaveText('แมว');
   await expect(page.getByTestId('festival-banner')).toHaveAttribute('data-festival','none');
   await expect(page.getByTestId('festival-visits')).toHaveText('เปิดให้เยี่ยมบ้าน');
   await expect(page.getByRole('button',{name:'เยี่ยมบ้านเพื่อนจำลอง'})).toBeEnabled();
@@ -52,7 +52,7 @@ test('Next local UI persists student data and restricts teacher role',async({pag
   await expect(house).toHaveAttribute('data-theme','mint');
   await page.getByRole('combobox',{name:'แบบบ้าน',exact:true}).selectOption('cottage');
   await page.getByRole('combobox',{name:'ธีมบ้าน',exact:true}).selectOption('sakura');
-  await expect(page.getByTestId('home')).toHaveText('cottage / sakura / cat');
+  await expect(page.getByTestId('home')).toHaveText('บ้านซากุระ · ธีมซากุระ · แมว');
   // Check compact garden layout and touch targets at two narrow phone widths.
   for(const width of [320,390]){
    await page.setViewportSize({width,height:700});
@@ -74,18 +74,18 @@ test('Next local UI persists student data and restricts teacher role',async({pag
   await page.emulateMedia({reducedMotion:'reduce'});
   await expect(pet).toHaveCSS('animation-name','none');
   await expect(page.getByRole('combobox',{name:'สัตว์เลี้ยง',exact:true})).toBeEnabled();
-  await page.getByRole('combobox',{name:'สัตว์เลี้ยง',exact:true}).selectOption('rabbit');await expect(page.getByTestId('home')).toHaveText('cottage / sakura / rabbit');
-  await page.getByRole('combobox',{name:'ตัวละคร',exact:true}).selectOption('bear');await expect(page.getByTestId('profile')).toHaveText('bear');
-  await page.getByRole('button',{name:'ปลูกซากุระ',exact:true}).first().click();await expect(page.getByTestId('plot-0')).toHaveText('sakura / 0');
+  await page.getByRole('combobox',{name:'สัตว์เลี้ยง',exact:true}).selectOption('rabbit');await expect(page.getByTestId('home')).toHaveText('บ้านซากุระ · ธีมซากุระ · กระต่าย');
+  await page.getByRole('combobox',{name:'ตัวละคร',exact:true}).selectOption('bear');await expect(page.getByTestId('profile')).toHaveText('หมี');
+  await page.getByRole('button',{name:'ปลูกซากุระ',exact:true}).first().click();await expect(page.getByTestId('plot-0')).toHaveText('ซากุระ');await expect(page.getByTestId('plot-0')).toHaveAttribute('data-growth','0');
   await expect(gardenArt).toHaveAttribute('data-growth','0');
   await expect(page.getByRole('progressbar',{name:'การเติบโตแปลง 1',exact:true})).toHaveAttribute('value','0');
-  await page.getByRole('button',{name:'Matcha Starter',exact:true}).click();await expect(page.getByTestId('outfit')).toHaveText('ชุด: mint');
+  await page.getByRole('button',{name:'Matcha Starter',exact:true}).click();await expect(page.getByTestId('outfit')).toHaveText('ชุด: มิ้นต์');
   await expect(page.getByRole('button',{name:'Magic Academy',exact:true})).toHaveCount(0);
   await page.getByRole('combobox',{name:'หมวดชุด',exact:true}).selectOption('free');
   await page.getByRole('combobox',{name:'ลองชุดโดยไม่บันทึก',exact:true}).selectOption('starter-lavender');
   await expect(page.getByTestId('wardrobe-avatar')).toHaveAttribute('data-preview','starter-lavender');
   await expect(page.getByTestId('wardrobe-preview-note')).toContainText('ยังไม่ได้บันทึก');
-  await expect(page.getByTestId('outfit')).toHaveText('ชุด: mint');
+  await expect(page.getByTestId('outfit')).toHaveText('ชุด: มิ้นต์');
   await page.getByRole('combobox',{name:'หมวดชุด',exact:true}).selectOption('magic');
   await expect(page.getByTestId('wardrobe-avatar')).toHaveAttribute('data-preview','');
   await expect(page.getByTestId('wardrobe-locked')).toContainText('Magic Academy');
@@ -139,24 +139,24 @@ test('Next local UI persists student data and restricts teacher role',async({pag
   expect(await nav.getByRole('link').evaluateAll(links=>links.every(link=>link.getBoundingClientRect().height>=44))).toBe(true);
   expect(operationCount).toBe(beforeShare);
 
-  await expect(page.getByTestId('outfit')).toHaveText('ชุด: mint');
+  await expect(page.getByTestId('outfit')).toHaveText('ชุด: มิ้นต์');
   await page.getByRole('button',{name:'ให้อาหาร',exact:true}).click();await expect(page.getByRole('progressbar',{name:'อิ่ม'})).toHaveAttribute('value','80');
   await expect(pet).toHaveCSS('animation-name','none');
   await page.emulateMedia({reducedMotion:'no-preference'});
   await expect(pet).toHaveCSS('animation-name','sr-pet-feedback');
   await page.getByRole('button',{name:'3 · ว่าง',exact:true}).click();
   await page.getByRole('combobox',{name:'เฟอร์นิเจอร์',exact:true}).selectOption('lamp');await expect(page.getByRole('button',{name:'3 · โคมไฟดาว',exact:true})).toBeVisible();
-  await page.reload();await load(page);await expect(page.getByTestId('home')).toHaveText('cottage / sakura / rabbit');await expect(page.getByTestId('profile')).toHaveText('bear');await expect(page.getByTestId('plot-0')).toHaveText('sakura / 0');
-  await expect(page.getByTestId('outfit')).toHaveText('ชุด: mint');await expect(page.getByRole('progressbar',{name:'อิ่ม'})).toHaveAttribute('value','80');await expect(page.getByRole('button',{name:'3 · โคมไฟดาว',exact:true})).toBeVisible();
+  await page.reload();await load(page);await expect(page.getByTestId('home')).toHaveText('บ้านซากุระ · ธีมซากุระ · กระต่าย');await expect(page.getByTestId('profile')).toHaveText('หมี');await expect(page.getByTestId('plot-0')).toHaveText('ซากุระ');await expect(page.getByTestId('plot-0')).toHaveAttribute('data-growth','0');
+  await expect(page.getByTestId('outfit')).toHaveText('ชุด: มิ้นต์');await expect(page.getByRole('progressbar',{name:'อิ่ม'})).toHaveAttribute('value','80');await expect(page.getByRole('button',{name:'3 · โคมไฟดาว',exact:true})).toBeVisible();
   for(let i=0;i<3;i++){
    await page.getByRole('button',{name:'รดน้ำ',exact:true}).click();
-   await expect(page.getByTestId('plot-0')).toHaveText('sakura / '+(i+1));
+   await expect(page.getByTestId('plot-0')).toHaveText('ซากุระ');await expect(page.getByTestId('plot-0')).toHaveAttribute('data-growth',String(i+1));
    await expect(gardenArt).toHaveAttribute('data-growth',String(i+1));
    await expect(page.getByRole('progressbar',{name:'การเติบโตแปลง 1',exact:true})).toHaveAttribute('value',String(i+1));
   }
   await expect(page.getByTestId('growth-0')).toContainText('พร้อมเก็บดอกไม้');
   await page.locator('#sr-garden').screenshot({path:testInfo.outputPath('visual-garden-bloom.png'),animations:'disabled'});
-  await page.getByRole('button',{name:'เก็บดอกไม้',exact:true}).click();await expect(page.getByTestId('collection')).toHaveText('sakura');
+  await page.getByRole('button',{name:'เก็บดอกไม้',exact:true}).click();await expect(page.getByTestId('collection')).toHaveText('ซากุระ');
   await expect(page.getByTestId('growth-0')).toHaveCount(0);
   await expect(gardenArt).toHaveAttribute('data-growth','-1');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1)).toBe(true);
@@ -165,8 +165,8 @@ test('Next local UI persists student data and restricts teacher role',async({pag
   await teacher.goto(base+path+'?view=teacher');await load(teacher);
   await expect(teacher.getByTestId('champion-stage')).toHaveCount(0);
   await expect(teacher.getByTestId('share-studio')).toHaveCount(0);
- await expect(teacher.getByTestId('policy')).toHaveText('0 / - / true');
-  await teacher.getByRole('combobox',{name:'เทศกาล',exact:true}).selectOption('magic');await teacher.getByLabel('อนุญาตเยี่ยมบ้าน').uncheck();await teacher.getByRole('button',{name:'บันทึกนโยบาย'}).click();await expect(teacher.getByTestId('policy')).toHaveText('1 / magic / false');
+ await expect(teacher.getByTestId('policy')).toHaveText('นโยบายฉบับที่ 0');await expect(teacher.getByTestId('policy')).toHaveAttribute('data-festival','none');await expect(teacher.getByTestId('policy')).toHaveAttribute('data-visits','true');
+  await teacher.getByRole('combobox',{name:'เทศกาล',exact:true}).selectOption('magic');await teacher.getByLabel('อนุญาตเยี่ยมบ้าน').uncheck();await teacher.getByRole('button',{name:'บันทึกนโยบาย'}).click();await expect(teacher.getByTestId('policy')).toHaveText('นโยบายฉบับที่ 1');await expect(teacher.getByTestId('policy')).toHaveAttribute('data-festival','magic');await expect(teacher.getByTestId('policy')).toHaveAttribute('data-visits','false');
   await expect(teacher.getByTestId('festival-banner')).toHaveAttribute('data-festival','magic');
   await expect(teacher.getByTestId('festival-visits')).toHaveText('ปิดการเยี่ยมบ้าน');
   await page.goto(base+path);await load(page);
@@ -186,6 +186,10 @@ test('Next local UI persists student data and restricts teacher role',async({pag
     await actorPage.setViewportSize({width,height:width===1280?900:844});
     await actorPage.evaluate(()=>window.scrollTo(0,0));
     expect(await actorPage.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1)).toBe(true);
+    const columns=await actorPage.locator('.sr-main').evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(/\s+/).length);
+    expect(columns).toBe(view==='student'&&width===1280?2:1);
+    await expect(actorPage.locator('.sr-main')).toHaveAttribute('data-view',view);
+    if(view==='student')await expect(actorPage.locator('#sr-home .sr-home-overview')).toHaveCSS('display','grid');
     await actorPage.screenshot({path:testInfo.outputPath('visual-'+view+'-'+width+'.png'),fullPage:true,animations:'disabled'});
    }
   }
