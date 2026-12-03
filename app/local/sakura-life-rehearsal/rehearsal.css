@@ -11,3 +11,11 @@
  .sr-card select,.sr-card button{font-size:max(16px,1em);min-height:44px;min-width:0;overflow-wrap:anywhere}
  .sr-card label:has(input[type=checkbox]){min-height:44px}
 }
+
+/* Phase 8A: decorative pet feedback on a newly loaded or changed care state. */
+.sr-pet-avatar svg{animation:sr-pet-feedback 480ms ease-out 1;transform-origin:center bottom}
+@keyframes sr-pet-feedback{
+ 0%,100%{transform:translateY(0)}
+ 45%{transform:translateY(-4px)}
+}
+@media(prefers-reduced-motion:reduce){.sr-pet-avatar svg{animation:none}}
