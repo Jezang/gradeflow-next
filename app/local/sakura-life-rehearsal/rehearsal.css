@@ -19,3 +19,13 @@
  45%{transform:translateY(-4px)}
 }
 @media(prefers-reduced-motion:reduce){.sr-pet-avatar svg{animation:none}}
+
+/* Phase 8A: state-derived local previews, no extra interactions or network. */
+.sr-house-preview{margin:0;min-width:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:8px;padding:8px;border:1px solid #efd3df;background:#fff5f8;border-radius:14px}
+.sr-house-preview[data-theme=mint]{background:#edf7ef;border-color:#c6ddcf}
+.sr-house-preview[data-theme=magic]{background:#f4effb;border-color:#dfd0ee}
+.sr-house-preview svg{width:100%;height:auto;display:block}
+.sr-house-preview figcaption{display:grid;gap:4px;min-width:0;font-size:.875rem;line-height:1.4}
+.sr-growth{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;align-items:center;font-size:.875rem}
+.sr-growth>span{grid-column:1/-1}
+.sr-growth progress{width:100%;min-width:0;accent-color:#648971}
