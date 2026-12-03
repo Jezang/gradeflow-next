@@ -43,6 +43,23 @@ function HousePreview({home}:{home:import('../../../lib/sakura-life').Home}){
  <figcaption><strong>{name}</strong><span>ธีม{themeNames[home.theme]} · เฟอร์นิเจอร์ {home.slots.filter(Boolean).length}/{home.slots.length}</span></figcaption></figure>;
 }
 
+function ChampionsPreview(){
+ const [play,setPlay]=useState(0);
+ return <fieldset className="sr-card"><legend>Sakura Champions</legend>
+ <div className="sr-champion-stage" data-testid="champion-stage">
+ <svg key={play} className={play?'sr-champion-motion':''} data-testid="champion-medal" viewBox="0 0 120 100" aria-hidden="true" focusable="false">
+ <path d="M33 12h23l4 28L42 54zM87 12H64l-4 28 18 14z" fill="#c4a9e3"/>
+ <circle cx="60" cy="60" r="29" fill="#ffedbd" stroke="#b98b49" strokeWidth="2"/>
+ <path d="M60 40l6 13 15 2-11 10 3 15-13-7-13 7 3-15-11-10 15-2z" fill="#d89c42"/>
+ <g fill="#e6a4bd"><circle cx="19" cy="35" r="5"/><circle cx="101" cy="32" r="5"/><circle cx="20" cy="80" r="4"/><circle cx="100" cy="83" r="4"/></g>
+ </svg>
+ <strong>ทุกความพยายามมีความหมาย</strong><p>ตัวอย่างแอนิเมชันฉลองความสำเร็จ · ไม่ใช่รางวัลหรืออันดับจริง</p>
+ </div>
+ <button onClick={()=>setPlay(n=>n+1)}>{play?'เล่นแอนิเมชันอีกครั้ง':'ชมแอนิเมชันตัวอย่าง'}</button>
+ <p role="status" data-testid="champion-preview-status">{play?'แสดงตัวอย่างแล้ว · ไม่มีการบันทึกรางวัล':'พร้อมชมตัวอย่าง'}</p>
+ </fieldset>;
+}
+
 export default function SakuraRehearsal({teacher}:{teacher:boolean}){
  const ref=useRef<Session|null>(null),lock=useRef(false);
  const [ready,setReady]=useState(false),[busy,setBusy]=useState(false),[status,setStatus]=useState('ยังไม่ได้เชื่อมชุดทดสอบ');
@@ -104,6 +121,7 @@ export default function SakuraRehearsal({teacher}:{teacher:boolean}){
  {visibleCostumes.length===0&&<p>ยังไม่มีชุดในหมวดนี้</p>}
  {wardrobe==='magic'&&lockedMagic.length>0&&<div className="sr-wardrobe-note" data-testid="wardrobe-locked"><strong>Magic Academy · คอลเลกชันเวทมนตร์</strong>{lockedMagic.map(x=><p key={x.id}>{x.name} · ยังไม่ได้ปลดล็อก</p>)}<small>ดูรายการเท่านั้น ไม่มีการซื้อหรือใช้คะแนนในหน้านี้</small></div>}<button onClick={()=>run(s=>s.life.resetProfile())}>คืนโปรไฟล์เริ่มต้น</button></>}</fieldset>
  <fieldset className="sr-card" disabled={disabled||!g}><legend>สวนดอกไม้</legend>{g?.plots.map((plant,i)=><div key={i} className="sr-plot"><strong>แปลง {i+1}</strong><span data-testid={'plot-'+i}>{plant?plant.seed+' / '+plant.growth:'ว่าง'}</span>{plant&&<div className="sr-growth" data-testid={'growth-'+i}><span>{SEEDS.find(seed=>seed.id===plant.seed)?.name} · {growthNames[plant.growth]}</span><progress aria-label={'การเติบโตแปลง '+(i+1)} value={plant.growth} max={3}/><small>{plant.growth}/3</small></div>}{plant?<button onClick={()=>run(s=>s.life.garden({kind:plant.growth===3?'harvest':'water',plot:i}))}>{plant.growth===3?'เก็บดอกไม้':'รดน้ำ'}</button>:SEEDS.map(seed=><button key={seed.id} onClick={()=>run(s=>s.life.garden({kind:'plant',plot:i,seed:seed.id}))}>ปลูก{seed.name}</button>)}{plant&&<button onClick={()=>run(s=>s.life.garden({kind:'clear',plot:i}))}>ล้างแปลง {i+1}</button>}</div>)}<p data-testid="collection">{g?.collection.join(' / ')||'ยังไม่มีดอกไม้สะสม'}</p></fieldset>
+ {p&&!disabled&&<ChampionsPreview/>}
  <fieldset className="sr-card" disabled={disabled||!h}><legend>หมู่บ้านและของขวัญ</legend><button onClick={()=>run(s=>s.village.visit('demo-2'))}>เยี่ยมบ้านเพื่อนจำลอง</button>{village?.peer&&<><p data-testid="peer">{village.peer.home.pet} / {village.peer.hearted?'hearted':'not-hearted'}</p><button disabled={village.peer.hearted} onClick={()=>run(s=>s.village.heart(),true)}>ส่งหัวใจ</button></>}
  <button onClick={()=>run(s=>s.village.giftRead())}>ตรวจของขวัญ</button><p data-testid="gift">{village?.gift?.item??'ไม่มีของขวัญ'}</p><button disabled={!village?.gift?.claimable} onClick={()=>run(async s=>{await s.village.claim();s.inventory=parseInventory(await s.operation({kind:'life-inventory-read'}));})}>รับของขวัญฟรี</button></fieldset></>}
  </main>;
