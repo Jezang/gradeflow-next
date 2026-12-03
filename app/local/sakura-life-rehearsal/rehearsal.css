@@ -74,3 +74,11 @@
 .sr-plot{background:#f8f5fa;border:1px solid #e9dfea}
 .sr-garden-art{display:block;width:100%;height:64px;grid-column:1/-1;background:linear-gradient(#f1f7ee,#e8f2e4);border-radius:10px}
 @media(hover:hover){.sr-section-nav a:hover,.sr-back-top:hover{border-color:#98758f}.sr-card button:not(:disabled):hover{border-color:#68917a}}
+
+/* local avatar layer alignment: base and costume share the same 8:9 viewBox ratio. */
+.sr-avatar .avatar-studio-scene{position:relative;display:grid;place-items:center;border:2px solid transparent;border-radius:16px;overflow:hidden;padding:8px}
+.sr-avatar .avatar-studio-character{position:relative;width:100%;aspect-ratio:8/9;min-width:0}
+.sr-avatar .avatar-studio-character>svg{position:absolute;inset:0;width:100%;height:100%}
+.sr-avatar .avatar-studio-layer{pointer-events:none}
+.sr-avatar .avatar-studio-pet{position:absolute;bottom:5px;right:5px;width:30%;height:auto}
+.sr-avatar .avatar-studio-sparkle{position:absolute;top:4px;right:7px;color:#9a708e;font-size:14px;pointer-events:none}
