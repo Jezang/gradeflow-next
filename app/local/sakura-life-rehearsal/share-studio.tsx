@@ -6,10 +6,12 @@ type CardKind='avatar'|'house'|'champions';
 type CardSize='story'|'square';
 const colors={rose:'#e6a6bf',mint:'#9cc6ad',lavender:'#b9a3dd',wizard:'#745b99',uniform:'#faf5e9',hoodie:'#81b6a8',royal:'#bb779d'};
 const titles={avatar:'My Sakura Avatar',house:'My Sakura Home',champions:'Every Effort Matters'};
-function draw(canvas:HTMLCanvasElement,kind:CardKind,size:CardSize,config:AvatarConfig,shape:HouseShape){
+function draw(canvas:HTMLCanvasElement,kind:CardKind,size:CardSize,config:AvatarConfig,shape:HouseShape,preview=false){
+ const w=1080,h=size==='story'?1920:1080,scale=preview?1/3:1;
+ canvas.width=Math.round(w*scale);canvas.height=Math.round(h*scale);
  const ctx=canvas.getContext('2d');if(!ctx)return false;
- canvas.width=1080;canvas.height=size==='story'?1920:1080;
- const w=canvas.width,h=canvas.height,mid=h/2,c=parseAvatar(config);
+ ctx.setTransform(scale,0,0,scale,0,0);
+ const mid=h/2,c=parseAvatar(config);
  const circle=(x:number,y:number,r:number,fill:string)=>{ctx.fillStyle=fill;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill()};
  const oval=(x:number,y:number,rx:number,ry:number,fill:string)=>{ctx.fillStyle=fill;ctx.beginPath();ctx.ellipse(x,y,rx,ry,0,0,Math.PI*2);ctx.fill()};
  const poly=(points:number[][],fill:string)=>{ctx.fillStyle=fill;ctx.beginPath();points.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.closePath();ctx.fill()};
@@ -54,16 +56,18 @@ function draw(canvas:HTMLCanvasElement,kind:CardKind,size:CardSize,config:Avatar
 export default function ShareStudio({config,shape}:{config:AvatarConfig;shape:HouseShape}){
  const [kind,setKind]=useState<CardKind>('avatar'),[size,setSize]=useState<CardSize>('story'),[status,setStatus]=useState('');
  const ref=useRef<HTMLCanvasElement>(null);
- useEffect(()=>{if(ref.current)draw(ref.current,kind,size,config,shape)},[kind,size,config,shape]);
+ useEffect(()=>{if(ref.current)draw(ref.current,kind,size,config,shape,true)},[kind,size,config,shape]);
  function download(){
-  const canvas=ref.current;if(!canvas)return;
+  if(!ref.current)return;
+  const canvas=document.createElement('canvas');
   try{
    if(!draw(canvas,kind,size,config,shape))throw Error('Canvas unavailable');
    const a=document.createElement('a');a.download='sakura-'+kind+'-'+size+'.png';a.href=canvas.toDataURL('image/png');document.body.appendChild(a);try{a.click()}finally{a.remove()}
    setStatus('ส่งคำขอบันทึกรูป PNG แล้ว');
   }catch{setStatus('ไม่สามารถสร้างรูปได้ในเบราว์เซอร์นี้')}
+  finally{canvas.width=0;canvas.height=0}
  }
- return <fieldset className="sr-card" data-testid="share-studio"><legend>Instagram Share Studio</legend>
+ return <fieldset className="sr-card" id="sr-share" tabIndex={-1} data-testid="share-studio"><legend>Instagram Share Studio</legend>
  <p>การ์ดตัวอย่าง · ไม่มีชื่อ รหัสนักเรียน คะแนน หรืออันดับ · ไม่โพสต์อัตโนมัติ</p>
  <label>ประเภทการ์ด<select aria-label="ประเภทการ์ด" value={kind} onChange={e=>{setKind(e.target.value as CardKind);setStatus('')}}><option value="avatar">ตัวละคร</option><option value="house">บ้าน</option><option value="champions">Champions ตัวอย่าง</option></select></label>
  <label>ขนาดการ์ด<select aria-label="ขนาดการ์ด" value={size} onChange={e=>{setSize(e.target.value as CardSize);setStatus('')}}><option value="story">Story 9:16</option><option value="square">Square 1:1</option></select></label>

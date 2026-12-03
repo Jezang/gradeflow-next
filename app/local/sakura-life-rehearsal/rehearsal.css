@@ -49,3 +49,11 @@
 .sr-festival[data-festival=magic]{background:#f4effb;border-color:#dfd0ee}
 
 .sr-share-canvas{display:block;width:100%;max-width:216px;height:auto;margin:auto;border-radius:12px;border:1px solid #efd3df}
+
+/* Phase 8E: local section navigation with no script or motion dependency. */
+.sr-section-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;min-width:0}
+.sr-section-nav a,.sr-back-top{display:flex;align-items:center;justify-content:center;min-height:44px;padding:8px;text-align:center;text-decoration:underline;color:#503b50;background:#f7eaf1;border:1px solid #dec2d2;border-radius:12px;font-size:1rem;overflow-wrap:anywhere;min-width:0}
+.sr-main [id^=sr-]{scroll-margin-top:12px}
+.sr-main a:focus-visible,.sr-main [tabindex="-1"]:focus-visible{outline:3px solid #8266ad;outline-offset:2px}
+@media(min-width:600px){.sr-section-nav{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(prefers-reduced-motion:reduce){.sr-main,.sr-main *{scroll-behavior:auto}}
