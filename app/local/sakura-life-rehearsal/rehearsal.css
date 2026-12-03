@@ -32,3 +32,11 @@
 
 /* Phase 8B: preview is local-only; locked costumes have no purchase action. */
 .sr-wardrobe-note{display:grid;gap:5px;padding:10px;border-radius:12px;background:#f4effb;border:1px solid #dfd0ee;color:#503b50;font-size:.875rem;line-height:1.5;min-width:0}
+
+/* Phase 8C: opt-in decorative animation, never an actual award. */
+.sr-champion-stage{min-width:0;display:grid;justify-items:center;text-align:center;gap:6px;padding:12px;border-radius:14px;border:1px solid #efd3df;background:#fff5f8;color:#503b50}
+.sr-champion-stage svg{display:block;width:108px;max-width:100%;height:auto;transform-origin:center}
+.sr-champion-stage p{font-size:.875rem;line-height:1.5}
+.sr-champion-motion{animation:sr-champion-pop 700ms ease-out 1}
+@keyframes sr-champion-pop{0%{transform:scale(.9)}45%{transform:translateY(-5px) scale(1.05)}100%{transform:none}}
+@media(prefers-reduced-motion:reduce){.sr-champion-motion{animation:none}}
