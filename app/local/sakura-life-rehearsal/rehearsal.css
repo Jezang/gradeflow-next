@@ -1,2 +1,13 @@
 .sr-main{max-width:740px;margin:0 auto;padding:12px;display:grid;gap:12px;color:#503b50;background:#fff4f8;min-height:100dvh;box-sizing:border-box}.sr-main *{box-sizing:border-box}.sr-card{min-width:0;margin:0;padding:14px;border:1px solid #e8c5d6;border-radius:18px;background:#fff;display:grid;gap:10px;overflow-wrap:anywhere}.sr-card legend{padding:0 8px;font-weight:700;color:#77506c}.sr-card h1{font-size:1.55rem;margin:0}.sr-card p{margin:0}.sr-card label{display:grid;gap:5px}.sr-card label:has(input[type=checkbox]){display:flex;align-items:center;gap:8px}.sr-card select,.sr-card button{font:inherit;color:#344c3c;background:#edf7ef;border:1px solid #bed4c3;border-radius:12px;min-height:44px;padding:8px;max-width:100%;white-space:normal}.sr-card button:disabled,.sr-card fieldset:disabled{opacity:.6}.sr-avatar{max-width:180px;width:100%;margin:auto}.sr-avatar svg{display:block;width:100%;height:auto}.sr-plot{display:grid;gap:8px;padding:10px;background:#faf2fa;border-radius:12px;min-width:0}.sr-card :focus-visible{outline:3px solid #8266ad;outline-offset:2px}@media(min-width:600px){.sr-main{padding:20px}.sr-plot{grid-template-columns:1fr 1fr}.sr-plot strong{grid-column:1/-1}}
 .sr-slot-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;min-width:0}.sr-slot-grid>div{min-width:0;display:grid;gap:5px}.sr-slot-grid progress{width:100%;accent-color:#8eaf9b}.sr-slot-grid button[aria-pressed=true]{outline:2px solid #a37fba;outline-offset:-2px}.sr-card select{width:100%;min-width:0}
+
+/* Phase 8: compact local Sakura Life controls, without changing authorization or persistence. */
+@media(max-width:599px){
+ .sr-main{padding:10px;gap:10px}
+ .sr-card{padding:12px;gap:8px}
+ .sr-avatar{max-width:140px}
+ .sr-plot{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:8px}
+ .sr-plot>strong,.sr-plot>span{grid-column:1/-1}
+ .sr-card select,.sr-card button{font-size:max(16px,1em);min-height:44px;min-width:0;overflow-wrap:anywhere}
+ .sr-card label:has(input[type=checkbox]){min-height:44px}
+}
