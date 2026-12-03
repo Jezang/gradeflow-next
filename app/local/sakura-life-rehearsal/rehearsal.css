@@ -29,3 +29,6 @@
 .sr-growth{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;align-items:center;font-size:.875rem}
 .sr-growth>span{grid-column:1/-1}
 .sr-growth progress{width:100%;min-width:0;accent-color:#648971}
+
+/* Phase 8B: preview is local-only; locked costumes have no purchase action. */
+.sr-wardrobe-note{display:grid;gap:5px;padding:10px;border-radius:12px;background:#f4effb;border:1px solid #dfd0ee;color:#503b50;font-size:.875rem;line-height:1.5;min-width:0}

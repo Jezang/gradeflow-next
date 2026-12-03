@@ -48,9 +48,10 @@ export default function SakuraRehearsal({teacher}:{teacher:boolean}){
  const [ready,setReady]=useState(false),[busy,setBusy]=useState(false),[status,setStatus]=useState('ยังไม่ได้เชื่อมชุดทดสอบ');
  const [life,setLife]=useState<LifeSnapshot|null>(null),[village,setVillage]=useState<VillageSnapshot|null>(null);
  const [inventory,setInventory]=useState<Inventory|null>(null),[slot,setSlot]=useState(0);
+ const [wardrobe,setWardrobe]=useState<'all'|'free'|'magic'|'seasonal'>('all'),[preview,setPreview]=useState('');
  const [festival,setFestival]=useState<Festival>(null),[visits,setVisits]=useState(false),[gift,setGift]=useState('');
  useEffect(()=>{
-  setReady(false);setBusy(false);setLife(null);setVillage(null);setInventory(null);setSlot(0);setStatus('ยังไม่ได้เชื่อมชุดทดสอบ');
+  setReady(false);setBusy(false);setLife(null);setVillage(null);setInventory(null);setSlot(0);setWardrobe('all');setPreview('');setStatus('ยังไม่ได้เชื่อมชุดทดสอบ');
   const bridge=(window as BridgeWindow).__sakuraRehearsalOperation;
   if(typeof bridge!=='function')return;
   // This is injected only by a local test harness. No UID, role or token in payload.
@@ -61,7 +62,7 @@ export default function SakuraRehearsal({teacher}:{teacher:boolean}){
  },[teacher]);
  async function run(task:(s:Session)=>Promise<unknown>,keepPeer=false){
   const s=ref.current;if(!s||lock.current)return;
-  lock.current=true;setBusy(true);setStatus('กำลังดำเนินการ');
+  lock.current=true;setBusy(true);setPreview('');setStatus('กำลังดำเนินการ');
   setVillage(null); // Do not display a previously authorized peer during another request.
   let failed=false;
   try{if(!keepPeer)s.village.leave();const result=await task(s);if(result===false)throw Error('Reload required');if(ref.current===s)setStatus('สำเร็จ');}
@@ -79,6 +80,10 @@ export default function SakuraRehearsal({teacher}:{teacher:boolean}){
  });
  const h=life?.life?.home,p=life?.profile,g=life?.life?.garden,policy=village?.policy;
  const disabled=busy||!ready;
+ const ownedCostumes=COSTUME_CATALOG.filter(x=>inventory?.costumes.includes(x.id));
+ const matches=(item:typeof COSTUME_CATALOG[number])=>wardrobe==='all'||(wardrobe==='free'&&item.cost===0)||(wardrobe==='magic'&&(item.collection==='Magic'||item.id==='halloween-moon'))||(wardrobe==='seasonal'&&(item.collection==='Christmas'||item.collection==='Halloween'));
+ const visibleCostumes=ownedCostumes.filter(matches),previewItem=ownedCostumes.find(x=>x.id===preview);
+ const lockedMagic=COSTUME_CATALOG.filter(x=>(x.collection==='Magic'||x.id==='halloween-moon')&&!inventory?.costumes.includes(x.id));
  return <main className="sr-main"><header className="sr-card"><small>GRADEFlow NEXT · LOCAL REHEARSAL</small><h1>{teacher?'Teacher Village Manager':'Sakura Life'}</h1><p>ข้อมูลจำลองเท่านั้น · ไม่ใช่ระบบเข้าสู่ระบบจริง · ไม่มีการเขียนคะแนน</p><p role="status" data-testid="status">{status}</p><button disabled={disabled} onClick={reload}>โหลดข้อมูลใหม่</button></header>
  {teacher?<fieldset className="sr-card" disabled={disabled||!policy}><legend>จัดการหมู่บ้าน</legend><p data-testid="policy">{policy?[policy.revision,policy.festival??'-',policy.visitsEnabled].join(' / '):'ยังไม่มีนโยบาย'}</p>
  <label>เทศกาล<select aria-label="เทศกาล" value={festival??''} onChange={e=>setFestival((e.target.value||null) as Festival)}><option value="">ไม่กำหนด</option>{['sakura','christmas','halloween','magic'].map(x=><option key={x}>{x}</option>)}</select></label>
@@ -93,7 +98,11 @@ export default function SakuraRehearsal({teacher}:{teacher:boolean}){
  <div className="sr-slot-grid">{([['full','อิ่ม','feed','ให้อาหาร'],['clean','สะอาด','wash','อาบน้ำ'],['happy','ความสุข','play','เล่นด้วย'],['rest','พักผ่อน','sleep','พาเข้านอน']] as const).map(([key,label,care,button])=><div key={key}><label>{label} {h[key]}/100<progress aria-label={label} value={h[key]} max={100}/></label><button onClick={()=>run(s=>s.life.home({kind:'care',care}))}>{button}</button></div>)}</div>
  <button onClick={()=>run(s=>s.life.home({kind:'reset'}))}>คืนบ้านเริ่มต้น</button>
  <label><input type="checkbox" checked={!!life?.life?.shared} onChange={e=>run(s=>s.life.sharing(e.target.checked))}/> เปิดบ้านให้เพื่อนชม</label></>}</fieldset>
- <fieldset className="sr-card" disabled={disabled||!p}><legend>โปรไฟล์</legend>{p&&<><div className="sr-avatar"><AvatarScene config={p.config}/></div><label>ตัวละคร<select aria-label="ตัวละคร" value={p.animal} onChange={e=>run(s=>s.life.animal(e.target.value as typeof p.animal))}>{PETS.map(x=><option value={x} key={x}>{labels[x]}</option>)}</select></label><p data-testid="profile">{p.animal}</p><p data-testid="outfit">ชุด: {p.config.outfit}</p><div className="sr-slot-grid">{COSTUME_CATALOG.filter(x=>inventory?.costumes.includes(x.id)).map(x=><button key={x.id} onClick={()=>run(s=>s.life.equip(x.id))}>{x.name}</button>)}</div><button onClick={()=>run(s=>s.life.resetProfile())}>คืนโปรไฟล์เริ่มต้น</button></>}</fieldset>
+ <fieldset className="sr-card" disabled={disabled||!p}><legend>โปรไฟล์</legend>{p&&<><div className="sr-avatar" data-testid="wardrobe-avatar" data-preview={previewItem?.id??''}><AvatarScene config={previewItem?{...p.config,...previewItem.patch}:p.config}/></div>{previewItem&&<p className="sr-wardrobe-note" data-testid="wardrobe-preview-note">กำลังลองชุด {previewItem.name} · ยังไม่ได้บันทึก</p>}<label>ตัวละคร<select aria-label="ตัวละคร" value={p.animal} onChange={e=>run(s=>s.life.animal(e.target.value as typeof p.animal))}>{PETS.map(x=><option value={x} key={x}>{labels[x]}</option>)}</select></label><p data-testid="profile">{p.animal}</p><p data-testid="outfit">ชุด: {p.config.outfit}</p><label>หมวดชุด<select aria-label="หมวดชุด" value={wardrobe} onChange={e=>{setWardrobe(e.target.value as typeof wardrobe);setPreview('')}}><option value="all">ทั้งหมด</option><option value="free">ชุดฟรี</option><option value="magic">เวทมนตร์</option><option value="seasonal">เทศกาล</option></select></label>
+ <label>ลองชุดโดยไม่บันทึก<select aria-label="ลองชุดโดยไม่บันทึก" value={preview} onChange={e=>setPreview(e.target.value)}><option value="">ชุดที่สวมอยู่</option>{visibleCostumes.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
+ <div className="sr-slot-grid" data-testid="wardrobe-owned">{visibleCostumes.map(x=><button key={x.id} onClick={()=>run(s=>s.life.equip(x.id))}>{x.name}</button>)}</div>
+ {visibleCostumes.length===0&&<p>ยังไม่มีชุดในหมวดนี้</p>}
+ {wardrobe==='magic'&&lockedMagic.length>0&&<div className="sr-wardrobe-note" data-testid="wardrobe-locked"><strong>Magic Academy · คอลเลกชันเวทมนตร์</strong>{lockedMagic.map(x=><p key={x.id}>{x.name} · ยังไม่ได้ปลดล็อก</p>)}<small>ดูรายการเท่านั้น ไม่มีการซื้อหรือใช้คะแนนในหน้านี้</small></div>}<button onClick={()=>run(s=>s.life.resetProfile())}>คืนโปรไฟล์เริ่มต้น</button></>}</fieldset>
  <fieldset className="sr-card" disabled={disabled||!g}><legend>สวนดอกไม้</legend>{g?.plots.map((plant,i)=><div key={i} className="sr-plot"><strong>แปลง {i+1}</strong><span data-testid={'plot-'+i}>{plant?plant.seed+' / '+plant.growth:'ว่าง'}</span>{plant&&<div className="sr-growth" data-testid={'growth-'+i}><span>{SEEDS.find(seed=>seed.id===plant.seed)?.name} · {growthNames[plant.growth]}</span><progress aria-label={'การเติบโตแปลง '+(i+1)} value={plant.growth} max={3}/><small>{plant.growth}/3</small></div>}{plant?<button onClick={()=>run(s=>s.life.garden({kind:plant.growth===3?'harvest':'water',plot:i}))}>{plant.growth===3?'เก็บดอกไม้':'รดน้ำ'}</button>:SEEDS.map(seed=><button key={seed.id} onClick={()=>run(s=>s.life.garden({kind:'plant',plot:i,seed:seed.id}))}>ปลูก{seed.name}</button>)}{plant&&<button onClick={()=>run(s=>s.life.garden({kind:'clear',plot:i}))}>ล้างแปลง {i+1}</button>}</div>)}<p data-testid="collection">{g?.collection.join(' / ')||'ยังไม่มีดอกไม้สะสม'}</p></fieldset>
  <fieldset className="sr-card" disabled={disabled||!h}><legend>หมู่บ้านและของขวัญ</legend><button onClick={()=>run(s=>s.village.visit('demo-2'))}>เยี่ยมบ้านเพื่อนจำลอง</button>{village?.peer&&<><p data-testid="peer">{village.peer.home.pet} / {village.peer.hearted?'hearted':'not-hearted'}</p><button disabled={village.peer.hearted} onClick={()=>run(s=>s.village.heart(),true)}>ส่งหัวใจ</button></>}
  <button onClick={()=>run(s=>s.village.giftRead())}>ตรวจของขวัญ</button><p data-testid="gift">{village?.gift?.item??'ไม่มีของขวัญ'}</p><button disabled={!village?.gift?.claimable} onClick={()=>run(async s=>{await s.village.claim();s.inventory=parseInventory(await s.operation({kind:'life-inventory-read'}));})}>รับของขวัญฟรี</button></fieldset></>}
