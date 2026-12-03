@@ -21,6 +21,28 @@ function parseInventory(value:unknown):Inventory{
  return {houses:read('houses',HOUSE_CATALOG),furniture:read('furniture',ROOM_ITEMS),costumes:read('costumes',COSTUME_CATALOG)};
 }
 const labels={cat:'แมว',rabbit:'กระต่าย',bear:'หมี',panda:'แพนด้า'};
+const themeNames={sakura:'ซากุระ',mint:'มิ้นต์',magic:'เวทมนตร์'};
+const growthNames=['เมล็ด','ต้นอ่อน','เริ่มออกดอก','พร้อมเก็บดอกไม้'] as const;
+function HousePreview({home}:{home:import('../../../lib/sakura-life').Home}){
+ const name=HOUSE_CATALOG.find(x=>x.id===home.shape)?.name;
+ const roof=home.theme==='magic'?'#9b81be':home.theme==='mint'?'#79ad96':'#e6a2b8';
+ return <figure className="sr-house-preview" data-testid="house-preview" data-shape={home.shape} data-theme={home.theme}>
+ <svg viewBox="0 0 220 102" aria-hidden="true" focusable="false">
+ <ellipse cx="110" cy="90" rx="83" ry="8" fill="#d8e9d8"/>
+ {home.shape==='treehouse'&&<path d="M99 55h22v34H99zM88 88l20-24m-14 13h10" fill="#b48e78" stroke="#876954" strokeWidth="3"/>}
+ <g transform={home.shape==='treehouse'?'translate(0 -18)':undefined}>
+ <rect x="77" y="44" width="66" height="43" rx="7" fill="#fff5e7" stroke="#b58e85" strokeWidth="2"/>
+ {home.shape==='mushroom'?<path d="M53 48Q56 8 110 8T167 48Q110 61 53 48Z" fill={roof}/>:home.shape==='castle'?<path d="M67 48V19H80V29H93V19H107V29H120V19H134V29H147V19H153V48Z" fill={roof}/>:<path d={home.shape==='witch'?'M60 48L121 4L160 48Z':'M60 48L110 12L160 48Z'} fill={roof}/>}
+ <rect x="103" y="65" width="16" height="22" rx="7" fill="#a68072"/>
+ <rect x="85" y="55" width="13" height="13" rx="3" fill="#bad9df"/>
+ <rect x="123" y="55" width="13" height="13" rx="3" fill="#bad9df"/>
+ </g>
+ <path d="M39 87V66m142 21V66" stroke="#7aa68a" strokeWidth="3"/>
+ <circle cx="39" cy="63" r="10" fill="#efb6cf"/><circle cx="181" cy="63" r="10" fill="#c4b0e7"/>
+ </svg>
+ <figcaption><strong>{name}</strong><span>ธีม{themeNames[home.theme]} · เฟอร์นิเจอร์ {home.slots.filter(Boolean).length}/{home.slots.length}</span></figcaption></figure>;
+}
+
 export default function SakuraRehearsal({teacher}:{teacher:boolean}){
  const ref=useRef<Session|null>(null),lock=useRef(false);
  const [ready,setReady]=useState(false),[busy,setBusy]=useState(false),[status,setStatus]=useState('ยังไม่ได้เชื่อมชุดทดสอบ');
@@ -62,7 +84,7 @@ export default function SakuraRehearsal({teacher}:{teacher:boolean}){
  <label>เทศกาล<select aria-label="เทศกาล" value={festival??''} onChange={e=>setFestival((e.target.value||null) as Festival)}><option value="">ไม่กำหนด</option>{['sakura','christmas','halloween','magic'].map(x=><option key={x}>{x}</option>)}</select></label>
  <label><input type="checkbox" checked={visits} onChange={e=>setVisits(e.target.checked)}/> อนุญาตเยี่ยมบ้าน</label><button onClick={()=>run(s=>s.village.teacherControl(festival,visits))}>บันทึกนโยบาย</button>
  <label>ของขวัญ<select aria-label="ของขวัญ" value={gift} onChange={e=>setGift(e.target.value)}><option value="">ปิดการแจก</option>{ROOM_ITEMS.filter(x=>x.cost>0).map(x=><option value={x.id} key={x.id}>{x.name}</option>)}</select></label><button onClick={()=>run(s=>s.village.giftControl(gift||null))}>บันทึกของขวัญ</button></fieldset>:<>
- <fieldset className="sr-card" disabled={disabled||!h}><legend>บ้านและสัตว์เลี้ยง</legend>{h&&<><div key={[h.pet,h.full,h.clean,h.happy,h.rest].join(":")} className="sr-avatar sr-pet-avatar" data-testid="pet-avatar"><AvatarScene config={{...DEFAULT_AVATAR,animal:h.pet}}/></div><p data-testid="home">{h.shape} / {h.theme} / {h.pet}</p>
+ <fieldset className="sr-card" disabled={disabled||!h}><legend>บ้านและสัตว์เลี้ยง</legend>{h&&<><div key={[h.pet,h.full,h.clean,h.happy,h.rest].join(":")} className="sr-avatar sr-pet-avatar" data-testid="pet-avatar"><AvatarScene config={{...DEFAULT_AVATAR,animal:h.pet}}/></div><p data-testid="home">{h.shape} / {h.theme} / {h.pet}</p><HousePreview home={h}/>
  <label>แบบบ้าน<select aria-label="แบบบ้าน" value={h.shape} onChange={e=>run(s=>s.life.home({kind:'shape',shape:e.target.value as typeof h.shape}))}>{HOUSE_CATALOG.filter(x=>inventory?.houses.includes(x.id)).map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
  <label>ธีมบ้าน<select aria-label="ธีมบ้าน" value={h.theme} onChange={e=>run(s=>s.life.home({kind:'theme',theme:e.target.value as typeof h.theme}))}>{ROOM_THEMES.map(x=><option key={x}>{x}</option>)}</select></label>
  <label>สัตว์เลี้ยง<select aria-label="สัตว์เลี้ยง" value={h.pet} onChange={e=>run(s=>s.life.home({kind:'pet',pet:e.target.value as typeof h.pet}))}>{PETS.map(x=><option value={x} key={x}>{labels[x]}</option>)}</select></label>
@@ -72,7 +94,7 @@ export default function SakuraRehearsal({teacher}:{teacher:boolean}){
  <button onClick={()=>run(s=>s.life.home({kind:'reset'}))}>คืนบ้านเริ่มต้น</button>
  <label><input type="checkbox" checked={!!life?.life?.shared} onChange={e=>run(s=>s.life.sharing(e.target.checked))}/> เปิดบ้านให้เพื่อนชม</label></>}</fieldset>
  <fieldset className="sr-card" disabled={disabled||!p}><legend>โปรไฟล์</legend>{p&&<><div className="sr-avatar"><AvatarScene config={p.config}/></div><label>ตัวละคร<select aria-label="ตัวละคร" value={p.animal} onChange={e=>run(s=>s.life.animal(e.target.value as typeof p.animal))}>{PETS.map(x=><option value={x} key={x}>{labels[x]}</option>)}</select></label><p data-testid="profile">{p.animal}</p><p data-testid="outfit">ชุด: {p.config.outfit}</p><div className="sr-slot-grid">{COSTUME_CATALOG.filter(x=>inventory?.costumes.includes(x.id)).map(x=><button key={x.id} onClick={()=>run(s=>s.life.equip(x.id))}>{x.name}</button>)}</div><button onClick={()=>run(s=>s.life.resetProfile())}>คืนโปรไฟล์เริ่มต้น</button></>}</fieldset>
- <fieldset className="sr-card" disabled={disabled||!g}><legend>สวนดอกไม้</legend>{g?.plots.map((plant,i)=><div key={i} className="sr-plot"><strong>แปลง {i+1}</strong><span data-testid={'plot-'+i}>{plant?plant.seed+' / '+plant.growth:'ว่าง'}</span>{plant?<button onClick={()=>run(s=>s.life.garden({kind:plant.growth===3?'harvest':'water',plot:i}))}>{plant.growth===3?'เก็บดอกไม้':'รดน้ำ'}</button>:SEEDS.map(seed=><button key={seed.id} onClick={()=>run(s=>s.life.garden({kind:'plant',plot:i,seed:seed.id}))}>ปลูก{seed.name}</button>)}{plant&&<button onClick={()=>run(s=>s.life.garden({kind:'clear',plot:i}))}>ล้างแปลง {i+1}</button>}</div>)}<p data-testid="collection">{g?.collection.join(' / ')||'ยังไม่มีดอกไม้สะสม'}</p></fieldset>
+ <fieldset className="sr-card" disabled={disabled||!g}><legend>สวนดอกไม้</legend>{g?.plots.map((plant,i)=><div key={i} className="sr-plot"><strong>แปลง {i+1}</strong><span data-testid={'plot-'+i}>{plant?plant.seed+' / '+plant.growth:'ว่าง'}</span>{plant&&<div className="sr-growth" data-testid={'growth-'+i}><span>{SEEDS.find(seed=>seed.id===plant.seed)?.name} · {growthNames[plant.growth]}</span><progress aria-label={'การเติบโตแปลง '+(i+1)} value={plant.growth} max={3}/><small>{plant.growth}/3</small></div>}{plant?<button onClick={()=>run(s=>s.life.garden({kind:plant.growth===3?'harvest':'water',plot:i}))}>{plant.growth===3?'เก็บดอกไม้':'รดน้ำ'}</button>:SEEDS.map(seed=><button key={seed.id} onClick={()=>run(s=>s.life.garden({kind:'plant',plot:i,seed:seed.id}))}>ปลูก{seed.name}</button>)}{plant&&<button onClick={()=>run(s=>s.life.garden({kind:'clear',plot:i}))}>ล้างแปลง {i+1}</button>}</div>)}<p data-testid="collection">{g?.collection.join(' / ')||'ยังไม่มีดอกไม้สะสม'}</p></fieldset>
  <fieldset className="sr-card" disabled={disabled||!h}><legend>หมู่บ้านและของขวัญ</legend><button onClick={()=>run(s=>s.village.visit('demo-2'))}>เยี่ยมบ้านเพื่อนจำลอง</button>{village?.peer&&<><p data-testid="peer">{village.peer.home.pet} / {village.peer.hearted?'hearted':'not-hearted'}</p><button disabled={village.peer.hearted} onClick={()=>run(s=>s.village.heart(),true)}>ส่งหัวใจ</button></>}
  <button onClick={()=>run(s=>s.village.giftRead())}>ตรวจของขวัญ</button><p data-testid="gift">{village?.gift?.item??'ไม่มีของขวัญ'}</p><button disabled={!village?.gift?.claimable} onClick={()=>run(async s=>{await s.village.claim();s.inventory=parseInventory(await s.operation({kind:'life-inventory-read'}));})}>รับของขวัญฟรี</button></fieldset></>}
  </main>;
