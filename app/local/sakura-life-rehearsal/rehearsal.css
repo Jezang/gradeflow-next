@@ -47,3 +47,5 @@
 .sr-festival[data-festival=christmas]{background:#edf7ef;border-color:#bed8c8}
 .sr-festival[data-festival=halloween]{background:#fff0e4;border-color:#e7c6ae}
 .sr-festival[data-festival=magic]{background:#f4effb;border-color:#dfd0ee}
+
+.sr-share-canvas{display:block;width:100%;max-width:216px;height:auto;margin:auto;border-radius:12px;border:1px solid #efd3df}
