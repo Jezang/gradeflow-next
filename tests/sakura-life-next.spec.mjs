@@ -6,6 +6,7 @@ test('Next local UI is inert without a bound test operation',async({page})=>{
  await page.goto(path);await expect(page.getByRole('button',{name:'โหลดข้อมูลใหม่'})).toBeDisabled();
  await expect(page.getByTestId('status')).toHaveText('ยังไม่ได้เชื่อมชุดทดสอบ');
  await expect(page.getByTestId('champion-stage')).toHaveCount(0);
+ await expect(page.getByTestId('festival-banner')).toHaveCount(0);
 });
 test('Next local UI persists student data and restricts teacher role',async({page,browser})=>{
  const conn=openWalletEmulator('demo-gf-wallet-'+randomUUID().slice(0,8)),db=conn.db,course='teachingAssignments/demo-wallet-course';
@@ -22,6 +23,9 @@ test('Next local UI persists student data and restricts teacher role',async({pag
   const load=async p=>{await p.getByRole('button',{name:'โหลดข้อมูลใหม่'}).click();await expect(p.getByTestId('status')).toHaveText('สำเร็จ')};
   await bind(page,'student-fixture');await page.setViewportSize({width:320,height:700});await page.goto(path);await load(page);
   await expect(page.getByTestId('home')).toHaveText('cottage / sakura / cat');await expect(page.getByTestId('profile')).toHaveText('cat');
+  await expect(page.getByTestId('festival-banner')).toHaveAttribute('data-festival','none');
+  await expect(page.getByTestId('festival-visits')).toHaveText('เปิดให้เยี่ยมบ้าน');
+  await expect(page.getByRole('button',{name:'เยี่ยมบ้านเพื่อนจำลอง'})).toBeEnabled();
   const house=page.getByTestId('house-preview');
   await expect(house).toHaveAttribute('data-shape','cottage');
   await expect(house).toContainText('บ้านซากุระ');
@@ -104,6 +108,13 @@ test('Next local UI persists student data and restricts teacher role',async({pag
   await expect(teacher.getByTestId('champion-stage')).toHaveCount(0);
  await expect(teacher.getByTestId('policy')).toHaveText('0 / - / true');
   await teacher.getByRole('combobox',{name:'เทศกาล',exact:true}).selectOption('magic');await teacher.getByLabel('อนุญาตเยี่ยมบ้าน').uncheck();await teacher.getByRole('button',{name:'บันทึกนโยบาย'}).click();await expect(teacher.getByTestId('policy')).toHaveText('1 / magic / false');
+  await expect(teacher.getByTestId('festival-banner')).toHaveAttribute('data-festival','magic');
+  await expect(teacher.getByTestId('festival-visits')).toHaveText('ปิดการเยี่ยมบ้าน');
+  await page.goto(base+path);await load(page);
+  await expect(page.getByTestId('festival-banner')).toHaveAttribute('data-festival','magic');
+  await expect(page.getByTestId('festival-banner')).toContainText('เทศกาลเวทมนตร์');
+  await expect(page.getByRole('button',{name:'เยี่ยมบ้านเพื่อนจำลอง'})).toBeDisabled();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1)).toBe(true);
   expect((await db.doc('portalConfig/student').get()).get('enabled')).toBe(false);expect((await db.doc('sakuraWalletRehearsal/demo-1').get()).exists).toBe(false);
   expect(await teacher.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1)).toBe(true);
  }finally{await context?.close();await conn.close()}
