@@ -59,6 +59,17 @@ test('Next local UI persists student data and restricts teacher role',async({pag
   await expect(page.getByRole('progressbar',{name:'การเติบโตแปลง 1',exact:true})).toHaveAttribute('value','0');
   await page.getByRole('button',{name:'Matcha Starter',exact:true}).click();await expect(page.getByTestId('outfit')).toHaveText('ชุด: mint');
   await expect(page.getByRole('button',{name:'Magic Academy',exact:true})).toHaveCount(0);
+  await page.getByRole('combobox',{name:'หมวดชุด',exact:true}).selectOption('free');
+  await page.getByRole('combobox',{name:'ลองชุดโดยไม่บันทึก',exact:true}).selectOption('starter-lavender');
+  await expect(page.getByTestId('wardrobe-avatar')).toHaveAttribute('data-preview','starter-lavender');
+  await expect(page.getByTestId('wardrobe-preview-note')).toContainText('ยังไม่ได้บันทึก');
+  await expect(page.getByTestId('outfit')).toHaveText('ชุด: mint');
+  await page.getByRole('combobox',{name:'หมวดชุด',exact:true}).selectOption('magic');
+  await expect(page.getByTestId('wardrobe-avatar')).toHaveAttribute('data-preview','');
+  await expect(page.getByTestId('wardrobe-locked')).toContainText('Magic Academy');
+  await expect(page.getByRole('button',{name:'Magic Academy',exact:true})).toHaveCount(0);
+  await expect(page.getByRole('combobox',{name:'ลองชุดโดยไม่บันทึก',exact:true}).locator('option[value="magic-academy"]')).toHaveCount(0);
+  await page.getByRole('combobox',{name:'หมวดชุด',exact:true}).selectOption('all');
   await page.getByRole('button',{name:'ให้อาหาร',exact:true}).click();await expect(page.getByRole('progressbar',{name:'อิ่ม'})).toHaveAttribute('value','80');
   await expect(pet).toHaveCSS('animation-name','none');
   await page.emulateMedia({reducedMotion:'no-preference'});
