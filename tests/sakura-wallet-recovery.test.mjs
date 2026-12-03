@@ -51,7 +51,7 @@ test('wallet restore preserves ledger, costumes, requests and reservations witho
 });
 
 // Keep the original concurrent regression; add a sequential control using independent synthetic fixtures.
-for(const mode of ['concurrent','sequential'])test('v2 life bundle restores house, pet, garden, avatar and wallet atomically without restoring consent'+(mode==='sequential'?' (sequential control)':''),async t=>{
+for(const mode of ['concurrent','sequential','concurrent-repeat-2','concurrent-repeat-3'])test('v2 life bundle restores house, pet, garden, avatar and wallet atomically without restoring consent'+(mode==='concurrent'?'':' ('+mode+' control)'),async t=>{
  const step=async(label,fn)=>{
   const start=performance.now();
   try{const value=await fn();t.diagnostic(mode+' '+label+' resolved in '+Math.round(performance.now()-start)+'ms');return value}
@@ -90,7 +90,7 @@ for(const mode of ['concurrent','sequential'])test('v2 life bundle restores hous
   const first=()=>step('restore A',()=>restoreLifeSnapshot(b,sid,snap));
   const second=()=>step('restore B',()=>restoreLifeSnapshot(b,sid,JSON.parse(JSON.stringify(snap))));
   let results;
-  if(mode==='concurrent'){
+  if(mode.startsWith('concurrent')){
    const settled=await Promise.allSettled([first(),second()]);
    const failures=settled.filter(x=>x.status==='rejected').map(x=>x.reason);
    if(failures.length)throw new AggregateError(failures,'Concurrent restore failed: '+failures.map(e=>String(e?.code??'domain')+' '+e.message).join('; '));
