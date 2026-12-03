@@ -1,0 +1,51 @@
+name: Phase 8 recovery repeat diagnostics
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/phase-8-recovery-repeat.yml'
+      - 'tests/sakura-wallet-recovery.test.mjs'
+permissions:
+  contents: read
+jobs:
+  repeat:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'qa/phase-8-recovery-repeat'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - suite: isolated
+            attempt: 1
+          - suite: isolated
+            attempt: 2
+          - suite: isolated
+            attempt: 3
+          - suite: full
+            attempt: 1
+          - suite: full
+            attempt: 2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm install --no-audit --no-fund
+      - name: Record runtime versions
+        run: |
+          node --version
+          java -version
+          npx --yes firebase-tools@14 --version
+      - name: Run isolated recovery test with fresh emulator
+        if: matrix.suite == 'isolated'
+        run: npx --yes firebase-tools@14 emulators:exec --only firestore --project demo-gradeflow "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/sakura-wallet-recovery.test.mjs"
+      - name: Run full rules suite with fresh emulator
+        if: matrix.suite == 'full'
+        run: npx --yes firebase-tools@14 emulators:exec --only firestore --project demo-gradeflow "npm run test:rules"
