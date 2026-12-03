@@ -28,6 +28,9 @@ test('Next local UI persists student data and restricts teacher role',async({pag
   await expect(page.getByTestId('festival-visits')).toHaveText('เปิดให้เยี่ยมบ้าน');
   await expect(page.getByRole('button',{name:'เยี่ยมบ้านเพื่อนจำลอง'})).toBeEnabled();
   const house=page.getByTestId('house-preview');
+  const gardenArt=page.getByTestId('garden-art').first();
+  await expect(gardenArt).toHaveAttribute('data-growth','-1');
+  await expect(gardenArt).toHaveAttribute('aria-hidden','true');
   await expect(house).toHaveAttribute('data-shape','cottage');
   await expect(house).toContainText('บ้านซากุระ');
   await page.getByRole('combobox',{name:'แบบบ้าน',exact:true}).selectOption('mushroom');
@@ -62,6 +65,7 @@ test('Next local UI persists student data and restricts teacher role',async({pag
   await page.getByRole('combobox',{name:'สัตว์เลี้ยง',exact:true}).selectOption('rabbit');await expect(page.getByTestId('home')).toHaveText('cottage / sakura / rabbit');
   await page.getByRole('combobox',{name:'ตัวละคร',exact:true}).selectOption('bear');await expect(page.getByTestId('profile')).toHaveText('bear');
   await page.getByRole('button',{name:'ปลูกซากุระ',exact:true}).first().click();await expect(page.getByTestId('plot-0')).toHaveText('sakura / 0');
+  await expect(gardenArt).toHaveAttribute('data-growth','0');
   await expect(page.getByRole('progressbar',{name:'การเติบโตแปลง 1',exact:true})).toHaveAttribute('value','0');
   await page.getByRole('button',{name:'Matcha Starter',exact:true}).click();await expect(page.getByTestId('outfit')).toHaveText('ชุด: mint');
   await expect(page.getByRole('button',{name:'Magic Academy',exact:true})).toHaveCount(0);
@@ -135,11 +139,13 @@ test('Next local UI persists student data and restricts teacher role',async({pag
   for(let i=0;i<3;i++){
    await page.getByRole('button',{name:'รดน้ำ',exact:true}).click();
    await expect(page.getByTestId('plot-0')).toHaveText('sakura / '+(i+1));
+   await expect(gardenArt).toHaveAttribute('data-growth',String(i+1));
    await expect(page.getByRole('progressbar',{name:'การเติบโตแปลง 1',exact:true})).toHaveAttribute('value',String(i+1));
   }
   await expect(page.getByTestId('growth-0')).toContainText('พร้อมเก็บดอกไม้');
   await page.getByRole('button',{name:'เก็บดอกไม้',exact:true}).click();await expect(page.getByTestId('collection')).toHaveText('sakura');
   await expect(page.getByTestId('growth-0')).toHaveCount(0);
+  await expect(gardenArt).toHaveAttribute('data-growth','-1');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1)).toBe(true);
   await page.goto(path+'?view=teacher');await page.getByRole('button',{name:'โหลดข้อมูลใหม่'}).click();await expect(page.getByTestId('status')).toHaveText('ไม่สำเร็จ กรุณาโหลดข้อมูลใหม่');await expect(page.getByRole('button',{name:'บันทึกนโยบาย'})).toBeDisabled();
   context=await browser.newContext({viewport:{width:320,height:700},serviceWorkers:'block'});const teacher=await context.newPage();await bind(teacher,'teacher-fixture');
