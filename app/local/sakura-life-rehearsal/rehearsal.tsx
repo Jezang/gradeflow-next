@@ -1,6 +1,7 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
 import {AvatarScene} from '../../components/avatar-studio';
+import ShareStudio from './share-studio';
 import {DEFAULT_AVATAR} from '../../../lib/avatar-studio';
 import {HOUSE_CATALOG,PETS,ROOM_THEMES,ROOM_ITEMS} from '../../../lib/sakura-life';
 import {SEEDS} from '../../../lib/sakura-life-garden';
@@ -132,6 +133,7 @@ export default function SakuraRehearsal({teacher}:{teacher:boolean}){
  {wardrobe==='magic'&&lockedMagic.length>0&&<div className="sr-wardrobe-note" data-testid="wardrobe-locked"><strong>Magic Academy · คอลเลกชันเวทมนตร์</strong>{lockedMagic.map(x=><p key={x.id}>{x.name} · ยังไม่ได้ปลดล็อก</p>)}<small>ดูรายการเท่านั้น ไม่มีการซื้อหรือใช้คะแนนในหน้านี้</small></div>}<button onClick={()=>run(s=>s.life.resetProfile())}>คืนโปรไฟล์เริ่มต้น</button></>}</fieldset>
  <fieldset className="sr-card" disabled={disabled||!g}><legend>สวนดอกไม้</legend>{g?.plots.map((plant,i)=><div key={i} className="sr-plot"><strong>แปลง {i+1}</strong><span data-testid={'plot-'+i}>{plant?plant.seed+' / '+plant.growth:'ว่าง'}</span>{plant&&<div className="sr-growth" data-testid={'growth-'+i}><span>{SEEDS.find(seed=>seed.id===plant.seed)?.name} · {growthNames[plant.growth]}</span><progress aria-label={'การเติบโตแปลง '+(i+1)} value={plant.growth} max={3}/><small>{plant.growth}/3</small></div>}{plant?<button onClick={()=>run(s=>s.life.garden({kind:plant.growth===3?'harvest':'water',plot:i}))}>{plant.growth===3?'เก็บดอกไม้':'รดน้ำ'}</button>:SEEDS.map(seed=><button key={seed.id} onClick={()=>run(s=>s.life.garden({kind:'plant',plot:i,seed:seed.id}))}>ปลูก{seed.name}</button>)}{plant&&<button onClick={()=>run(s=>s.life.garden({kind:'clear',plot:i}))}>ล้างแปลง {i+1}</button>}</div>)}<p data-testid="collection">{g?.collection.join(' / ')||'ยังไม่มีดอกไม้สะสม'}</p></fieldset>
  {p&&!disabled&&<ChampionsPreview/>}
+ {p&&h&&!disabled&&<ShareStudio config={p.config} shape={h.shape}/>}
  <fieldset className="sr-card" disabled={disabled||!h}><legend>หมู่บ้านและของขวัญ</legend>{policy&&<FestivalBanner policy={policy}/>}<button disabled={policy?.visitsEnabled!==true} onClick={()=>run(s=>s.village.visit('demo-2'))}>เยี่ยมบ้านเพื่อนจำลอง</button>{village?.peer&&<><p data-testid="peer">{village.peer.home.pet} / {village.peer.hearted?'hearted':'not-hearted'}</p><button disabled={village.peer.hearted} onClick={()=>run(s=>s.village.heart(),true)}>ส่งหัวใจ</button></>}
  <button onClick={()=>run(s=>s.village.giftRead())}>ตรวจของขวัญ</button><p data-testid="gift">{village?.gift?.item??'ไม่มีของขวัญ'}</p><button disabled={!village?.gift?.claimable} onClick={()=>run(async s=>{await s.village.claim();s.inventory=parseInventory(await s.operation({kind:'life-inventory-read'}));})}>รับของขวัญฟรี</button></fieldset></>}
  </main>;
