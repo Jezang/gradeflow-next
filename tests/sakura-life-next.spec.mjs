@@ -147,7 +147,8 @@ test('Next local UI persists student data and restricts teacher role',async({pag
   await expect(pet).toHaveCSS('animation-name','none');
   await page.emulateMedia({reducedMotion:'no-preference'});
   await expect(pet).toHaveCSS('animation-name','sr-pet-feedback');
-  await page.getByRole('button',{name:'3 · ว่าง',exact:true}).click();
+  const slots=page.getByRole('group',{name:'ตำแหน่งเฟอร์นิเจอร์',exact:true});
+  await slots.getByRole('button',{name:'3 · ว่าง',exact:true}).click();
   await page.getByRole('combobox',{name:'เฟอร์นิเจอร์',exact:true}).selectOption('lamp');await expect(page.getByRole('button',{name:'3 · โคมไฟดาว',exact:true})).toBeVisible();
   await page.reload();await load(page);await expect(page.getByTestId('home')).toHaveText('บ้านซากุระ · ธีมซากุระ · กระต่าย');await expect(page.getByTestId('profile')).toHaveText('หมี');await expect(page.getByTestId('plot-0')).toHaveText('ซากุระ');await expect(page.getByTestId('plot-0')).toHaveAttribute('data-growth','0');
   await expect(page.getByTestId('outfit')).toHaveText('ชุด: มิ้นต์');await expect(page.getByRole('progressbar',{name:'อิ่ม'})).toHaveAttribute('value','80');await expect(page.getByRole('button',{name:'3 · โคมไฟดาว',exact:true})).toBeVisible();
