@@ -449,3 +449,68 @@ test('missing-only academic recovery adapter creates only absent drafts and prot
  assert.equal((await getDoc(doc(owner,grading.path))).exists(),false);
  await assert.rejects(()=>run({...item(category.path),identity:'wrong'}));
 });
+
+
+// Owner acceptance: isolated synthetic fixtures; no production or staging database.
+// The first two tests intentionally assert the conservative policy under review.
+// Failures are evidence of a gap, not a reason to weaken assertions.
+async function phase8AttendanceFixture(tag, studentActive=true){
+ const cid='phase8-att-'+tag, sid='phase8-s-'+tag, uid='phase8-t-'+tag;
+ const adminUid='phase8-admin-'+tag, ownerUid='phase8-owner-'+tag, otherUid='phase8-other-'+tag, inactiveUid='phase8-inactive-'+tag;
+ await env.withSecurityRulesDisabled(async c=>{
+  const d=c.firestore();
+  for(const [id,role,active] of [[uid,'teacher',true],[adminUid,'admin',true],[ownerUid,'super_admin',true],[otherUid,'teacher',true],[inactiveUid,'teacher',false]])await setDoc(doc(d,'profiles',id),{role,active});
+  await setDoc(doc(d,'students',sid),{code:sid,name:'Synthetic acceptance',active:studentActive});
+  await setDoc(doc(d,'teachingAssignments',cid),{teacherUid:uid,roomId:'phase8-room',subjectId:'phase8-subject',termId:'phase8-term',active:true});
+  await setDoc(doc(d,'teachingAssignments',cid,'roster',sid),{studentId:sid,name:'Synthetic acceptance',active:true});
+ });
+ const path=(key='2026-12-01_1')=>['teachingAssignments',cid,'attendanceSessions',key,'marks'];
+ return {cid,sid,uid,adminUid,ownerUid,otherUid,inactiveUid,path,mark:(d,key)=>doc(d,...path(key),sid),data:()=>({studentId:sid,status:'present',updatedBy:uid,updatedAt:serverTimestamp()})};
+}
+
+test('phase8 owner gate: inactive student with stale active roster cannot receive new attendance',async()=>{
+ const f=await phase8AttendanceFixture('inactive',false);
+ await assertFails(setDoc(f.mark(db(f.uid)),f.data()));
+});
+
+test('phase8 owner gate: nonexistent calendar date is rejected; valid date is accepted',async()=>{
+ const f=await phase8AttendanceFixture('calendar'),teacher=db(f.uid);
+ await assertSucceeds(setDoc(f.mark(teacher,'2026-02-28_1'),f.data()));
+ await assertFails(setDoc(f.mark(teacher,'2026-02-31_1'),f.data()));
+});
+
+test('phase8 owner gate: attendance GET and LIST are scoped; closed course is read-only for staff',async()=>{
+ const f=await phase8AttendanceFixture('roles'),teacher=db(f.uid);
+ await assertSucceeds(setDoc(f.mark(teacher),f.data()));
+ const permitted=[teacher,db(f.adminUid),db(f.ownerUid)];
+ const denied=[db(f.otherUid),db(f.inactiveUid),db('phase8-student-login'),env.unauthenticatedContext().firestore()];
+ for(const client of permitted){await assertSucceeds(getDoc(f.mark(client)));await assertSucceeds(getDocs(collection(client,...f.path())));}
+ for(const client of denied){await assertFails(getDoc(f.mark(client)));await assertFails(getDocs(collection(client,...f.path())));}
+ await env.withSecurityRulesDisabled(c=>updateDoc(doc(c.firestore(),'teachingAssignments',f.cid),{active:false}));
+ // Characterize historical read behavior; owner must confirm retention policy.
+ for(const client of permitted){await assertSucceeds(getDoc(f.mark(client)));await assertSucceeds(getDocs(collection(client,...f.path())));}
+ for(const client of denied){await assertFails(getDoc(f.mark(client)));await assertFails(getDocs(collection(client,...f.path())));}
+ await assertFails(setDoc(f.mark(teacher,'2026-12-01_2'),f.data()));
+});
+
+test('phase8 owner gate: single-room metadata edit does not change another room or either score',async()=>{
+ const uid='phase8-group-teacher',ids=['phase8-group-a','phase8-group-b'],wid='multi_AbCdEf0123456789GhIj',sid='phase8-group-student';
+ await env.withSecurityRulesDisabled(async c=>{
+  const d=c.firestore();
+  await setDoc(doc(d,'profiles',uid),{role:'teacher',active:true});
+  await setDoc(doc(d,'students',sid),{code:sid,name:'Synthetic',active:true});
+  for(const cid of ids){
+   await setDoc(doc(d,'teachingAssignments',cid),{teacherUid:uid,roomId:cid,subjectId:'phase8-subject',termId:'phase8-term',active:true});
+   await setDoc(doc(d,'teachingAssignments',cid,'roster',sid),{studentId:sid,name:'Synthetic',active:true});
+   await setDoc(doc(d,'teachingAssignments',cid,'work',wid),{title:'Synthetic group',maxScore:10,createdBy:uid,createdAt:Timestamp.fromMillis(1000),active:true});
+   await setDoc(doc(d,'teachingAssignments',cid,'work',wid,'submissions',sid),{studentId:sid,score:5,submitted:true,updatedBy:uid,updatedAt:Timestamp.fromMillis(1000)});
+  }
+ });
+ const d=db(uid),work=cid=>doc(d,'teachingAssignments',cid,'work',wid);
+ await assertSucceeds(updateDoc(work(ids[0]),{title:'Edited only A',maxScore:20,metadataUpdatedBy:uid,metadataUpdatedAt:serverTimestamp()}));
+ assert.equal((await assertSucceeds(getDoc(work(ids[0])))).data().maxScore,20);
+ const b=(await assertSucceeds(getDoc(work(ids[1])))).data();
+ assert.equal(b.title,'Synthetic group');assert.equal(b.maxScore,10);
+ for(const cid of ids)assert.equal((await assertSucceeds(getDoc(doc(work(cid),'submissions',sid)))).data().score,5);
+ // Divergent metadata is possible by design of current rules; owner decides whether UI must enforce group atomicity.
+});
