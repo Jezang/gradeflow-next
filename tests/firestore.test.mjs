@@ -470,13 +470,24 @@ async function phase8AttendanceFixture(tag, studentActive=true){
 
 test('phase8 owner gate: inactive student with stale active roster cannot receive new attendance',async()=>{
  const f=await phase8AttendanceFixture('inactive',false);
- await assertFails(setDoc(f.mark(db(f.uid)),f.data()));
+ const teacher=db(f.uid);
+ await assertFails(setDoc(f.mark(teacher),f.data()));
+ await env.withSecurityRulesDisabled(c=>updateDoc(doc(c.firestore(),'students',f.sid),{active:true}));
+ await assertSucceeds(setDoc(f.mark(teacher),f.data()));
+ await env.withSecurityRulesDisabled(c=>updateDoc(doc(c.firestore(),'students',f.sid),{active:false}));
+ const mark=f.mark(teacher), history=doc(mark,'history','inactive-correction');
+ const batch=writeBatch(teacher);
+ batch.set(history,{before:'present',after:'late',actor:f.uid,at:serverTimestamp()});
+ batch.set(mark,{...f.data(),status:'late',auditId:'inactive-correction'});
+ await assertFails(batch.commit());
+ assert.equal((await assertSucceeds(getDoc(mark))).data().status,'present');
+ assert.equal((await assertSucceeds(getDoc(history))).exists(),false);
 });
 
 test('phase8 owner gate: nonexistent calendar date is rejected; valid date is accepted',async()=>{
  const f=await phase8AttendanceFixture('calendar'),teacher=db(f.uid);
- await assertSucceeds(setDoc(f.mark(teacher,'2026-02-28_1'),f.data()));
- await assertFails(setDoc(f.mark(teacher,'2026-02-31_1'),f.data()));
+ for(const key of ['2026-02-28_1','2024-02-29_1','2000-02-29_1','2026-04-30_1','2026-12-31_12','2026-08-09_1'])await assertSucceeds(setDoc(f.mark(teacher,key),f.data()));
+ for(const key of ['2026-02-31_1','2026-02-29_1','1900-02-29_1','2026-04-31_1','0000-01-01_1','2026-01-00_1','2026-01-01_13','invalid'])await assertFails(setDoc(f.mark(teacher,key),f.data()));
 });
 
 test('phase8 owner gate: attendance GET and LIST are scoped; closed course is read-only for staff',async()=>{
