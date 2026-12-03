@@ -296,8 +296,14 @@ service cloud.firestore {
 
   // Separate class attendance; never grants access to assignment scores or points.
   match /teachingAssignments/{cid}/attendanceSessions/{session}/marks/{sid} {
-   function validMark(){return openCourse(cid) && enrolled(cid,sid)
-     && session.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])_([1-9]|1[0-2])$')
+   function validAttendanceSession(){
+    return !session.matches('^0000-.*') &&
+      (session.matches('^[0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))_([1-9]|1[0-2])$') ||
+       session.matches('^([0-9]{2}(0[48]|[2468][048]|[13579][26])|(0[48]|[2468][048]|[13579][26])00)-02-29_([1-9]|1[0-2])$'));
+   }
+   function eligibleAttendanceStudent(){return enrolled(cid,sid) && activeRecord('students',sid);}
+   function validMark(){return openCourse(cid) && eligibleAttendanceStudent()
+     && validAttendanceSession()
      && request.resource.data.studentId == sid
      && request.resource.data.status in ['present','late','leave','absent']
      && request.resource.data.updatedBy == request.auth.uid && request.resource.data.updatedAt == request.time;}
@@ -314,7 +320,7 @@ service cloud.firestore {
    match /history/{hid} {
     function markPath(){return /databases/$(database)/documents/teachingAssignments/$(cid)/attendanceSessions/$(session)/marks/$(sid);}
     allow read: if canCourse(cid);
-    allow create: if openCourse(cid) && enrolled(cid,sid) && exists(markPath())
+    allow create: if openCourse(cid) && eligibleAttendanceStudent() && validAttendanceSession() && exists(markPath())
       && request.resource.data.keys().hasOnly(['before','after','actor','at'])
       && request.resource.data.before == get(markPath()).data.status
       && request.resource.data.after == getAfter(markPath()).data.status
