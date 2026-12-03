@@ -492,3 +492,10 @@ if(allowed){
    expect(response.headers()['x-robots-tag']).toContain('noindex');
   });
  }
+
+ if (!isolatedPreview) {
+  test('non-preview modes keep the existing API gate rather than preview middleware', async ({request})=>{
+   const response=await request.post('/api/student/grades',{data:{studentNumber:'00001'},maxRedirects:0});
+   expect(response.status()).toBe(503);
+  });
+ }
