@@ -138,6 +138,7 @@ if(allowed){
   await expect(life.getByRole('button',{name:'ตำแหน่ง 3 · ว่าง'})).toBeVisible();
   await expect(life.getByRole('button',{name:'ตำแหน่ง 5 · โคมไฟดาว'})).toBeVisible();
   await life.getByLabel('สัตว์เลี้ยง').selectOption('rabbit');
+  await expect(life.getByRole('img',{name:'ตัวอย่างตัวละคร กระต่าย',exact:true})).toBeVisible();
   for(let i=0;i<3;i++)await life.getByRole('button',{name:'ให้อาหาร',exact:true}).click();
   await expect(life.getByRole('progressbar',{name:'อิ่ม',exact:true})).toHaveAttribute('value','100');
   await page.getByLabel('นักเรียน',{exact:true}).selectOption('demo-2');
