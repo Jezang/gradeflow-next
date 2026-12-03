@@ -1,0 +1,66 @@
+name: Sakura recovery controlled comparison
+on:
+  pull_request:
+    branches:
+      - rc/sakura-life-integrated-rehearsal
+    paths:
+      - 'scripts/sakura-wallet-recovery.mjs'
+      - 'tests/sakura-wallet-recovery.test.mjs'
+      - '.github/workflows/sakura-recovery-comparison.yml'
+permissions:
+  contents: read
+jobs:
+  comparison:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [baseline, candidate]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Select implementation; keep identical instrumented tests
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          if [ "$VARIANT" = baseline ]; then
+            git show 698ec4af480ef99a65e2465ce65269d4a2432d0e:scripts/sakura-wallet-recovery.mjs > scripts/sakura-wallet-recovery.mjs
+          fi
+          echo "variant=$VARIANT"
+          sha256sum scripts/sakura-wallet-recovery.mjs tests/sakura-wallet-recovery.test.mjs
+      - run: npm install --no-audit --no-fund
+      - name: Record environment versions
+        run: |
+          node --version
+          java -version
+          npm ls firebase-admin @google-cloud/firestore
+          npx --yes firebase-tools@14.27.0 --version
+      - name: Three isolated attempts and one full suite, preserving every failure
+        shell: bash
+        run: |
+          rc=0
+          for attempt in 1 2 3; do
+            echo "::group::Isolated attempt $attempt"
+            status=0
+            npx --yes firebase-tools@14.27.0 emulators:exec --only firestore --project demo-gradeflow "node --experimental-strip-types --disable-warning=ExperimentalWarning --test --test-name-pattern='v2 life bundle' tests/sakura-wallet-recovery.test.mjs" || status=$?
+            echo "isolated_attempt=$attempt exit=$status"
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then rc=1; fi
+          done
+          echo "::group::Full rules suite"
+          status=0
+          npx --yes firebase-tools@14.27.0 emulators:exec --only firestore --project demo-gradeflow "npm run test:rules" || status=$?
+          echo "full_suite exit=$status"
+          echo "::endgroup::"
+          if [ "$status" -ne 0 ]; then rc=1; fi
+          exit "$rc"
