@@ -251,7 +251,7 @@ test('private Sakura Life starter home garden and sharing consent persist with r
  }finally{if(conn)await conn.close();await env.cleanup()}
 });
 
-test('owned Sakura furniture and house persist with teacher gift authorization, reserved balance and recovery ledger',async()=>{
+test('owned Sakura furniture and house persist with teacher gift authorization, reserved balance and recovery ledger',async t=>{
  const project='demo-gf-wallet-'+randomUUID().slice(0,8),sid='demo-1',uid='owned-student',tid='owned-teacher';
  let conn=openWalletEmulator(project),target=openWalletEmulator('demo-gf-wallet-'+randomUUID().slice(0,8));
  let db=conn.db;
@@ -267,7 +267,20 @@ test('owned Sakura furniture and house persist with teacher gift authorization, 
   await batch.commit();
   const identities={student:{uid,firebase:{sign_in_provider:'custom'},gradeflowStudentSession:'v1',auth_time:100},teacher:{uid:tid,email_verified:true},other:{uid:'other-teacher',email_verified:true}};
   const verifier={async verifyIdToken(t,revoked){assert.equal(revoked,true);if(!identities[t])throw Error('Invalid token');return identities[t]}};
-  const act=(action,token='student',student=sid)=>authorizedWalletOperation(db,verifier,token,student,action);
+  let operation=0;
+  const trace=async(label,fn)=>{
+   const started=performance.now();
+   try{return await fn()}
+   catch(error){t.diagnostic(label+' rejected after '+Math.round(performance.now()-started)+'ms; code='+String(error?.code??'none'));throw error}
+   finally{t.diagnostic(label+' settled in '+Math.round(performance.now()-started)+'ms')}
+  };
+  const act=(action,token='student',student=sid)=>trace('operation-'+(++operation)+'-'+action.kind,()=>authorizedWalletOperation(db,verifier,token,student,action));
+  const pair=async(label,action)=>{
+   const settled=await Promise.allSettled([act(action),act(action)]);
+   const failures=settled.filter(x=>x.status==='rejected');
+   if(failures.length)throw new AggregateError(failures.map(x=>x.reason),label+' concurrent operations failed');
+   return settled.map(x=>x.value);
+  };
   const control={kind:'life-gift-control',item:'mushroom-chair'},claim={kind:'life-gift-claim',item:'mushroom-chair'},house={kind:'house',item:'witch'};
   const wallet=()=>db.doc('sakuraWalletRehearsal/'+sid);
   await assert.rejects(act(control));await assert.rejects(act(control,'other'));
@@ -277,14 +290,14 @@ test('owned Sakura furniture and house persist with teacher gift authorization, 
   await assert.rejects(act(house));await assert.rejects(act({kind:'furniture',item:'moon-lamp'}));
   await act(control,'teacher');await assert.rejects(act(claim,'teacher'));
   await assert.rejects(act(claim,'student','demo-2'));
-  const gifts=await Promise.all([act(claim),act(claim)]);
+  const gifts=await pair('gift-claim',claim);
   assert.equal(gifts.filter(x=>!x.replayed).length,1);
   assert.equal((await wallet().get()).get('balance'),5);assert.equal((await wallet().get()).get('reserved'),5);
   await act({kind:'life-gift-control',item:null},'teacher');
   assert.equal((await act(claim)).replayed,true);
   await assert.rejects(act({kind:'furniture',item:'mushroom-chair'}));
   await act({kind:'review',id:'owned-request-1',decision:'rejected',reason:'Synthetic rejection'},'teacher');
-  const houses=await Promise.all([act(house),act(house)]);
+  const houses=await pair('house-purchase',house);
   assert.equal(houses.filter(x=>!x.replayed).length,1);
   assert.equal((await wallet().get()).get('balance'),0);
   assert.deepEqual((await wallet().get()).get('owned').sort(),['mushroom-chair','witch']);
@@ -296,10 +309,10 @@ test('owned Sakura furniture and house persist with teacher gift authorization, 
   await conn.close();conn=null;conn=openWalletEmulator(project);db=conn.db;
   assert.deepEqual(await act({kind:'life-read'}),saved);
   const {exportWalletSnapshot,restoreWalletSnapshot}=await import('../scripts/sakura-wallet-recovery.mjs');
-  const snapshot=await exportWalletSnapshot(db,sid);
-  assert.equal((await restoreWalletSnapshot(target.db,sid,JSON.parse(JSON.stringify(snapshot)))).replayed,false);
-  assert.deepEqual(await exportWalletSnapshot(target.db,sid),snapshot);
-  assert.equal((await restoreWalletSnapshot(target.db,sid,snapshot)).replayed,true);
+  const snapshot=await trace('wallet-export',()=>exportWalletSnapshot(db,sid));
+  assert.equal((await trace('wallet-restore',()=>restoreWalletSnapshot(target.db,sid,JSON.parse(JSON.stringify(snapshot))))).replayed,false);
+  assert.deepEqual(await trace('target-export',()=>exportWalletSnapshot(target.db,sid)),snapshot);
+  assert.equal((await trace('wallet-replay',()=>restoreWalletSnapshot(target.db,sid,snapshot))).replayed,true);
   await db.doc('portalConfig/student').update({enabled:false});
   await assert.rejects(act(claim));await assert.rejects(act(house));await assert.rejects(act(control,'teacher'));
  }finally{if(conn)await conn.close();await target.close()}
