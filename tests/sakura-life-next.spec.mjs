@@ -21,6 +21,21 @@ test('Next local UI persists student data and restricts teacher role',async({pag
   const load=async p=>{await p.getByRole('button',{name:'โหลดข้อมูลใหม่'}).click();await expect(p.getByTestId('status')).toHaveText('สำเร็จ')};
   await bind(page,'student-fixture');await page.setViewportSize({width:320,height:700});await page.goto(path);await load(page);
   await expect(page.getByTestId('home')).toHaveText('cottage / sakura / cat');await expect(page.getByTestId('profile')).toHaveText('cat');
+  // Check compact garden layout and touch targets at two narrow phone widths.
+  for(const width of [320,390]){
+   await page.setViewportSize({width,height:700});
+   const layout=await page.evaluate(()=>{
+    const plot=document.querySelector('.sr-plot');
+    const controls=[...document.querySelectorAll('.sr-card button:not(:disabled),.sr-card select:not(:disabled)')];
+    const sharing=document.querySelector('.sr-card label:has(input[type=checkbox])');
+    return {columns:plot?getComputedStyle(plot).gridTemplateColumns.split(/\s+/).length:0,
+     noOverflow:document.documentElement.scrollWidth<=document.documentElement.clientWidth+1,
+     touchTargets:controls.length>0&&controls.every(e=>e.getBoundingClientRect().height>=44&&parseFloat(getComputedStyle(e).fontSize)>=16),
+     sharingTarget:!!sharing&&sharing.getBoundingClientRect().height>=44};
+   });
+   expect(layout).toEqual({columns:2,noOverflow:true,touchTargets:true,sharingTarget:true});
+  }
+  await page.setViewportSize({width:320,height:700});
   await expect(page.getByRole('combobox',{name:'สัตว์เลี้ยง',exact:true})).toBeEnabled();
   await page.getByRole('combobox',{name:'สัตว์เลี้ยง',exact:true}).selectOption('rabbit');await expect(page.getByTestId('home')).toHaveText('cottage / sakura / rabbit');
   await page.getByRole('combobox',{name:'ตัวละคร',exact:true}).selectOption('bear');await expect(page.getByTestId('profile')).toHaveText('bear');
