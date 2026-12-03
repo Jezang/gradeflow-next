@@ -36,6 +36,11 @@ test('Next local UI persists student data and restricts teacher role',async({pag
    expect(layout).toEqual({columns:2,noOverflow:true,touchTargets:true,sharingTarget:true});
   }
   await page.setViewportSize({width:320,height:700});
+  const pet=page.getByTestId('pet-avatar').locator('svg').first();
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await expect(pet).toHaveCSS('animation-name','sr-pet-feedback');
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await expect(pet).toHaveCSS('animation-name','none');
   await expect(page.getByRole('combobox',{name:'สัตว์เลี้ยง',exact:true})).toBeEnabled();
   await page.getByRole('combobox',{name:'สัตว์เลี้ยง',exact:true}).selectOption('rabbit');await expect(page.getByTestId('home')).toHaveText('cottage / sakura / rabbit');
   await page.getByRole('combobox',{name:'ตัวละคร',exact:true}).selectOption('bear');await expect(page.getByTestId('profile')).toHaveText('bear');
@@ -43,6 +48,9 @@ test('Next local UI persists student data and restricts teacher role',async({pag
   await page.getByRole('button',{name:'Matcha Starter',exact:true}).click();await expect(page.getByTestId('outfit')).toHaveText('ชุด: mint');
   await expect(page.getByRole('button',{name:'Magic Academy',exact:true})).toHaveCount(0);
   await page.getByRole('button',{name:'ให้อาหาร',exact:true}).click();await expect(page.getByRole('progressbar',{name:'อิ่ม'})).toHaveAttribute('value','80');
+  await expect(pet).toHaveCSS('animation-name','none');
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await expect(pet).toHaveCSS('animation-name','sr-pet-feedback');
   await page.getByRole('button',{name:'3 · ว่าง',exact:true}).click();
   await page.getByRole('combobox',{name:'เฟอร์นิเจอร์',exact:true}).selectOption('lamp');await expect(page.getByRole('button',{name:'3 · โคมไฟดาว',exact:true})).toBeVisible();
   await page.reload();await load(page);await expect(page.getByTestId('home')).toHaveText('cottage / sakura / rabbit');await expect(page.getByTestId('profile')).toHaveText('bear');await expect(page.getByTestId('plot-0')).toHaveText('sakura / 0');
