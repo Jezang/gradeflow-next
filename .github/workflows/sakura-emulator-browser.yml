@@ -2,6 +2,7 @@ name: Sakura Life emulator browser rehearsal
 on:
   pull_request:
     paths:
+      - 'middleware.ts'
       - 'scripts/sakura-*.mjs'
       - 'lib/sakura-*.ts'
       - 'tests/sakura-life-emulator-browser.spec.mjs'
