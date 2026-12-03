@@ -21,6 +21,17 @@ test('Next local UI persists student data and restricts teacher role',async({pag
   const load=async p=>{await p.getByRole('button',{name:'โหลดข้อมูลใหม่'}).click();await expect(p.getByTestId('status')).toHaveText('สำเร็จ')};
   await bind(page,'student-fixture');await page.setViewportSize({width:320,height:700});await page.goto(path);await load(page);
   await expect(page.getByTestId('home')).toHaveText('cottage / sakura / cat');await expect(page.getByTestId('profile')).toHaveText('cat');
+  const house=page.getByTestId('house-preview');
+  await expect(house).toHaveAttribute('data-shape','cottage');
+  await expect(house).toContainText('บ้านซากุระ');
+  await page.getByRole('combobox',{name:'แบบบ้าน',exact:true}).selectOption('mushroom');
+  await expect(house).toHaveAttribute('data-shape','mushroom');
+  await expect(house).toContainText('บ้านเห็ด');
+  await page.getByRole('combobox',{name:'ธีมบ้าน',exact:true}).selectOption('mint');
+  await expect(house).toHaveAttribute('data-theme','mint');
+  await page.getByRole('combobox',{name:'แบบบ้าน',exact:true}).selectOption('cottage');
+  await page.getByRole('combobox',{name:'ธีมบ้าน',exact:true}).selectOption('sakura');
+  await expect(page.getByTestId('home')).toHaveText('cottage / sakura / cat');
   // Check compact garden layout and touch targets at two narrow phone widths.
   for(const width of [320,390]){
    await page.setViewportSize({width,height:700});
@@ -45,6 +56,7 @@ test('Next local UI persists student data and restricts teacher role',async({pag
   await page.getByRole('combobox',{name:'สัตว์เลี้ยง',exact:true}).selectOption('rabbit');await expect(page.getByTestId('home')).toHaveText('cottage / sakura / rabbit');
   await page.getByRole('combobox',{name:'ตัวละคร',exact:true}).selectOption('bear');await expect(page.getByTestId('profile')).toHaveText('bear');
   await page.getByRole('button',{name:'ปลูกซากุระ',exact:true}).first().click();await expect(page.getByTestId('plot-0')).toHaveText('sakura / 0');
+  await expect(page.getByRole('progressbar',{name:'การเติบโตแปลง 1',exact:true})).toHaveAttribute('value','0');
   await page.getByRole('button',{name:'Matcha Starter',exact:true}).click();await expect(page.getByTestId('outfit')).toHaveText('ชุด: mint');
   await expect(page.getByRole('button',{name:'Magic Academy',exact:true})).toHaveCount(0);
   await page.getByRole('button',{name:'ให้อาหาร',exact:true}).click();await expect(page.getByRole('progressbar',{name:'อิ่ม'})).toHaveAttribute('value','80');
@@ -55,8 +67,14 @@ test('Next local UI persists student data and restricts teacher role',async({pag
   await page.getByRole('combobox',{name:'เฟอร์นิเจอร์',exact:true}).selectOption('lamp');await expect(page.getByRole('button',{name:'3 · โคมไฟดาว',exact:true})).toBeVisible();
   await page.reload();await load(page);await expect(page.getByTestId('home')).toHaveText('cottage / sakura / rabbit');await expect(page.getByTestId('profile')).toHaveText('bear');await expect(page.getByTestId('plot-0')).toHaveText('sakura / 0');
   await expect(page.getByTestId('outfit')).toHaveText('ชุด: mint');await expect(page.getByRole('progressbar',{name:'อิ่ม'})).toHaveAttribute('value','80');await expect(page.getByRole('button',{name:'3 · โคมไฟดาว',exact:true})).toBeVisible();
-  for(let i=0;i<3;i++){await page.getByRole('button',{name:'รดน้ำ',exact:true}).click();await expect(page.getByTestId('plot-0')).toHaveText('sakura / '+(i+1))}
+  for(let i=0;i<3;i++){
+   await page.getByRole('button',{name:'รดน้ำ',exact:true}).click();
+   await expect(page.getByTestId('plot-0')).toHaveText('sakura / '+(i+1));
+   await expect(page.getByRole('progressbar',{name:'การเติบโตแปลง 1',exact:true})).toHaveAttribute('value',String(i+1));
+  }
+  await expect(page.getByTestId('growth-0')).toContainText('พร้อมเก็บดอกไม้');
   await page.getByRole('button',{name:'เก็บดอกไม้',exact:true}).click();await expect(page.getByTestId('collection')).toHaveText('sakura');
+  await expect(page.getByTestId('growth-0')).toHaveCount(0);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1)).toBe(true);
   await page.goto(path+'?view=teacher');await page.getByRole('button',{name:'โหลดข้อมูลใหม่'}).click();await expect(page.getByTestId('status')).toHaveText('ไม่สำเร็จ กรุณาโหลดข้อมูลใหม่');await expect(page.getByRole('button',{name:'บันทึกนโยบาย'})).toBeDisabled();
   context=await browser.newContext({viewport:{width:320,height:700},serviceWorkers:'block'});const teacher=await context.newPage();await bind(teacher,'teacher-fixture');
