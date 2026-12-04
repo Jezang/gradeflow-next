@@ -66,9 +66,16 @@ function validate(student,w,events,requests){
  }
  if(sum!==w.balance||owned.sort().join('|')!==[...w.owned].sort().join('|')||approved.before!==w.approved.before||approved.after!==w.approved.after||pending.length>1||w.pending!==(pending[0]?.id??null)||w.reserved!==(pending[0]?.cost??0))throw Error('Ledger mismatch');
 }
-async function readSnapshot(tx,ref){
- const [wallet,events,requests]=await Promise.all([tx.get(ref),tx.get(ref.collection('events').limit(206)),tx.get(ref.collection('requests').limit(101))]);
+// Keep one read request in flight per transaction. Competing restores use the
+// same read order; all reads and writes remain in the same atomic transaction.
+async function readLedger(tx,ref,wallet){
+ const events=await tx.get(ref.collection('events').limit(206));
+ const requests=await tx.get(ref.collection('requests').limit(101));
  return {wallet:wallet.exists?wallet.data():null,events:events.docs.map(d=>({id:d.id,data:d.data()})),requests:requests.docs.map(d=>({id:d.id,data:d.data()}))};
+}
+async function readSnapshot(tx,ref){
+ const wallet=await tx.get(ref);
+ return readLedger(tx,ref,wallet);
 }
 export async function exportWalletSnapshot(db,student){
  guard(db,student);
@@ -103,7 +110,8 @@ export async function restoreWalletSnapshot(db,student,snapshot){
 // V2 is a separate emulator-only snapshot format. V1 wallet exports remain compatible.
 // Never restore sharing consent, classroom policy, auth bindings, or grade records.
 async function readLifeBundle(tx,refs){
- const [w,life,profile]=await Promise.all([readSnapshot(tx,refs.wallet),tx.get(refs.life),tx.get(refs.profile)]);
+ const [wallet,life,profile]=await tx.getAll(refs.wallet,refs.life,refs.profile);
+ const w=await readLedger(tx,refs.wallet,wallet);
  return {...w,life:life.exists?life.data():null,profile:profile.exists?profile.data():null};
 }
 function lifeRefs(db,student){

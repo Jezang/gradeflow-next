@@ -173,17 +173,17 @@ export default function MultiClassDeadline({uid,admin,anchor,rows,work,ready,blo
   <p>งาน {String(work.data.title)} · {grouped?'งานที่สร้างพร้อมกันในชุดการสอนเดียวกัน':'งานเดิม · เฉพาะห้องที่เลือก'} · ไม่แก้ไขคะแนนรายบุคคล</p>
   <button type="button" disabled={disabled||targets.length>MAX_ASSIGNMENT_ROOMS} onClick={()=>void load()}>{grouped?'ตรวจสอบห้องที่มีงานนี้':'โหลดรายละเอียดงานห้องนี้'}</button>
   {targets.length>MAX_ASSIGNMENT_ROOMS&&<p>รายการห้องมากเกินขีดจำกัด กรุณาแก้ไขทีละห้อง</p>}
-  {loaded&&<form className="filters multi-class-form" onSubmit={event=>{if(showArchivePreview)event.preventDefault();else void save(event)}}><fieldset className="multi-class-rooms" disabled={disabled}><legend>เลือกห้องที่ต้องการ{showArchivePreview?'นำงานออก':'แก้ไข'} ({chosen.length}/{items.length})</legend>
+  {loaded&&<form className="filters multi-class-form" onSubmit={event=>event.preventDefault()}><fieldset className="multi-class-rooms" disabled={disabled}><legend>เลือกห้องที่ต้องการ{showArchivePreview?'นำงานออก':'แก้ไข'} ({chosen.length}/{items.length})</legend>
    <button type="button" onClick={()=>{setArchivePreview([]);setChosen(chosen.length===items.length?[]:items.map(x=>x.target.id))}}>{chosen.length===items.length?'ยกเลิกทั้งหมด':'เลือกทั้งหมด'}</button>
    {items.map(item=><label key={item.target.id}><input type="checkbox" checked={chosen.includes(item.target.id)} onChange={e=>{setArchivePreview([]);setChosen(old=>e.target.checked?[...old,item.target.id]:old.filter(id=>id!==item.target.id))}}/> ห้อง {String(item.target.data.roomId)} · {item.title} ({item.maxScore} คะแนน) · ส่ง {dateLabel(item.due)} · แก้ {dateLabel(item.revision)}</label>)}
    </fieldset>
    {!showArchivePreview&&<><label>กำหนดส่งใหม่ (เวลาไทย)<input type="datetime-local" value={due} disabled={disabled} onChange={e=>setDue(e.target.value)}/></label>
    <label>หมดเขตแก้งานใหม่ (เวลาไทย)<input type="datetime-local" value={revision} disabled={disabled} onChange={e=>setRevision(e.target.value)}/></label>
    <small>ช่องว่างหมายถึงล้างกำหนดเดิมของห้องที่เลือก</small>
-   <button className="primary" disabled={disabled||chosen.length===0}>บันทึกกำหนดส่ง {chosen.length} ห้อง</button>
+   <button type="button" className="primary" disabled={disabled||chosen.length===0} onClick={event=>void save(event)}>บันทึกกำหนดส่ง {chosen.length} ห้อง</button>
    {metadataEditingEnabled&&<><hr/><strong>แก้ไขชื่อและคะแนนเต็ม</strong>
-   <label>ชื่องานใหม่<input maxLength={160} value={newTitle} disabled={disabled} onChange={e=>setNewTitle(e.target.value)}/></label>
-   <label>คะแนนเต็มใหม่<input type="number" min=".01" max="1000" step="any" value={newMax} disabled={disabled} onChange={e=>setNewMax(e.target.value)}/></label>
+   <label>ชื่องานใหม่<input maxLength={160} value={newTitle} disabled={disabled} onChange={e=>setNewTitle(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();void saveMetadata()}}}/></label>
+   <label>คะแนนเต็มใหม่<input type="number" min=".01" max="1000" step="any" value={newMax} disabled={disabled} onChange={e=>setNewMax(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();void saveMetadata()}}}/></label>
    <small>เพิ่มคะแนนเต็มได้เท่านั้น · คะแนนที่บันทึกไว้จะไม่เปลี่ยน แต่สัดส่วนคะแนนอาจเปลี่ยน</small>
    <button type="button" disabled={disabled||chosen.length===0} onClick={()=>void saveMetadata()}>บันทึกชื่อและคะแนนเต็ม {chosen.length} ห้อง</button></>}
    </>}

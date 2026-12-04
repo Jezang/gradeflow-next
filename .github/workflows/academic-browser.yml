@@ -2,6 +2,7 @@ name: Academic browser persistence
 on:
   pull_request:
     paths:
+      - 'middleware.ts'
       - 'app/**'
       - 'lib/**'
       - 'tests/academic-browser.spec.mjs'

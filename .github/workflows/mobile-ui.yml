@@ -2,6 +2,7 @@ name: Mobile UI compatibility
 on:
   pull_request:
     paths:
+      - 'middleware.ts'
       - 'app/**'
       - 'lib/**'
       - 'tests/mobile-ui.spec.mjs'
@@ -18,7 +19,11 @@ concurrency:
 jobs:
   mobile:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # Match @playwright/test below; browsers and OS libraries are preinstalled.
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --ipc=host
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,5 +33,6 @@ jobs:
           node-version: '22'
       - run: npm install --no-audit --no-fund
       - run: npm install --no-save --package-lock=false --no-audit --no-fund @playwright/test@1.56.1
-      - run: npx playwright install --with-deps chromium webkit
+      - name: Verify preinstalled browser executables
+        run: node --input-type=module -e 'import {chromium,webkit} from "@playwright/test"; import {accessSync,constants} from "node:fs"; for (const browser of [chromium,webkit]) accessSync(browser.executablePath(),constants.X_OK);'
       - run: npx playwright test --config=playwright.mobile.config.mjs
