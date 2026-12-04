@@ -165,3 +165,48 @@ test('mobile five-column score table keeps status and actions readable without p
   expect(geometry.input).toBeLessThanOrEqual(width);
  }
 });
+
+
+test('assignment metadata Enter and button persist without changing deadlines or scores',async({page})=>{
+ test.setTimeout(120000);
+ const id='multi_0123456789abcdefghij',ref=db.doc(course+'/work/'+id);
+ const before={title:'1',maxScore:1,active:true,createdBy:uid};
+ await ref.set(before);
+ const sub=ref.collection('submissions').doc('00001');
+ await sub.set({studentId:'00001',score:1,submitted:true,updatedBy:uid});
+ const dialogs=[];
+ page.on('dialog',async dialog=>{dialogs.push(dialog.message());await dialog.accept()});
+ await page.setViewportSize({width:390,height:844});
+ await page.goto(base+'/login/teacher');
+ await expect(page.locator('.login-status')).toHaveText('ยินดีต้อนรับคุณครู',{timeout:30000});
+ await page.getByLabel('อีเมล',{exact:true}).fill(email);
+ await page.getByLabel('รหัสผ่าน',{exact:true}).fill(password);
+ await page.getByRole('button',{name:'เข้าสู่ระบบ',exact:true}).click();
+ await expect(page.locator('.login-status')).toHaveText('บัญชีได้รับอนุญาตแล้ว',{timeout:30000});
+ const open=async()=>{
+  await page.goto(base+'/workspace');
+  await page.getByRole('button',{name:'ตรวจงาน',exact:true}).first().click();
+  await page.getByLabel('รายวิชา',{exact:true}).selectOption('DEMO');
+  await page.getByLabel('ห้องเรียน',{exact:true}).selectOption('DEMO');
+  await page.getByLabel('งานที่ต้องการตรวจ',{exact:true}).selectOption(id);
+  await page.getByRole('button',{name:'แก้ไขงาน',exact:true}).click();
+  await page.getByRole('button',{name:'ตรวจสอบห้องที่มีงานนี้',exact:true}).click();
+  await expect(page.getByLabel('ชื่องานใหม่',{exact:true})).toBeVisible({timeout:30000});
+ };
+ await open();
+ await page.getByLabel('ชื่องานใหม่',{exact:true}).fill('2');
+ await page.getByLabel('ชื่องานใหม่',{exact:true}).press('Enter');
+ await expect.poll(async()=> (await ref.get()).data()?.title,{timeout:30000}).toBe('2');
+ await expect(page.getByRole('heading',{name:'ตรวจงาน · 2',exact:true})).toBeVisible();
+ expect(dialogs.at(-1)).toContain('แก้ชื่อและคะแนนเต็ม');
+ await open();
+ await expect(page.getByLabel('ชื่องานใหม่',{exact:true})).toHaveValue('2');
+ await page.getByLabel('คะแนนเต็มใหม่',{exact:true}).fill('2');
+ await page.getByRole('button',{name:'บันทึกชื่อและคะแนนเต็ม 1 ห้อง',exact:true}).click();
+ await expect.poll(async()=> (await ref.get()).data()?.maxScore,{timeout:30000}).toBe(2);
+ await open();
+ await expect(page.getByLabel('คะแนนเต็มใหม่',{exact:true})).toHaveValue('2');
+ const after=(await ref.get()).data();
+ expect(after.title).toBe('2');expect(after.deadline).toBeUndefined();expect(after.revisionDeadline).toBeUndefined();
+ expect((await sub.get()).data().score).toBe(1);
+});
