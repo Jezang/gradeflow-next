@@ -134,7 +134,7 @@ export default function AdvisorPreview({uid}:{uid:string}){
    <small>ตัวอย่างสำหรับเจ้าของระบบ · จำลิงก์ในเบราว์เซอร์นี้แยกตามบัญชีและรายวิชาเท่านั้น ยังไม่ซิงก์หรือแชร์ให้ครูคนอื่น โปรดตั้งสิทธิ์ Google Sheets เฉพาะผู้ได้รับอนุญาต และใช้ไฟล์แยกห้องหากครูไม่ควรเห็นห้องอื่น (การเลือกแท็บไม่ได้จำกัดสิทธิ์)</small>
    <div className="advisor-sheet-new"><strong>2 · สร้างตารางคะแนนใหม่</strong><p>โหลดรายงานก่อนเพื่อสร้างไฟล์พร้อมรายชื่อ รหัสนักเรียน หัวข้องาน คะแนนเต็ม และคะแนนที่ตรวจแล้ว (เลขที่จากประวัติรายวิชาที่ชื่อและรหัสตรงกันเท่านั้น หากไม่พบหรือขัดแย้งจะเว้นว่าง)</p><div className="advisor-sheet-actions"><button type="button" disabled={!report||busy||creatingTemplate} onClick={()=>void downloadNewSheet()}>{creatingTemplate?'กำลังสร้าง…':'สร้างไฟล์ต้นแบบตารางคะแนน'}</button><a className="advisor-sheet-open" href="https://docs.google.com/spreadsheets/create" target="_blank" rel="noopener noreferrer">เปิด Google Sheets ใหม่</a></div><small>นำเข้าไฟล์ .xlsx ในชีตใหม่ แล้วคัดลอกลิงก์มาบันทึกด้านบน · ยังไม่สร้างและเชื่อมชีตผ่าน API อัตโนมัติ</small></div>
    <p role="status" aria-live="polite">{sheetStatus}</p>
-   {report?<SheetSyncPreview key={course} report={report}/>:<small>3 · ทดลองจับคู่คะแนน: กดดูตัวอย่างรายงานก่อน</small>}
+   {report?<SheetSyncPreview key={course} report={report} courseId={course}/>:<small>3 · ทดลองจับคู่คะแนน: กดดูตัวอย่างรายงานก่อน</small>}
   </div>}
   <p role="status" aria-live="polite">{status}</p>
   {report&&<><div className="checking-counts"><span>นักเรียน<strong>{report.students.length}</strong></span><span>งานที่เปิดใช้<strong>{report.works.length}</strong></span><span>นักเรียนมีงานยังไม่ส่ง<strong>{report.students.filter(s=>s.missing>0).length}</strong></span></div>

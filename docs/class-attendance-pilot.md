@@ -1,0 +1,6 @@
+# Sakura Attendance
+Feature gated by explicit public pilot flag and Firebase preview mode. Use staging test data only. Attendance records are separate from work submissions and scoring; deterministic date/period and course + student document prevents duplicate scans. Manual corrections require audited transaction and explicit confirmation. Unmarked is not absent. No actual Merit award, exchange, grade adjustment, student view or timetable linkage yet. Do not enable production or deploy production rules until separately tested and authorized. Future: school policy, access-controlled reports and exports, published criteria, versioned reward rules, recovery and student view.
+
+
+## Synthetic attendance history
+The isolated preview route /staging/attendance-history shows three fictional students over three lessons, separate present/late/leave/absent/unmarked counts, filtering, and a configurable merit preview. It rejects duplicate lessons, duplicate marks and cross-course or unknown-student entries. No actual roster, Firebase query, award, exchange, grade write or QR camera is used. The existing QR pilot remains disabled until verified Staging acceptance. Real reports must use course-scoped authenticated records and versioned school-approved merit policy, with explicit handling of legitimate absences and corrections.

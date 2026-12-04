@@ -1,0 +1,17 @@
+.exam-monitor-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.exam-monitor-metrics button{display:grid;gap:4px;text-align:left;background:#f5faf6;border:1px solid #dce9e1;border-radius:12px;padding:12px;min-width:0;overflow-wrap:anywhere}
+.exam-monitor-metrics button[aria-pressed=true]{background:#f8e1ec;border-color:#b65d88}
+.exam-monitor-metrics strong{font-size:24px;line-height:1.2}
+.exam-monitor-metrics span{font-size:13px}
+.exam-monitor-list{display:grid;gap:10px}
+.exam-monitor-card{display:grid;gap:6px;border:1px solid #e9dce2;border-radius:14px;padding:12px;min-width:0}
+.exam-monitor-card p{margin:0}
+.exam-monitor-card progress{height:9px}
+.exam-monitor-row{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.exam-monitor-row strong{min-width:0;overflow-wrap:anywhere}
+.exam-monitor-state{background:#f1edf5;padding:5px 8px;border-radius:10px;font-size:12px}
+.exam-monitor-state[data-state=running]{background:#fff1da}
+.exam-monitor-state[data-state=submitted]{background:#e0f2e5}
+.exam-monitor-detail{border-top:1px solid #e9dce2;padding-top:10px}
+.exam-monitor-detail h3{font-size:15px;margin:0}
+@media(max-width:600px){.exam-monitor-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.exam-monitor-metrics button{padding:10px}.exam-monitor-row{align-items:flex-start}}

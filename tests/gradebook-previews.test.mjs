@@ -1,3 +1,7 @@
+import {prepareBonusSaveBatch} from '../lib/bonus-persistence.ts';
+import {restoreWorkCategories,changedWorkCategories,workCategoryWritePlan,validateWorkCategory} from '../lib/assignment-memory.ts';
+import {gradingProfileToStored,gradingProfileFromStored,gradingProfileWritePlan} from '../lib/grading-profile.ts';
+import {blankBonus,bonusToStored,bonusFromStored,bonusWritePlan} from '../lib/bonus-persistence.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { summarizeWeightedGrades, weightedGradePreview } from '../lib/weighted-grade-preview.ts';
@@ -92,4 +96,59 @@ test('score table filters distinguish zero, pending and absent scores and search
  assert.equal(matchesScoreFilter(student, {submitted: false, score: 0}, '', 'graded'), false);
  assert.equal(matchesScoreFilter(student, {submitted: true, score: NaN}, '', 'ungraded'), true);
  assert.equal(matchesScoreFilter(student, pending, 'missing', 'all'), false);
+});
+
+test('persistent bonus drafts retain blank, explicit zero and exact hundredths with revision checks',()=>{
+ const blank=blankBonus();assert.deepEqual(bonusToStored(blank),{midCents:null,finalCents:null});
+ const draft={mid:'1.25',final:'0'},stored=bonusToStored(draft);assert.deepEqual(stored,{midCents:125,finalCents:0});assert.deepEqual(bonusFromStored(stored),draft);
+ assert.equal(bonusWritePlan(null,0,blank).kind,'unchanged');assert.equal(bonusWritePlan(null,0,draft).kind,'create');
+ const old={revision:1,values:stored};
+ assert.equal(bonusWritePlan(old,1,{mid:'1.250'.slice(0,4),final:'0.00'}).kind,'unchanged');
+ const plan=bonusWritePlan(old,1,{mid:'',final:'50'});assert.equal(plan.kind,'update');assert.equal(plan.revision,2);assert.deepEqual(plan.before,stored);assert.deepEqual(plan.values,{midCents:null,finalCents:5000});
+ for(const mid of ['-1','50.01','1.234','NaN','abc'])assert.throws(()=>bonusToStored({mid,final:''}));
+ for(const midCents of [5001,-1,0.1,undefined])assert.throws(()=>bonusFromStored({midCents,finalCents:0}));
+ assert.throws(()=>bonusWritePlan(old,0,draft));assert.throws(()=>bonusWritePlan(null,1,draft));
+});
+
+test('standard grading profile preserves criteria, custom rounding and bonus choice with revision checks',()=>{
+ const p={criteria:'80.25, 75, 70, 65, 60, 55, 50',policy:{mode:'custom',decimals:0,threshold:.75},bonusEnabled:true};
+ const v=gradingProfileToStored(p);assert.deepEqual(v,{template:'30-20-30-20',criteria:[8025,7500,7000,6500,6000,5500,5000],mode:'custom',decimals:0,thresholdCents:75,bonusEnabled:true});
+ assert.deepEqual(gradingProfileFromStored(v),p);
+ assert.equal(gradingProfileWritePlan(null,0,p).kind,'create');
+ const old={revision:1,values:v};assert.equal(gradingProfileWritePlan(old,1,p).kind,'unchanged');
+ const change=gradingProfileWritePlan(old,1,{...p,bonusEnabled:false});assert.equal(change.revision,2);assert.equal(change.before.bonusEnabled,true);
+ for(const criteria of ['80,80,70,65,60,55,50','80.123,75,70,65,60,55,50','101,75,70,65,60,55,50','80,75,70,65,60,55,0'])assert.throws(()=>gradingProfileToStored({...p,criteria}));
+ for(const bad of [{...v,thresholdCents:0},{...v,thresholdCents:101},{...v,decimals:3},{...v,mode:'bad'},{...v,criteria:[8000,7500,7000,6500,6000,5500,5500]},{...v,bonusEnabled:'true'}])assert.throws(()=>gradingProfileFromStored(bad));
+ assert.throws(()=>gradingProfileWritePlan(old,0,p));
+});
+
+test('assignment memory restores only active work IDs and never infers categories for new work',()=>{
+ const saved={a:0,b:1,archived:3,c:null};
+ assert.deepEqual(restoreWorkCategories(['b','a','new','c'],saved),{b:1,a:0});
+ assert.deepEqual(changedWorkCategories(['a','b','new','c'],{a:0,b:2,new:3},saved),['b','new']);
+ assert.deepEqual(changedWorkCategories(['a','b'],{},saved),['a','b']);
+ assert.equal(workCategoryWritePlan(null,0,0).kind,'create');
+ assert.equal(workCategoryWritePlan(null,0,null).kind,'unchanged');
+ const old={revision:1,values:{category:0}};
+ assert.equal(workCategoryWritePlan(old,1,0).kind,'unchanged');
+ const cleared=workCategoryWritePlan(old,1,null);assert.equal(cleared.kind,'update');assert.equal(cleared.revision,2);assert.equal(cleared.before.category,0);
+ assert.throws(()=>workCategoryWritePlan(old,0,2));
+ for(const bad of [-1,4,1.5,'0',undefined])assert.throws(()=>validateWorkCategory(bad));
+ assert.throws(()=>restoreWorkCategories(['a','a'],saved));assert.throws(()=>restoreWorkCategories(['a/b'],saved));
+ assert.throws(()=>changedWorkCategories(['a'],{a:4},saved));
+ const special=restoreWorkCategories(['__proto__'],JSON.parse('{"__proto__":0}'));assert.equal(Object.getPrototypeOf(special),Object.prototype);assert.equal(special['__proto__'],0);
+});
+
+test('bonus autosave batch preflight requires loaded revisions and validates all drafts before writing',()=>{
+ const drafts={a:{mid:'1.25',final:'0'},b:{mid:'',final:'2'}},revisions={a:0,b:3};
+ const batch=prepareBonusSaveBatch(['a','b'],drafts,revisions);
+ assert.deepEqual(batch,[{id:'a',revision:0,draft:{mid:'1.25',final:'0'}},{id:'b',revision:3,draft:{mid:'',final:'2'}}]);
+ drafts.a.mid='4';assert.equal(batch[0].draft.mid,'1.25');
+ assert.deepEqual(prepareBonusSaveBatch(['b'],{},revisions),[{id:'b',revision:3,draft:{mid:'',final:''}}]);
+ assert.throws(()=>prepareBonusSaveBatch(['a','new'],drafts,revisions));
+ assert.throws(()=>prepareBonusSaveBatch(['a','b'],{...drafts,b:{mid:'51',final:''}},revisions));
+ assert.throws(()=>prepareBonusSaveBatch(['a','a'],drafts,revisions));
+ assert.throws(()=>prepareBonusSaveBatch([],drafts,revisions));
+ assert.throws(()=>prepareBonusSaveBatch(['a'],drafts,{a:-1}));
+ assert.throws(()=>prepareBonusSaveBatch(Array.from({length:51},(_,i)=>String(i)),{},{}));
 });

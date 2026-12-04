@@ -1,3 +1,14 @@
+import {restoreMissingAcademicDraft} from '../lib/academic-recovery-firestore.ts';
+import {planAcademicRecovery} from '../lib/academic-recovery.ts';
+import {loadAssessment,saveAssessment} from '../lib/assessment-firestore.ts';
+import {loadBonus,saveBonus} from '../lib/bonus-firestore.ts';
+import {loadPreset,savePreset} from '../lib/assessment-preset-firestore.ts';
+import {loadGradingProfile,saveGradingProfile} from '../lib/grading-profile-firestore.ts';
+import {loadWorkCategory,saveWorkCategory} from '../lib/assignment-memory-firestore.ts';
+import {blankAssessment} from '../lib/assessment-review.ts';
+import {defaultGradingProfile} from '../lib/grading-profile.ts';
+import {inspectBackup,compareBackup} from '../lib/backup.ts';
+import {savedAssessmentSgsPlan} from '../lib/assessment-sgs-review.ts';
 import assert from 'node:assert/strict';
 import {before,after,test} from 'node:test';
 import {readFileSync} from 'node:fs';
@@ -218,4 +229,299 @@ test('group metadata updates are scoped, audited, nondecreasing and preserve sco
  assert.equal((await assertSucceeds(getDoc(score))).data().score,10);
  await assertFails(updateDoc(ref(teacher),{...change,maxScore:19}));
  await assertFails(updateDoc(doc(teacher,'teachingAssignments',cid,'work','shared-bulk-id'),change));
+});
+
+test('class attendance is course/roster scoped, separate from grades, and corrections require audit',async()=>{
+ const cid='class-attendance-pilot',session='2026-12-01_3',teacher=db('teacher'),other=db('candidate'),admin=db('admin');
+ await env.withSecurityRulesDisabled(async c=>{const d=c.firestore();await setDoc(doc(d,'teachingAssignments',cid),{teacherUid:'teacher',roomId:'R1',subjectId:'ENG',termId:'T1',active:true});await setDoc(doc(d,'teachingAssignments',cid,'roster','S1'),{studentId:'S1',name:'Example only',active:true});});
+ const mark=(d,sid='S1',key=session)=>doc(d,'teachingAssignments',cid,'attendanceSessions',key,'marks',sid);
+ const data={studentId:'S1',status:'present',updatedBy:'teacher',updatedAt:serverTimestamp()};
+ await assertFails(setDoc(mark(other),{...data,updatedBy:'candidate'}));await assertFails(setDoc(mark(teacher,'unknown'),{...data,studentId:'unknown'}));await assertFails(setDoc(mark(teacher,'S1','invalid'),data));await assertFails(setDoc(mark(teacher),{...data,score:5}));await assertSucceeds(setDoc(mark(teacher),data));await assertFails(setDoc(mark(teacher),data));await assertFails(getDoc(mark(other)));await assertSucceeds(getDoc(mark(admin)));await assertFails(updateDoc(mark(teacher),{status:'late',updatedAt:serverTimestamp()}));
+ const batch=writeBatch(teacher);batch.set(doc(mark(teacher),'history','edit1'),{before:'present',after:'late',actor:'teacher',at:serverTimestamp()});batch.set(mark(teacher),{...data,status:'late',auditId:'edit1'});await assertSucceeds(batch.commit());await assertFails(deleteDoc(mark(teacher)));await assertSucceeds(setDoc(mark(teacher,'S1','2026-12-01_4'),data));
+ await assertSucceeds(updateDoc(doc(admin,'teachingAssignments',cid),{active:false}));await assertFails(setDoc(mark(teacher,'S1','2026-12-01_5'),data));
+});
+
+test('qualitative assessment storage is course and roster scoped; null and zero are distinct; updates require matching immutable audit',async()=>{
+ const cid='qualitative-pilot',otherCid='qualitative-other',sid='qualitative-student',teacher=db('teacher'),admin=db('admin'),other=db('qualitative-other-teacher'),student=db('qualitative-login'),anon=env.unauthenticatedContext().firestore();
+ await env.withSecurityRulesDisabled(async c=>{const d=c.firestore();await setDoc(doc(d,'profiles','qualitative-other-teacher'),{role:'teacher',active:true});await setDoc(doc(d,'students',sid),{code:sid,name:'Synthetic',active:true});for(const [id,uid] of [[cid,'teacher'],[otherCid,'qualitative-other-teacher']]){await setDoc(doc(d,'teachingAssignments',id),{teacherUid:uid,roomId:'R1',subjectId:'ENG',termId:'T1',active:true});await setDoc(doc(d,'teachingAssignments',id,'roster',sid),{studentId:sid,name:'Synthetic',active:true});}});
+ const ref=(d,id=sid,course=cid)=>doc(d,'teachingAssignments',course,'qualitativeAssessments',id);
+ const values={character:[null,0,null,3,2,null,null,null],reading:[null,2,null,0,3],characterOverall:null,readingOverall:0,planned:20,attended:18};
+ const payload={studentId:sid,values,revision:1,updatedBy:'teacher',updatedAt:serverTimestamp()};
+ await assertFails(setDoc(ref(other),{...payload,updatedBy:'qualitative-other-teacher'}));
+ await assertFails(setDoc(ref(teacher,sid,otherCid),payload));
+ await assertFails(setDoc(ref(teacher,'unknown'),{...payload,studentId:'unknown'}));
+ for(const invalid of [{...values,character:[0]},{...values,reading:[0,1,2,3,4]},{...values,characterOverall:1.5},{...values,attended:21},{...values,score:100}])await assertFails(setDoc(ref(teacher),{...payload,values:invalid}));
+ await assertFails(setDoc(ref(teacher),{...payload,revision:2}));
+ await assertSucceeds(setDoc(ref(teacher),payload));
+ assert.deepEqual((await assertSucceeds(getDoc(ref(admin)))).data().values,values);
+ for(const client of [other,student,anon])await assertFails(getDoc(ref(client)));
+ assert.equal((await assertSucceeds(getDoc(ref(other,sid,otherCid)))).exists(),false);
+ const next={...values,characterOverall:3},history=doc(ref(teacher),'history','a1'),audit={before:values,after:next,revision:2,actor:'teacher',at:serverTimestamp()};
+ const update={...payload,values:next,revision:2,auditId:'a1',updatedAt:serverTimestamp()};
+ await assertFails(setDoc(ref(teacher),update));
+ await assertFails(setDoc(history,audit));
+ let batch=writeBatch(teacher);batch.set(history,{...audit,after:values});batch.set(ref(teacher),update);await assertFails(batch.commit());
+ batch=writeBatch(teacher);batch.set(history,audit);batch.set(ref(teacher),update);await assertSucceeds(batch.commit());
+ assert.equal((await assertSucceeds(getDoc(ref(teacher)))).data().revision,2);
+ await assertFails(updateDoc(history,{after:values}));await assertFails(deleteDoc(history));await assertFails(deleteDoc(ref(teacher)));
+ await assertFails(getDoc(doc(ref(other),'history','a1')));
+ await assertFails(setDoc(ref(teacher),update));
+ await env.withSecurityRulesDisabled(c=>updateDoc(doc(c.firestore(),'students',sid),{active:false}));
+ batch=writeBatch(teacher);batch.set(doc(ref(teacher),'history','a2'),{before:next,after:values,revision:3,actor:'teacher',at:serverTimestamp()});batch.set(ref(teacher),{...payload,revision:3,auditId:'a2'});await assertFails(batch.commit());
+ await env.withSecurityRulesDisabled(async c=>{const d=c.firestore();await updateDoc(doc(d,'students',sid),{active:true});await updateDoc(doc(d,'teachingAssignments',cid),{active:false});});
+ batch=writeBatch(teacher);batch.set(doc(ref(teacher),'history','a3'),{before:next,after:values,revision:3,actor:'teacher',at:serverTimestamp()});batch.set(ref(teacher),{...payload,revision:3,auditId:'a3'});await assertFails(batch.commit());
+});
+
+test('term bonus draft storage is course and roster scoped and requires matching immutable audit',async()=>{
+ const cid='bonus-pilot',otherCid='bonus-other',sid='bonus-student',teacher=db('teacher'),admin=db('admin'),other=db('bonus-other-teacher'),student=db('bonus-login'),anon=env.unauthenticatedContext().firestore();
+ await env.withSecurityRulesDisabled(async c=>{const d=c.firestore();await setDoc(doc(d,'profiles','bonus-other-teacher'),{role:'teacher',active:true});await setDoc(doc(d,'students',sid),{code:sid,name:'Synthetic',active:true});for(const [id,uid] of [[cid,'teacher'],[otherCid,'bonus-other-teacher']]){await setDoc(doc(d,'teachingAssignments',id),{teacherUid:uid,roomId:'R1',subjectId:'ENG',termId:'T1',active:true});await setDoc(doc(d,'teachingAssignments',id,'roster',sid),{studentId:sid,name:'Synthetic',active:true});}});
+ const ref=(d,id=sid,course=cid)=>doc(d,'teachingAssignments',course,'termBonusDrafts',id);
+ const values={midCents:null,finalCents:0};
+ const payload={studentId:sid,values,revision:1,updatedBy:'teacher',updatedAt:serverTimestamp()};
+ await assertFails(setDoc(ref(other),{...payload,updatedBy:'bonus-other-teacher'}));
+ await assertFails(setDoc(ref(teacher,sid,otherCid),payload));
+ await assertFails(setDoc(ref(teacher,'unknown'),{...payload,studentId:'unknown'}));
+ for(const invalid of [{...values,midCents:5001},{...values,finalCents:-1},{...values,midCents:1.5},{midCents:0},{...values,score:100}])await assertFails(setDoc(ref(teacher),{...payload,values:invalid}));
+ await assertFails(setDoc(ref(teacher),{...payload,revision:2}));
+ await assertSucceeds(setDoc(ref(teacher),payload));
+ assert.deepEqual((await assertSucceeds(getDoc(ref(admin)))).data().values,values);
+ for(const client of [other,student,anon])await assertFails(getDoc(ref(client)));
+ assert.equal((await assertSucceeds(getDoc(ref(other,sid,otherCid)))).exists(),false);
+ const next={...values,midCents:125},history=doc(ref(teacher),'history','a1'),audit={before:values,after:next,revision:2,actor:'teacher',at:serverTimestamp()};
+ const update={...payload,values:next,revision:2,auditId:'a1',updatedAt:serverTimestamp()};
+ await assertFails(setDoc(ref(teacher),update));
+ await assertFails(setDoc(history,audit));
+ let batch=writeBatch(teacher);batch.set(history,{...audit,after:values});batch.set(ref(teacher),update);await assertFails(batch.commit());
+ batch=writeBatch(teacher);batch.set(history,audit);batch.set(ref(teacher),update);await assertSucceeds(batch.commit());
+ assert.equal((await assertSucceeds(getDoc(ref(teacher)))).data().revision,2);
+ await assertFails(updateDoc(history,{after:values}));await assertFails(deleteDoc(history));await assertFails(deleteDoc(ref(teacher)));
+ await assertFails(getDoc(doc(ref(other),'history','a1')));
+ await assertFails(setDoc(ref(teacher),update));
+ await env.withSecurityRulesDisabled(c=>updateDoc(doc(c.firestore(),'students',sid),{active:false}));
+ batch=writeBatch(teacher);batch.set(doc(ref(teacher),'history','a2'),{before:next,after:values,revision:3,actor:'teacher',at:serverTimestamp()});batch.set(ref(teacher),{...payload,revision:3,auditId:'a2'});await assertFails(batch.commit());
+ await env.withSecurityRulesDisabled(async c=>{const d=c.firestore();await updateDoc(doc(d,'students',sid),{active:true});await updateDoc(doc(d,'teachingAssignments',cid),{active:false});});
+ batch=writeBatch(teacher);batch.set(doc(ref(teacher),'history','a3'),{before:next,after:values,revision:3,actor:'teacher',at:serverTimestamp()});batch.set(ref(teacher),{...payload,revision:3,auditId:'a3'});await assertFails(batch.commit());
+});
+
+test('assessment preset storage is course scoped and requires immutable matching audit',async()=>{
+ const cid='preset-pilot',otherCid='preset-other',teacher=db('teacher'),admin=db('admin'),other=db('preset-other-teacher'),anon=env.unauthenticatedContext().firestore();
+ await env.withSecurityRulesDisabled(async c=>{const d=c.firestore();await setDoc(doc(d,'profiles','preset-other-teacher'),{role:'teacher',active:true});for(const [id,uid] of [[cid,'teacher'],[otherCid,'preset-other-teacher']])await setDoc(doc(d,'teachingAssignments',id),{teacherUid:uid,roomId:'R1',subjectId:'ENG',termId:'T1',active:true});});
+ const ref=(d,course=cid)=>doc(d,'teachingAssignments',course,'assessmentSettings','preset');
+ const values={characterMask:26,readingMask:26},payload={courseId:cid,values,revision:1,updatedBy:'teacher',updatedAt:serverTimestamp()};
+ await assertFails(setDoc(ref(other),{...payload,updatedBy:'preset-other-teacher'}));
+ await assertFails(setDoc(ref(teacher,otherCid),{...payload,courseId:otherCid}));
+ for(const invalid of [{characterMask:256,readingMask:26},{characterMask:26,readingMask:32},{characterMask:-1,readingMask:0},{characterMask:26.5,readingMask:0},{...values,studentId:'x'}])await assertFails(setDoc(ref(teacher),{...payload,values:invalid}));
+ await assertSucceeds(setDoc(ref(teacher),payload));await assertFails(getDoc(ref(other)));await assertFails(getDoc(ref(anon)));await assertSucceeds(getDoc(ref(admin)));
+ const next={characterMask:129,readingMask:16},history=doc(ref(teacher),'history','a1'),audit={before:values,after:next,revision:2,actor:'teacher',at:serverTimestamp()},update={...payload,values:next,revision:2,auditId:'a1',updatedAt:serverTimestamp()};
+ await assertFails(setDoc(ref(teacher),update));await assertFails(setDoc(history,audit));
+ const bad=writeBatch(teacher);bad.set(history,{...audit,after:values});bad.set(ref(teacher),update);await assertFails(bad.commit());
+ const batch=writeBatch(teacher);batch.set(history,audit);batch.set(ref(teacher),update);await assertSucceeds(batch.commit());
+ await assertFails(deleteDoc(history));await assertFails(deleteDoc(ref(teacher)));await assertFails(getDoc(doc(ref(other),'history','a1')));
+ await env.withSecurityRulesDisabled(c=>updateDoc(doc(c.firestore(),'teachingAssignments',cid),{active:false}));
+ const closed=writeBatch(teacher);closed.set(doc(ref(teacher),'history','a2'),{before:next,after:values,revision:3,actor:'teacher',at:serverTimestamp()});closed.set(ref(teacher),{...payload,revision:3,auditId:'a2'});await assertFails(closed.commit());
+});
+
+test('grading profile storage is course scoped and requires immutable matching audit',async()=>{
+ const cid='grading-pilot',otherCid='grading-other',teacher=db('teacher'),admin=db('admin'),other=db('grading-other-teacher'),anon=env.unauthenticatedContext().firestore();
+ await env.withSecurityRulesDisabled(async c=>{const d=c.firestore();await setDoc(doc(d,'profiles','grading-other-teacher'),{role:'teacher',active:true});for(const [id,uid] of [[cid,'teacher'],[otherCid,'grading-other-teacher']])await setDoc(doc(d,'teachingAssignments',id),{teacherUid:uid,roomId:'R1',subjectId:'ENG',termId:'T1',active:true});});
+ const ref=(d,course=cid)=>doc(d,'teachingAssignments',course,'gradingSettings','profile');
+ const values={template:'30-20-30-20',criteria:[8000,7500,7000,6500,6000,5500,5000],mode:'custom',decimals:0,thresholdCents:75,bonusEnabled:true},payload={courseId:cid,values,revision:1,updatedBy:'teacher',updatedAt:serverTimestamp()};
+ await assertFails(setDoc(ref(other),{...payload,updatedBy:'grading-other-teacher'}));
+ await assertFails(setDoc(ref(teacher,otherCid),{...payload,courseId:otherCid}));
+ for(const invalid of [{...values,criteria:[8000,8000,7000,6500,6000,5500,5000]},{...values,criteria:[10001,7500,7000,6500,6000,5500,5000]},{...values,thresholdCents:0},{...values,mode:'bad'},{...values,decimals:3},{...values,bonusEnabled:'true'},{...values,studentId:'x'}])await assertFails(setDoc(ref(teacher),{...payload,values:invalid}));
+ await assertSucceeds(setDoc(ref(teacher),payload));await assertFails(getDoc(ref(other)));await assertFails(getDoc(ref(anon)));await assertSucceeds(getDoc(ref(admin)));
+ const next={...values,bonusEnabled:false},history=doc(ref(teacher),'history','a1'),audit={before:values,after:next,revision:2,actor:'teacher',at:serverTimestamp()},update={...payload,values:next,revision:2,auditId:'a1',updatedAt:serverTimestamp()};
+ await assertFails(setDoc(ref(teacher),update));await assertFails(setDoc(history,audit));
+ const bad=writeBatch(teacher);bad.set(history,{...audit,after:values});bad.set(ref(teacher),update);await assertFails(bad.commit());
+ const batch=writeBatch(teacher);batch.set(history,audit);batch.set(ref(teacher),update);await assertSucceeds(batch.commit());
+ await assertFails(deleteDoc(history));await assertFails(deleteDoc(ref(teacher)));await assertFails(getDoc(doc(ref(other),'history','a1')));
+ await env.withSecurityRulesDisabled(c=>updateDoc(doc(c.firestore(),'teachingAssignments',cid),{active:false}));
+ const closed=writeBatch(teacher);closed.set(doc(ref(teacher),'history','a2'),{before:next,after:values,revision:3,actor:'teacher',at:serverTimestamp()});closed.set(ref(teacher),{...payload,revision:3,auditId:'a2'});await assertFails(closed.commit());
+});
+
+test('assignment category memory is course scoped, active-work only and audited',async()=>{
+ const cid='memory-pilot',otherCid='memory-other',wid='work-demo',teacher=db('teacher'),admin=db('admin'),other=db('memory-other-teacher'),anon=env.unauthenticatedContext().firestore();
+ await env.withSecurityRulesDisabled(async c=>{const d=c.firestore();await setDoc(doc(d,'profiles','memory-other-teacher'),{role:'teacher',active:true});for(const [id,uid] of [[cid,'teacher'],[otherCid,'memory-other-teacher']]){await setDoc(doc(d,'teachingAssignments',id),{teacherUid:uid,roomId:'R1',subjectId:'ENG',termId:'T1',active:true});await setDoc(doc(d,'teachingAssignments',id,'work',wid),{active:true,title:'Synthetic',maxScore:10});}});
+ const ref=(d,course=cid,work=wid)=>doc(d,'teachingAssignments',course,'assignmentCategories',work);
+ const values={category:0},payload={workId:wid,values,revision:1,updatedBy:'teacher',updatedAt:serverTimestamp()};
+ await assertFails(setDoc(ref(other),{...payload,updatedBy:'memory-other-teacher'}));
+ await assertFails(setDoc(ref(teacher,otherCid),payload));
+ await assertFails(setDoc(ref(teacher,cid,'unknown'),{...payload,workId:'unknown'}));
+ for(const invalid of [{category:4},{category:-1},{category:1.5},{category:'0'},{category:0,score:10},{}])await assertFails(setDoc(ref(teacher),{...payload,values:invalid}));
+ await assertSucceeds(setDoc(ref(teacher),payload));await assertFails(getDoc(ref(other)));await assertFails(getDoc(ref(anon)));await assertSucceeds(getDoc(ref(admin)));
+ const next={category:null},history=doc(ref(teacher),'history','a1'),audit={before:values,after:next,revision:2,actor:'teacher',at:serverTimestamp()},update={...payload,values:next,revision:2,auditId:'a1',updatedAt:serverTimestamp()};
+ await assertFails(setDoc(ref(teacher),update));await assertFails(setDoc(history,audit));
+ const wrong=writeBatch(teacher);wrong.set(history,{...audit,after:values});wrong.set(ref(teacher),update);await assertFails(wrong.commit());
+ const batch=writeBatch(teacher);batch.set(history,audit);batch.set(ref(teacher),update);await assertSucceeds(batch.commit());
+ await assertFails(deleteDoc(history));await assertFails(deleteDoc(ref(teacher)));
+ await env.withSecurityRulesDisabled(c=>updateDoc(doc(c.firestore(),'teachingAssignments',cid,'work',wid),{active:false}));
+ const closed=writeBatch(teacher);closed.set(doc(ref(teacher),'history','a2'),{before:next,after:values,revision:3,actor:'teacher',at:serverTimestamp()});closed.set(ref(teacher),{...payload,revision:3,auditId:'a2'});await assertFails(closed.commit());
+});
+
+test('academic adapters end-to-end persist, audit, reject stale edits and produce valid backup and SGS review',async()=>{
+ const cid='integration-academic',sid='90123',wid='integration-work',base='teachingAssignments/'+cid;
+ const teacher=db('teacher'),admin=db('owner'),outsider=db('candidate'),actor='teacher';
+ const parents=[
+  {path:'students/'+sid,data:{code:sid,name:'Synthetic Integration',active:true}},
+  {path:base,data:{teacherUid:actor,roomId:'R1',subjectId:'ENG',termId:'T1',active:true}},
+  {path:base+'/roster/'+sid,data:{studentId:sid,name:'Synthetic Integration',active:true}},
+  {path:base+'/work/'+wid,data:{title:'Synthetic Work',maxScore:10,active:true}},
+  {path:base+'/work/'+wid+'/submissions/'+sid,data:{studentId:sid,score:7,submitted:true,updatedBy:actor,updatedAt:Timestamp.fromMillis(1000)}}
+ ];
+ await env.withSecurityRulesDisabled(async c=>{for(const r of parents)await setDoc(doc(c.firestore(),r.path),r.data)});
+ const paths=[base+'/qualitativeAssessments/'+sid,base+'/termBonusDrafts/'+sid,base+'/assessmentSettings/preset',base+'/gradingSettings/profile',base+'/assignmentCategories/'+wid];
+ const a=blankAssessment();a.character[1]='0';a.character[3]='2';a.reading[4]='3';
+ const selection={character:[2,4,5],reading:[2,4,5]};
+ const profile={...defaultGradingProfile(),policy:{mode:'custom',decimals:0,threshold:.75},bonusEnabled:true};
+ assert.equal((await loadAssessment(teacher,cid,sid)).revision,0);
+ assert.equal((await loadBonus(teacher,cid,sid)).revision,0);
+ assert.equal((await loadPreset(teacher,cid)).revision,0);
+ assert.equal((await loadGradingProfile(teacher,cid)).revision,0);
+ assert.equal((await loadWorkCategory(teacher,cid,wid)).revision,0);
+ const operations=[
+  [()=>saveAssessment(teacher,cid,sid,actor,0,a),()=>saveAssessment(teacher,cid,sid,actor,1,{...a,characterOverall:'3'})],
+  [()=>saveBonus(teacher,cid,sid,actor,0,{mid:'0',final:''}),()=>saveBonus(teacher,cid,sid,actor,1,{mid:'1.25',final:'0'})],
+  [()=>savePreset(teacher,cid,actor,0,selection),()=>savePreset(teacher,cid,actor,1,{character:[2,4],reading:[2,4,5]})],
+  [()=>saveGradingProfile(teacher,cid,actor,0,profile),()=>saveGradingProfile(teacher,cid,actor,1,{...profile,policy:{...profile.policy,threshold:.8}})],
+  [()=>saveWorkCategory(teacher,cid,wid,actor,0,0),()=>saveWorkCategory(teacher,cid,wid,actor,1,1)]
+ ];
+ for(const [create,edit] of operations){assert.deepEqual(await create(),{revision:1,changed:true});assert.deepEqual(await edit(),{revision:2,changed:true});await assert.rejects(create);}
+ const saved=await loadAssessment(teacher,cid,sid);
+ assert.equal(saved.revision,2);assert.equal(saved.draft.character[1],'0');assert.equal(saved.draft.character[4],'');assert.equal(saved.draft.characterOverall,'3');
+ assert.deepEqual(await loadBonus(teacher,cid,sid),{revision:2,draft:{mid:'1.25',final:'0'}});
+ assert.deepEqual(await loadPreset(teacher,cid),{revision:2,selection:{character:[2,4],reading:[2,4,5]}});
+ assert.equal((await loadGradingProfile(teacher,cid)).profile.policy.threshold,.8);
+ assert.deepEqual(await loadWorkCategory(teacher,cid,wid),{revision:2,category:1});
+ assert.deepEqual(await saveAssessment(teacher,cid,sid,actor,2,saved.draft),{revision:2,changed:false});
+ for(const path of paths)await assertFails(getDoc(doc(outsider,path)));
+ await assertFails(saveBonus(outsider,cid,sid,'candidate',2,{mid:'9',final:'0'}));
+ const packet=savedAssessmentSgsPlan({scope:{course:cid,term:'T1',room:'R1',subject:'ENG'},roster:[sid],ids:[sid],selection,saved:{[sid]:saved},createdAt:'2026-12-01T03:00:00Z'});
+ assert.deepEqual(packet.cells.map(c=>[c.field,c.level]),[['character2',0],['character4',2],['reading5',3]]);
+ assert.equal(packet.blank,3);
+ const encode=v=>v instanceof Timestamp?{$type:'timestamp',seconds:v.seconds,nanoseconds:v.nanoseconds}:Array.isArray(v)?v.map(encode):v&&typeof v==='object'?Object.fromEntries(Object.entries(v).map(([k,x])=>[k,encode(x)])):v;
+ const rows=[];
+ for(const path of ['profiles/teacher','rooms/R1','subjects/ENG','terms/T1',...parents.map(r=>r.path),...paths]){
+  const snap=await getDoc(doc(admin,path));assert.ok(snap.exists(),path);rows.push({path,data:encode(snap.data())});
+ }
+ for(const path of paths){const histories=await getDocs(collection(admin,path+'/history'));assert.equal(histories.size,1);for(const h of histories.docs)rows.push({path:h.ref.path,data:encode(h.data())});}
+ assert.deepEqual(inspectBackup({format:'gradeflow-firestore-v1',project:'gradeflow-next',rows}).issues,[]);
+ assert.equal(compareBackup(rows,structuredClone(rows)).equal,rows.length);
+ assert.equal((await getDoc(doc(admin,base+'/work/'+wid+'/submissions/'+sid))).data().score,7);
+});
+
+test('missing-only academic recovery adapter creates only absent drafts and protects existing data',async()=>{
+ const cid='recovery-adapter-demo',sid='90124',wid='recovery-work',base='teachingAssignments/'+cid,owner=db('owner'),teacher=db('teacher'),other=db('candidate');
+ const parents=[
+  {path:'profiles/teacher',data:{role:'teacher',active:true,name:'Teacher Name'}},
+  {path:'rooms/R1',data:{active:true}},{path:'subjects/ENG',data:{active:true}},{path:'terms/T1',data:{active:true}},
+  {path:base,data:{teacherUid:'teacher',roomId:'R1',subjectId:'ENG',termId:'T1',active:true}},
+  {path:'students/'+sid,data:{code:sid,name:'Recovery Synthetic',active:true}},
+  {path:base+'/roster/'+sid,data:{studentId:sid,name:'Recovery Synthetic',active:true}},
+  {path:base+'/work/'+wid,data:{title:'Synthetic Work',maxScore:10,active:true}}
+ ];
+ // Shared master documents already exist; only seed the unique fixture.
+ await env.withSecurityRulesDisabled(async c=>{for(const r of parents.slice(4))await setDoc(doc(c.firestore(),r.path),r.data)});
+ const stamp={$type:'timestamp',seconds:1796094000,nanoseconds:0};
+ const sourceRow=(path,identity,values)=>({path:base+'/'+path,data:{...identity,values,revision:1,updatedBy:'teacher',updatedAt:stamp}});
+ const bonus=sourceRow('termBonusDrafts/'+sid,{studentId:sid},{midCents:0,finalCents:null});
+ const preset=sourceRow('assessmentSettings/preset',{courseId:cid},{characterMask:26,readingMask:26});
+ const category=sourceRow('assignmentCategories/'+wid,{workId:wid},{category:0});
+ const grading=sourceRow('gradingSettings/profile',{courseId:cid},{template:'30-20-30-20',criteria:[8000,7500,7000,6500,6000,5500,5000],mode:'nearest',decimals:2,thresholdCents:50,bonusEnabled:false});
+ const source=[...parents,bonus,preset,category,grading];
+ const plan=planAcademicRecovery(source,parents);assert.equal(plan.eligible.length,4);
+ const item=path=>plan.eligible.find(r=>r.path===path);
+ const run=row=>restoreMissingAcademicDraft(owner,row,'owner',()=> 'owner');
+ await assertFails(restoreMissingAcademicDraft(other,item(bonus.path),'candidate',()=> 'candidate'));
+ await assert.rejects(()=>restoreMissingAcademicDraft(owner,item(bonus.path),'owner',()=> 'other'));
+ assert.equal(await run(item(bonus.path)),'created');
+ assert.deepEqual(await loadBonus(teacher,cid,sid),{revision:1,draft:{mid:'0',final:''}});
+ await saveBonus(teacher,cid,sid,'teacher',1,{mid:'2.25',final:'0'});
+ assert.equal(await run(item(bonus.path)),'history');
+ assert.deepEqual(await loadBonus(teacher,cid,sid),{revision:2,draft:{mid:'2.25',final:'0'}});
+ await savePreset(teacher,cid,'teacher',0,{character:[1],reading:[1]});
+ assert.equal(await run(item(preset.path)),'exists');
+ assert.deepEqual((await loadPreset(teacher,cid)).selection,{character:[1],reading:[1]});
+ await env.withSecurityRulesDisabled(c=>updateDoc(doc(c.firestore(),base+'/work/'+wid),{title:'Changed Work'}));
+ await assert.rejects(()=>run(item(category.path)),/ข้อมูลอ้างอิงเปลี่ยน/);
+ assert.equal((await getDoc(doc(owner,category.path))).exists(),false);
+ await env.withSecurityRulesDisabled(c=>setDoc(doc(c.firestore(),grading.path+'/history/orphan'),{synthetic:true}));
+ assert.equal(await run(item(grading.path)),'history');
+ assert.equal((await getDoc(doc(owner,grading.path))).exists(),false);
+ await assert.rejects(()=>run({...item(category.path),identity:'wrong'}));
+});
+
+
+// Owner acceptance: isolated synthetic fixtures; no production or staging database.
+// The first two tests intentionally assert the conservative policy under review.
+// Failures are evidence of a gap, not a reason to weaken assertions.
+async function phase8AttendanceFixture(tag, studentActive=true){
+ const cid='phase8-att-'+tag, sid='phase8-s-'+tag, uid='phase8-t-'+tag;
+ const adminUid='phase8-admin-'+tag, ownerUid='phase8-owner-'+tag, otherUid='phase8-other-'+tag, inactiveUid='phase8-inactive-'+tag;
+ await env.withSecurityRulesDisabled(async c=>{
+  const d=c.firestore();
+  for(const [id,role,active] of [[uid,'teacher',true],[adminUid,'admin',true],[ownerUid,'super_admin',true],[otherUid,'teacher',true],[inactiveUid,'teacher',false]])await setDoc(doc(d,'profiles',id),{role,active});
+  await setDoc(doc(d,'students',sid),{code:sid,name:'Synthetic acceptance',active:studentActive});
+  await setDoc(doc(d,'teachingAssignments',cid),{teacherUid:uid,roomId:'phase8-room',subjectId:'phase8-subject',termId:'phase8-term',active:true});
+  await setDoc(doc(d,'teachingAssignments',cid,'roster',sid),{studentId:sid,name:'Synthetic acceptance',active:true});
+ });
+ const path=(key='2026-12-01_1')=>['teachingAssignments',cid,'attendanceSessions',key,'marks'];
+ return {cid,sid,uid,adminUid,ownerUid,otherUid,inactiveUid,path,mark:(d,key)=>doc(d,...path(key),sid),data:()=>({studentId:sid,status:'present',updatedBy:uid,updatedAt:serverTimestamp()})};
+}
+
+test('phase8 owner gate: inactive student with stale active roster cannot receive new attendance',async()=>{
+ const f=await phase8AttendanceFixture('inactive',false);
+ const teacher=db(f.uid);
+ await assertFails(setDoc(f.mark(teacher),f.data()));
+ await env.withSecurityRulesDisabled(c=>updateDoc(doc(c.firestore(),'students',f.sid),{active:true}));
+ await assertSucceeds(setDoc(f.mark(teacher),f.data()));
+ await env.withSecurityRulesDisabled(c=>updateDoc(doc(c.firestore(),'students',f.sid),{active:false}));
+ const mark=f.mark(teacher), history=doc(mark,'history','inactive-correction');
+ const batch=writeBatch(teacher);
+ batch.set(history,{before:'present',after:'late',actor:f.uid,at:serverTimestamp()});
+ batch.set(mark,{...f.data(),status:'late',auditId:'inactive-correction'});
+ await assertFails(batch.commit());
+ assert.equal((await assertSucceeds(getDoc(mark))).data().status,'present');
+ assert.equal((await assertSucceeds(getDoc(history))).exists(),false);
+});
+
+test('phase8 owner gate: nonexistent calendar date is rejected; valid date is accepted',async()=>{
+ const f=await phase8AttendanceFixture('calendar'),teacher=db(f.uid);
+ for(const key of ['2026-02-28_1','2024-02-29_1','2000-02-29_1','2026-04-30_1','2026-12-31_12','2026-08-09_1'])await assertSucceeds(setDoc(f.mark(teacher,key),f.data()));
+ for(const key of ['2026-02-31_1','2026-02-29_1','1900-02-29_1','2026-04-31_1','0000-01-01_1','2026-01-00_1','2026-01-01_13','invalid'])await assertFails(setDoc(f.mark(teacher,key),f.data()));
+});
+
+test('phase8 owner gate: attendance GET and LIST are scoped; closed course is read-only for staff',async()=>{
+ const f=await phase8AttendanceFixture('roles'),teacher=db(f.uid);
+ await assertSucceeds(setDoc(f.mark(teacher),f.data()));
+ const permitted=[teacher,db(f.adminUid),db(f.ownerUid)];
+ const denied=[db(f.otherUid),db(f.inactiveUid),db('phase8-student-login'),env.unauthenticatedContext().firestore()];
+ for(const client of permitted){await assertSucceeds(getDoc(f.mark(client)));await assertSucceeds(getDocs(collection(client,...f.path())));}
+ for(const client of denied){await assertFails(getDoc(f.mark(client)));await assertFails(getDocs(collection(client,...f.path())));}
+ await env.withSecurityRulesDisabled(c=>updateDoc(doc(c.firestore(),'teachingAssignments',f.cid),{active:false}));
+ // Characterize historical read behavior; owner must confirm retention policy.
+ for(const client of permitted){await assertSucceeds(getDoc(f.mark(client)));await assertSucceeds(getDocs(collection(client,...f.path())));}
+ for(const client of denied){await assertFails(getDoc(f.mark(client)));await assertFails(getDocs(collection(client,...f.path())));}
+ await assertFails(setDoc(f.mark(teacher,'2026-12-01_2'),f.data()));
+});
+
+test('phase8 owner gate: single-room metadata edit does not change another room or either score',async()=>{
+ const uid='phase8-group-teacher',ids=['phase8-group-a','phase8-group-b'],wid='multi_AbCdEf0123456789GhIj',sid='phase8-group-student';
+ await env.withSecurityRulesDisabled(async c=>{
+  const d=c.firestore();
+  await setDoc(doc(d,'profiles',uid),{role:'teacher',active:true});
+  await setDoc(doc(d,'students',sid),{code:sid,name:'Synthetic',active:true});
+  for(const cid of ids){
+   await setDoc(doc(d,'teachingAssignments',cid),{teacherUid:uid,roomId:cid,subjectId:'phase8-subject',termId:'phase8-term',active:true});
+   await setDoc(doc(d,'teachingAssignments',cid,'roster',sid),{studentId:sid,name:'Synthetic',active:true});
+   await setDoc(doc(d,'teachingAssignments',cid,'work',wid),{title:'Synthetic group',maxScore:10,createdBy:uid,createdAt:Timestamp.fromMillis(1000),active:true});
+   await setDoc(doc(d,'teachingAssignments',cid,'work',wid,'submissions',sid),{studentId:sid,score:5,submitted:true,updatedBy:uid,updatedAt:Timestamp.fromMillis(1000)});
+  }
+ });
+ const d=db(uid),work=cid=>doc(d,'teachingAssignments',cid,'work',wid);
+ await assertSucceeds(updateDoc(work(ids[0]),{title:'Edited only A',maxScore:20,metadataUpdatedBy:uid,metadataUpdatedAt:serverTimestamp()}));
+ assert.equal((await assertSucceeds(getDoc(work(ids[0])))).data().maxScore,20);
+ const b=(await assertSucceeds(getDoc(work(ids[1])))).data();
+ assert.equal(b.title,'Synthetic group');assert.equal(b.maxScore,10);
+ for(const cid of ids)assert.equal((await assertSucceeds(getDoc(doc(work(cid),'submissions',sid)))).data().score,5);
+ // Divergent metadata is possible by design of current rules; owner decides whether UI must enforce group atomicity.
 });

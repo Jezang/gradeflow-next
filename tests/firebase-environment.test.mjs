@@ -91,3 +91,39 @@ test('Next build ignores supplied mode and requires explicit opt-in for producti
     }
   }
 });
+
+test('academic pilot flags are never enabled in production or disabled mode', async () => {
+  const flags=['NEXT_PUBLIC_CLASS_ATTENDANCE_PILOT','NEXT_PUBLIC_QUALITATIVE_ASSESSMENT_PILOT','NEXT_PUBLIC_TERM_BONUS_PILOT','NEXT_PUBLIC_GRADING_PROFILE_PILOT','NEXT_PUBLIC_ACADEMIC_RECOVERY_PILOT'];
+  const keys=['VERCEL','VERCEL_ENV','NODE_ENV','NEXT_PUBLIC_STUDENT_PORTAL_DEMO_EMULATORS',...flags];
+  const previous=Object.fromEntries(keys.map(key=>[key,process.env[key]]));
+  try {
+    for(const key of flags)process.env[key]='true';
+    process.env.VERCEL='1';process.env.VERCEL_ENV='production';
+    const production=(await import('../next.config.mjs?academic-production')).default.env;
+    for(const key of flags)assert.equal(production[key],'false',key);
+    process.env.VERCEL_ENV='preview';
+    const preview=(await import('../next.config.mjs?academic-preview')).default.env;
+    for(const key of flags)assert.equal(preview[key],'true',key);
+    for(const key of flags)delete process.env[key];
+    const closed=(await import('../next.config.mjs?academic-preview-closed')).default.env;
+    for(const key of flags)assert.equal(closed[key],'false',key);
+    for(const key of flags)process.env[key]='true';
+    delete process.env.VERCEL;delete process.env.NEXT_PUBLIC_STUDENT_PORTAL_DEMO_EMULATORS;
+    const disabled=(await import('../next.config.mjs?academic-disabled')).default.env;
+    for(const key of flags)assert.equal(disabled[key],'false',key);
+    process.env.NODE_ENV='development';process.env.NEXT_PUBLIC_STUDENT_PORTAL_DEMO_EMULATORS='true';
+    const emulator=(await import('../next.config.mjs?academic-emulator')).default.env;
+    assert.equal(emulator.NEXT_PUBLIC_GRADEFLOW_FIREBASE_MODE,'emulator');
+    for(const key of flags)assert.equal(emulator[key],'true',key);
+  } finally {
+    for(const [key,value] of Object.entries(previous)){if(value===undefined)delete process.env[key];else process.env[key]=value;}
+  }
+});
+
+import {stagingDemoReady} from '../lib/staging-demo-gate.ts';
+test('hosted demo requires isolated preview configuration and explicitly disabled write pilots',()=>{
+ const flags=['NEXT_PUBLIC_CLASS_ATTENDANCE_PILOT','NEXT_PUBLIC_QUALITATIVE_ASSESSMENT_PILOT','NEXT_PUBLIC_TERM_BONUS_PILOT','NEXT_PUBLIC_GRADING_PROFILE_PILOT','NEXT_PUBLIC_ACADEMIC_RECOVERY_PILOT','NEXT_PUBLIC_STUDENT_PORTAL_ENABLED','NEXT_PUBLIC_STUDENT_PORTAL_ADMIN_ENABLED','STUDENT_PORTAL_SERVER_ENABLED','STUDENT_PORTAL_PRODUCTION_ENABLED'];
+ const env={VERCEL:'1',VERCEL_ENV:'preview',NEXT_PUBLIC_GRADEFLOW_FIREBASE_MODE:'preview',GRADEFLOW_ACADEMIC_UI_DEMO:'true',NEXT_PUBLIC_STAGING_FIREBASE_PROJECT_ID:projectId,NEXT_PUBLIC_STAGING_FIREBASE_API_KEY:preview.apiKey,NEXT_PUBLIC_STAGING_FIREBASE_AUTH_DOMAIN:preview.authDomain,NEXT_PUBLIC_STAGING_FIREBASE_APP_ID:preview.appId,...Object.fromEntries(flags.map(k=>[k,'false']))};
+ assert.equal(stagingDemoReady(env),true);
+ for(const patch of [{VERCEL:undefined},{VERCEL_ENV:'production'},{VERCEL_ENV:'development'},{NEXT_PUBLIC_GRADEFLOW_FIREBASE_MODE:'disabled'},{GRADEFLOW_ACADEMIC_UI_DEMO:undefined},{NEXT_PUBLIC_STAGING_FIREBASE_PROJECT_ID:undefined},{NEXT_PUBLIC_STAGING_FIREBASE_PROJECT_ID:firebaseConfig.projectId},{NEXT_PUBLIC_STAGING_FIREBASE_API_KEY:firebaseConfig.apiKey},{NEXT_PUBLIC_STAGING_FIREBASE_AUTH_DOMAIN:firebaseConfig.authDomain},{NEXT_PUBLIC_STAGING_FIREBASE_APP_ID:firebaseConfig.appId},...flags.flatMap(k=>[{[k]:'true'},{[k]:undefined},{[k]:'invalid'}])])assert.equal(stagingDemoReady({...env,...patch}),false,JSON.stringify(Object.keys(patch)));
+});

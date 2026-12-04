@@ -1,0 +1,50 @@
+name: Sakura Life emulator browser rehearsal
+on:
+  pull_request:
+    paths:
+      - 'middleware.ts'
+      - 'scripts/sakura-*.mjs'
+      - 'lib/sakura-*.ts'
+      - 'tests/sakura-life-emulator-browser.spec.mjs'
+      - 'playwright.sakura-emulator.config.mjs'
+      - 'playwright.sakura-next.config.mjs'
+      - 'tests/sakura-life-next.spec.mjs'
+      - 'app/local/sakura-life-rehearsal/**'
+      - 'scripts/sakura-*.d.mts'
+      - '.github/workflows/sakura-emulator-browser.yml'
+      - 'package*.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  local-browser-emulator:
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+      options: --ipc=host
+    timeout-minutes: 25
+    env:
+      NODE_OPTIONS: --experimental-strip-types
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm install --no-audit --no-fund
+      - run: npm install --no-save --package-lock=false --no-audit --no-fund @playwright/test@1.56.1 esbuild@0.25.0
+      # Bundle only the test service as ESM; keep the application package type unchanged.
+      - run: npx --no-install esbuild scripts/sakura-wallet-emulator.mjs --bundle --platform=node --format=esm --packages=external --outfile=tests/.sakura-emulator-service.mjs
+      - run: npx --yes firebase-tools@14 emulators:exec --only firestore --project demo-gradeflow "npx playwright test --config=playwright.sakura-emulator.config.mjs && npx playwright test --config=playwright.sakura-next.config.mjs"
+      - name: Upload synthetic visual evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase-8-visual-evidence
+          path: test-results/**/visual-*.png
+          if-no-files-found: error
+          retention-days: 7

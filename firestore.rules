@@ -81,6 +81,256 @@ service cloud.firestore {
      && (request.resource.data.active == false || activeRecord('students',sid));
    allow delete: if false;
   }
+  // Qualitative PP.5 draft records are course scoped, separate from grades and student portal.
+  // Null is unassessed; integer levels 0–3 are deliberate teacher input.
+  match /teachingAssignments/{cid}/qualitativeAssessments/{sid} {
+   function validHours(n){return n == null || (n is number && n >= 0 && n <= 2000);}
+   function validLevel(n){return n == null || (n is int && n >= 0 && n <= 3);}
+   function validValues(v){return v is map
+     && v.keys().hasAll(['character','reading','characterOverall','readingOverall','planned','attended'])
+     && v.keys().hasOnly(['character','reading','characterOverall','readingOverall','planned','attended'])
+     && v.character is list && v.character.size() == 8 && v.character.hasOnly([null,0,1,2,3])
+     && v.reading is list && v.reading.size() == 5 && v.reading.hasOnly([null,0,1,2,3])
+     && validLevel(v.characterOverall) && validLevel(v.readingOverall)
+     && validHours(v.planned) && validHours(v.attended)
+     && (v.planned == null || v.attended == null || v.attended <= v.planned);}
+   function validRecord(){return openCourse(cid) && enrolled(cid,sid) && activeRecord('students',sid)
+     && request.resource.data.studentId == sid && validValues(request.resource.data.values)
+     && request.resource.data.revision is int && request.resource.data.revision >= 1
+     && request.resource.data.updatedBy == request.auth.uid && request.resource.data.updatedAt == request.time;}
+   function auditPath(){return /databases/$(database)/documents/teachingAssignments/$(cid)/qualitativeAssessments/$(sid)/history/$(request.resource.data.auditId);}
+   allow read: if canCourse(cid);
+   allow create: if validRecord() && request.resource.data.revision == 1
+     && request.resource.data.keys().hasOnly(['studentId','values','revision','updatedBy','updatedAt']);
+   allow update: if validRecord()
+     && request.resource.data.keys().hasOnly(['studentId','values','revision','updatedBy','updatedAt','auditId'])
+     && request.resource.data.revision == resource.data.revision + 1
+     && request.resource.data.values != resource.data.values
+     && request.resource.data.auditId is string && !exists(auditPath())
+     && getAfter(auditPath()).data.before == resource.data.values
+     && getAfter(auditPath()).data.after == request.resource.data.values
+     && getAfter(auditPath()).data.revision == request.resource.data.revision
+     && getAfter(auditPath()).data.actor == request.auth.uid && getAfter(auditPath()).data.at == request.time;
+   allow delete: if false;
+   match /history/{hid} {
+    function recordPath(){return /databases/$(database)/documents/teachingAssignments/$(cid)/qualitativeAssessments/$(sid);}
+    allow read: if canCourse(cid);
+    allow create: if openCourse(cid) && enrolled(cid,sid) && activeRecord('students',sid) && exists(recordPath())
+      && request.resource.data.keys().hasOnly(['before','after','revision','actor','at'])
+      && request.resource.data.before == get(recordPath()).data.values
+      && request.resource.data.after == getAfter(recordPath()).data.values
+      && request.resource.data.revision == get(recordPath()).data.revision + 1
+      && getAfter(recordPath()).data.revision == request.resource.data.revision
+      && getAfter(recordPath()).data.auditId == hid && getAfter(recordPath()).data.updatedAt == request.time
+      && request.resource.data.actor == request.auth.uid && request.resource.data.at == request.time;
+    allow update, delete: if false;
+   }
+  }
+
+  // Optional bonus drafts: integer hundredths, isolated from actual scores.
+  match /teachingAssignments/{cid}/termBonusDrafts/{sid} {
+   function validBonus(n){return n == null || (n is int && n >= 0 && n <= 5000);}
+   function validValues(v){return v is map
+     && v.keys().hasAll(['midCents','finalCents'])
+     && v.keys().hasOnly(['midCents','finalCents'])
+     && validBonus(v.midCents) && validBonus(v.finalCents);}
+   function validRecord(){return openCourse(cid) && enrolled(cid,sid) && activeRecord('students',sid)
+     && request.resource.data.studentId == sid && validValues(request.resource.data.values)
+     && request.resource.data.revision is int && request.resource.data.revision >= 1
+     && request.resource.data.updatedBy == request.auth.uid && request.resource.data.updatedAt == request.time;}
+   function auditPath(){return /databases/$(database)/documents/teachingAssignments/$(cid)/termBonusDrafts/$(sid)/history/$(request.resource.data.auditId);}
+   allow read: if canCourse(cid);
+   allow create: if validRecord() && request.resource.data.revision == 1
+     && request.resource.data.keys().hasOnly(['studentId','values','revision','updatedBy','updatedAt']);
+   allow update: if validRecord()
+     && request.resource.data.keys().hasOnly(['studentId','values','revision','updatedBy','updatedAt','auditId'])
+     && request.resource.data.revision == resource.data.revision + 1
+     && request.resource.data.values != resource.data.values
+     && request.resource.data.auditId is string && !exists(auditPath())
+     && getAfter(auditPath()).data.before == resource.data.values
+     && getAfter(auditPath()).data.after == request.resource.data.values
+     && getAfter(auditPath()).data.revision == request.resource.data.revision
+     && getAfter(auditPath()).data.actor == request.auth.uid && getAfter(auditPath()).data.at == request.time;
+   allow delete: if false;
+   match /history/{hid} {
+    function recordPath(){return /databases/$(database)/documents/teachingAssignments/$(cid)/termBonusDrafts/$(sid);}
+    allow read: if canCourse(cid);
+    allow create: if openCourse(cid) && enrolled(cid,sid) && activeRecord('students',sid) && exists(recordPath())
+      && request.resource.data.keys().hasOnly(['before','after','revision','actor','at'])
+      && request.resource.data.before == get(recordPath()).data.values
+      && request.resource.data.after == getAfter(recordPath()).data.values
+      && request.resource.data.revision == get(recordPath()).data.revision + 1
+      && getAfter(recordPath()).data.revision == request.resource.data.revision
+      && getAfter(recordPath()).data.auditId == hid && getAfter(recordPath()).data.updatedAt == request.time
+      && request.resource.data.actor == request.auth.uid && request.resource.data.at == request.time;
+    allow update, delete: if false;
+   }
+  }
+
+  // Course-specific assessment topic preset. No student values are stored here.
+  match /teachingAssignments/{cid}/assessmentSettings/preset {
+   function validValues(v){return v is map
+     && v.keys().hasAll(['characterMask','readingMask'])
+     && v.keys().hasOnly(['characterMask','readingMask'])
+     && v.characterMask is int && v.characterMask >= 0 && v.characterMask <= 255
+     && v.readingMask is int && v.readingMask >= 0 && v.readingMask <= 31;}
+   function validRecord(){return openCourse(cid)
+     && request.resource.data.courseId == cid && validValues(request.resource.data.values)
+     && request.resource.data.revision is int && request.resource.data.revision >= 1
+     && request.resource.data.updatedBy == request.auth.uid && request.resource.data.updatedAt == request.time;}
+   function auditPath(){return /databases/$(database)/documents/teachingAssignments/$(cid)/assessmentSettings/preset/history/$(request.resource.data.auditId);}
+   allow read: if canCourse(cid);
+   allow create: if validRecord() && request.resource.data.revision == 1
+     && request.resource.data.keys().hasOnly(['courseId','values','revision','updatedBy','updatedAt']);
+   allow update: if validRecord()
+     && request.resource.data.keys().hasOnly(['courseId','values','revision','updatedBy','updatedAt','auditId'])
+     && request.resource.data.revision == resource.data.revision + 1
+     && request.resource.data.values != resource.data.values
+     && request.resource.data.auditId is string && !exists(auditPath())
+     && getAfter(auditPath()).data.before == resource.data.values
+     && getAfter(auditPath()).data.after == request.resource.data.values
+     && getAfter(auditPath()).data.revision == request.resource.data.revision
+     && getAfter(auditPath()).data.actor == request.auth.uid && getAfter(auditPath()).data.at == request.time;
+   allow delete: if false;
+   match /history/{hid} {
+    function recordPath(){return /databases/$(database)/documents/teachingAssignments/$(cid)/assessmentSettings/preset;}
+    allow read: if canCourse(cid);
+    allow create: if openCourse(cid) && exists(recordPath())
+      && request.resource.data.keys().hasOnly(['before','after','revision','actor','at'])
+      && request.resource.data.before == get(recordPath()).data.values
+      && request.resource.data.after == getAfter(recordPath()).data.values
+      && request.resource.data.revision == get(recordPath()).data.revision + 1
+      && getAfter(recordPath()).data.revision == request.resource.data.revision
+      && getAfter(recordPath()).data.auditId == hid && getAfter(recordPath()).data.updatedAt == request.time
+      && request.resource.data.actor == request.auth.uid && request.resource.data.at == request.time;
+    allow update, delete: if false;
+   }
+  }
+
+  // Standard grading draft settings only; no grade publication.
+  match /teachingAssignments/{cid}/gradingSettings/profile {
+   function validValues(v){return v is map
+     && v.keys().hasAll(['template','criteria','mode','decimals','thresholdCents','bonusEnabled'])
+     && v.keys().hasOnly(['template','criteria','mode','decimals','thresholdCents','bonusEnabled'])
+     && v.template == '30-20-30-20'
+     && v.criteria is list && v.criteria.size() == 7
+     && v.criteria[0] is int && v.criteria[1] is int && v.criteria[2] is int && v.criteria[3] is int
+     && v.criteria[4] is int && v.criteria[5] is int && v.criteria[6] is int
+     && v.criteria[0] <= 10000 && v.criteria[6] > 0
+     && v.criteria[0] > v.criteria[1] && v.criteria[1] > v.criteria[2] && v.criteria[2] > v.criteria[3]
+     && v.criteria[3] > v.criteria[4] && v.criteria[4] > v.criteria[5] && v.criteria[5] > v.criteria[6]
+     && v.mode in ['nearest','up','down','custom','exact']
+     && v.decimals is int && v.decimals >= 0 && v.decimals <= 2
+     && v.thresholdCents is int && v.thresholdCents >= 1 && v.thresholdCents <= 100
+     && v.bonusEnabled is bool;}
+   function validRecord(){return openCourse(cid)
+     && request.resource.data.courseId == cid && validValues(request.resource.data.values)
+     && request.resource.data.revision is int && request.resource.data.revision >= 1
+     && request.resource.data.updatedBy == request.auth.uid && request.resource.data.updatedAt == request.time;}
+   function auditPath(){return /databases/$(database)/documents/teachingAssignments/$(cid)/gradingSettings/profile/history/$(request.resource.data.auditId);}
+   allow read: if canCourse(cid);
+   allow create: if validRecord() && request.resource.data.revision == 1
+     && request.resource.data.keys().hasOnly(['courseId','values','revision','updatedBy','updatedAt']);
+   allow update: if validRecord()
+     && request.resource.data.keys().hasOnly(['courseId','values','revision','updatedBy','updatedAt','auditId'])
+     && request.resource.data.revision == resource.data.revision + 1
+     && request.resource.data.values != resource.data.values
+     && request.resource.data.auditId is string && !exists(auditPath())
+     && getAfter(auditPath()).data.before == resource.data.values
+     && getAfter(auditPath()).data.after == request.resource.data.values
+     && getAfter(auditPath()).data.revision == request.resource.data.revision
+     && getAfter(auditPath()).data.actor == request.auth.uid && getAfter(auditPath()).data.at == request.time;
+   allow delete: if false;
+   match /history/{hid} {
+    function recordPath(){return /databases/$(database)/documents/teachingAssignments/$(cid)/gradingSettings/profile;}
+    allow read: if canCourse(cid);
+    allow create: if openCourse(cid) && exists(recordPath())
+      && request.resource.data.keys().hasOnly(['before','after','revision','actor','at'])
+      && request.resource.data.before == get(recordPath()).data.values
+      && request.resource.data.after == getAfter(recordPath()).data.values
+      && request.resource.data.revision == get(recordPath()).data.revision + 1
+      && getAfter(recordPath()).data.revision == request.resource.data.revision
+      && getAfter(recordPath()).data.auditId == hid && getAfter(recordPath()).data.updatedAt == request.time
+      && request.resource.data.actor == request.auth.uid && request.resource.data.at == request.time;
+    allow update, delete: if false;
+   }
+  }
+
+  // Standard template work category drafts, separate from work and submissions.
+  match /teachingAssignments/{cid}/assignmentCategories/{wid} {
+   function activeWork(){return get(/databases/$(database)/documents/teachingAssignments/$(cid)/work/$(wid)).data.active == true;}
+   function validValues(v){return v is map && v.keys().hasAll(['category']) && v.keys().hasOnly(['category'])
+     && (v.category == null || (v.category is int && v.category >= 0 && v.category <= 3));}
+   function validRecord(){return openCourse(cid) && activeWork()
+     && request.resource.data.workId == wid && validValues(request.resource.data.values)
+     && request.resource.data.revision is int && request.resource.data.revision >= 1
+     && request.resource.data.updatedBy == request.auth.uid && request.resource.data.updatedAt == request.time;}
+   function auditPath(){return /databases/$(database)/documents/teachingAssignments/$(cid)/assignmentCategories/$(wid)/history/$(request.resource.data.auditId);}
+   allow read: if canCourse(cid);
+   allow create: if validRecord() && request.resource.data.revision == 1
+     && request.resource.data.keys().hasOnly(['workId','values','revision','updatedBy','updatedAt']);
+   allow update: if validRecord()
+     && request.resource.data.keys().hasOnly(['workId','values','revision','updatedBy','updatedAt','auditId'])
+     && request.resource.data.revision == resource.data.revision + 1
+     && request.resource.data.values != resource.data.values
+     && request.resource.data.auditId is string && !exists(auditPath())
+     && getAfter(auditPath()).data.before == resource.data.values
+     && getAfter(auditPath()).data.after == request.resource.data.values
+     && getAfter(auditPath()).data.revision == request.resource.data.revision
+     && getAfter(auditPath()).data.actor == request.auth.uid && getAfter(auditPath()).data.at == request.time;
+   allow delete: if false;
+   match /history/{hid} {
+    function recordPath(){return /databases/$(database)/documents/teachingAssignments/$(cid)/assignmentCategories/$(wid);}
+    allow read: if canCourse(cid);
+    allow create: if openCourse(cid) && get(/databases/$(database)/documents/teachingAssignments/$(cid)/work/$(wid)).data.active == true && exists(recordPath())
+      && request.resource.data.keys().hasOnly(['before','after','revision','actor','at'])
+      && request.resource.data.before == get(recordPath()).data.values
+      && request.resource.data.after == getAfter(recordPath()).data.values
+      && request.resource.data.revision == get(recordPath()).data.revision + 1
+      && getAfter(recordPath()).data.revision == request.resource.data.revision
+      && getAfter(recordPath()).data.auditId == hid && getAfter(recordPath()).data.updatedAt == request.time
+      && request.resource.data.actor == request.auth.uid && request.resource.data.at == request.time;
+    allow update, delete: if false;
+   }
+  }
+
+  // Separate class attendance; never grants access to assignment scores or points.
+  match /teachingAssignments/{cid}/attendanceSessions/{session}/marks/{sid} {
+   function validAttendanceSession(){
+    return !session.matches('^0000-.*') &&
+      (session.matches('^[0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))_([1-9]|1[0-2])$') ||
+       session.matches('^([0-9]{2}(0[48]|[2468][048]|[13579][26])|(0[48]|[2468][048]|[13579][26])00)-02-29_([1-9]|1[0-2])$'));
+   }
+   function eligibleAttendanceStudent(){return enrolled(cid,sid) && activeRecord('students',sid);}
+   function validMark(){return openCourse(cid) && eligibleAttendanceStudent()
+     && validAttendanceSession()
+     && request.resource.data.studentId == sid
+     && request.resource.data.status in ['present','late','leave','absent']
+     && request.resource.data.updatedBy == request.auth.uid && request.resource.data.updatedAt == request.time;}
+   function auditPath(){return /databases/$(database)/documents/teachingAssignments/$(cid)/attendanceSessions/$(session)/marks/$(sid)/history/$(request.resource.data.auditId);}
+   allow read: if canCourse(cid);
+   allow create: if validMark() && request.resource.data.keys().hasOnly(['studentId','status','updatedBy','updatedAt']);
+   allow update: if validMark() && request.resource.data.keys().hasOnly(['studentId','status','updatedBy','updatedAt','auditId'])
+     && request.resource.data.status != resource.data.status
+     && request.resource.data.auditId is string && !exists(auditPath())
+     && getAfter(auditPath()).data.before == resource.data.status
+     && getAfter(auditPath()).data.after == request.resource.data.status
+     && getAfter(auditPath()).data.actor == request.auth.uid && getAfter(auditPath()).data.at == request.time;
+   allow delete: if false;
+   match /history/{hid} {
+    function markPath(){return /databases/$(database)/documents/teachingAssignments/$(cid)/attendanceSessions/$(session)/marks/$(sid);}
+    allow read: if canCourse(cid);
+    allow create: if openCourse(cid) && eligibleAttendanceStudent() && validAttendanceSession() && exists(markPath())
+      && request.resource.data.keys().hasOnly(['before','after','actor','at'])
+      && request.resource.data.before == get(markPath()).data.status
+      && request.resource.data.after == getAfter(markPath()).data.status
+      && getAfter(markPath()).data.auditId == hid && getAfter(markPath()).data.updatedAt == request.time
+      && request.resource.data.actor == request.auth.uid && request.resource.data.at == request.time;
+    allow update, delete: if false;
+   }
+  }
+
+
   match /teachingAssignments/{cid}/work/{wid} {
    allow read: if canCourse(cid) || advisorCourse(cid);
    allow create: if openCourse(cid) && request.resource.data.keys().hasOnly(['title','maxScore','createdBy','createdAt','active'])
