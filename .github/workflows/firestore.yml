@@ -27,3 +27,5 @@ jobs:
         run: npx --yes firebase-tools@14 emulators:exec --only firestore --project demo-gradeflow "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/sakura-contact-emulator.test.mjs"
       - name: School Google login and published score isolation
         run: npx --yes firebase-tools@14 emulators:exec --only firestore --project demo-gradeflow "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/student-school-google-emulator.test.mjs"
+      - name: ZipGrade CSV and staging transaction emulator
+        run: npx --yes firebase-tools@14 emulators:exec --only firestore --project demo-gradeflow "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/zipgrade-staging-emulator.test.mjs"
