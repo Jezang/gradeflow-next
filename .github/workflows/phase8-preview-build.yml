@@ -1,0 +1,48 @@
+name: Phase 8 isolated preview build
+on:
+  push:
+    branches: ['qa/phase8-security-audit']
+    paths: ['.github/workflows/phase8-preview-build.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 5b2070c40732ea363f702a7730f9ea667e130e2b
+          persist-credentials: false
+      - name: Install dependencies without lifecycle scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 5b2070c40732ea363f702a7730f9ea667e130e2b
+          node --version
+          npm --version
+          env -i PATH="$PATH" HOME="$HOME" CI=true npm install --ignore-scripts --no-audit --no-fund
+          sha256sum package-lock.json
+      - name: Build pinned candidate with synthetic preview settings
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'No cloud credentials or real Firebase config supplied; network not isolated at dependency or font-fetch layer.'
+          env -i PATH="$PATH" HOME="$HOME" CI=true NEXT_TELEMETRY_DISABLED=1 \
+            VERCEL=1 VERCEL_ENV=preview GRADEFLOW_ACADEMIC_UI_DEMO=true \
+            NEXT_PUBLIC_GRADEFLOW_FIREBASE_MODE=preview \
+            NEXT_PUBLIC_STAGING_FIREBASE_PROJECT_ID=qa-synthetic-invalid \
+            NEXT_PUBLIC_STAGING_FIREBASE_API_KEY=AIza00000000000000000000000000000000000 \
+            NEXT_PUBLIC_STAGING_FIREBASE_AUTH_DOMAIN=qa-synthetic-invalid.firebaseapp.com \
+            NEXT_PUBLIC_STAGING_FIREBASE_APP_ID=1:999999999999:web:abcdef0123456789 \
+            NEXT_PUBLIC_CLASS_ATTENDANCE_PILOT=false \
+            NEXT_PUBLIC_QUALITATIVE_ASSESSMENT_PILOT=false \
+            NEXT_PUBLIC_TERM_BONUS_PILOT=false \
+            NEXT_PUBLIC_GRADING_PROFILE_PILOT=false \
+            NEXT_PUBLIC_ACADEMIC_RECOVERY_PILOT=false \
+            NEXT_PUBLIC_STUDENT_PORTAL_ENABLED=false \
+            NEXT_PUBLIC_STUDENT_PORTAL_ADMIN_ENABLED=false \
+            STUDENT_PORTAL_SERVER_ENABLED=false STUDENT_PORTAL_PRODUCTION_ENABLED=false \
+            npm run build
+          test -f .next/BUILD_ID
+          echo 'PREVIEW_BUILD_PASS; synthetic configuration only; not a Vercel deployment or runtime isolation proof.'
