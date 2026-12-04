@@ -1,0 +1,64 @@
+name: Phase 8 synthetic preview route rehearsal
+on:
+  push:
+    branches: ['qa/phase8-security-audit']
+    paths: ['.github/workflows/phase8-preview-routes.yml']
+permissions:
+  contents: read
+jobs:
+  rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 5b2070c40732ea363f702a7730f9ea667e130e2b
+          persist-credentials: false
+      - name: Synthetic build and loopback-only route checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 5b2070c40732ea363f702a7730f9ea667e130e2b
+          env -i PATH="$PATH" HOME="$HOME" CI=true npm install --ignore-scripts --no-audit --no-fund
+          cat > /tmp/qa-preview-env <<'EOF'
+          export VERCEL=1 VERCEL_ENV=preview GRADEFLOW_ACADEMIC_UI_DEMO=true NEXT_TELEMETRY_DISABLED=1
+          export NEXT_PUBLIC_GRADEFLOW_FIREBASE_MODE=preview
+          export NEXT_PUBLIC_STAGING_FIREBASE_PROJECT_ID=qa-synthetic-invalid
+          export NEXT_PUBLIC_STAGING_FIREBASE_API_KEY=AIza00000000000000000000000000000000000
+          export NEXT_PUBLIC_STAGING_FIREBASE_AUTH_DOMAIN=qa-synthetic-invalid.firebaseapp.com
+          export NEXT_PUBLIC_STAGING_FIREBASE_APP_ID=1:999999999999:web:abcdef0123456789
+          export NEXT_PUBLIC_CLASS_ATTENDANCE_PILOT=false NEXT_PUBLIC_QUALITATIVE_ASSESSMENT_PILOT=false NEXT_PUBLIC_TERM_BONUS_PILOT=false NEXT_PUBLIC_GRADING_PROFILE_PILOT=false NEXT_PUBLIC_ACADEMIC_RECOVERY_PILOT=false
+          export NEXT_PUBLIC_STUDENT_PORTAL_ENABLED=false NEXT_PUBLIC_STUDENT_PORTAL_ADMIN_ENABLED=false STUDENT_PORTAL_SERVER_ENABLED=false STUDENT_PORTAL_PRODUCTION_ENABLED=false
+          EOF
+          env -i PATH="$PATH" HOME="$HOME" CI=true bash -c 'source /tmp/qa-preview-env; npm run build'
+          env -i PATH="$PATH" HOME="$HOME" CI=true bash -c 'source /tmp/qa-preview-env; exec node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3100' >/tmp/qa-server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 60); do
+            if curl -sS -o /dev/null http://127.0.0.1:3100/staging/merit-approval; then break; fi
+            sleep 1
+          done
+          python3 - <<'PY'
+          import urllib.request, urllib.error
+          base='http://127.0.0.1:3100'
+          routes=['academic-demo','attendance-history','exam-manager','exam-monitor','exam-results','merit-approval','online-exam-demo','qr-merit']
+          def check(path, method, expected, csp=False):
+              req=urllib.request.Request(base+path,method=method,data=b'{}' if method=='POST' else None)
+              try:
+                  res=urllib.request.urlopen(req,timeout=20)
+              except urllib.error.HTTPError as e:
+                  res=e
+              with res:
+                  assert res.status==expected, (path,method,res.status,expected)
+                  if csp:
+                      assert "connect-src 'self'" in res.headers.get('Content-Security-Policy','')
+                      assert 'no-store' in res.headers.get('Cache-Control','')
+              print(method,path,expected,'PASS')
+          for route in routes:
+              check('/staging/'+route,'GET',200,True)
+              check('/staging/'+route,'POST',404)
+          for path in ['/','/workspace','/student','/student-admin','/login/teacher','/api/student/auto-sync','/api/line/push']:
+              check(path,'GET',404)
+              check(path,'POST',404)
+          print('30 HTTP assertions passed; local synthetic rehearsal only; no cloud runtime or browser egress attestation.')
+          PY
