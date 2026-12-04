@@ -24,7 +24,12 @@ for(const [path,heading] of routes)test('hosted gate '+path,async({page})=>{
  }else await expect(page.getByRole('heading',{name:heading,exact:true})).toHaveCount(0);
  expect(external).toEqual([]);
 });
+test('closed gate returns HTTP 404 for the Sakura Life rehearsal',async({request})=>{
+ const response=await request.get('/local/sakura-life-rehearsal',{maxRedirects:0});
+ expect(response.status()).toBe(404);
+});
 test('hosted simulation never exposes development-only harnesses',async({request})=>{
+ test.skip(process.env.GF_HOSTED_GATE_SCENARIO==='local-opt-in-off','Other local harnesses have their own gates');
  for(const path of ['/local/sakura-rehearsal','/local/mobile-rehearsal'])expect((await request.get(path)).status()).toBe(404);
 });
 
@@ -133,6 +138,7 @@ if(allowed){
   await expect(life.getByRole('button',{name:'ตำแหน่ง 3 · ว่าง'})).toBeVisible();
   await expect(life.getByRole('button',{name:'ตำแหน่ง 5 · โคมไฟดาว'})).toBeVisible();
   await life.getByLabel('สัตว์เลี้ยง').selectOption('rabbit');
+  await expect(life.getByRole('img',{name:'ตัวอย่างตัวละคร กระต่าย',exact:true})).toBeVisible();
   for(let i=0;i<3;i++)await life.getByRole('button',{name:'ให้อาหาร',exact:true}).click();
   await expect(life.getByRole('progressbar',{name:'อิ่ม',exact:true})).toHaveAttribute('value','100');
   await page.getByLabel('นักเรียน',{exact:true}).selectOption('demo-2');
@@ -466,3 +472,31 @@ if(allowed){
   await noOverflow(page);expect(blocked).toEqual([]);
  });
 }
+
+ // Ingress restrictions apply only to the explicitly opted-in hosted synthetic demo.
+ const isolatedPreview = !['production-mode','local-opt-in-off'].includes(process.env.GF_HOSTED_GATE_SCENARIO);
+ if (isolatedPreview) {
+  test('synthetic preview rejects non-demo pages, API routes and unsafe methods', async ({request}) => {
+   for (const path of ['/','/workspace','/login','/student','/student-admin','/staff/student-scores','/api/student/grades','/api/school-contact','/staging/unknown','/local/sakura-life-rehearsal']) {
+    expect((await request.get(path,{maxRedirects:0})).status(),path).toBe(404);
+   }
+   for (const method of ['POST','PUT','PATCH','DELETE']) {
+    expect((await request.fetch('/staging/merit-approval',{method,maxRedirects:0})).status(),method).toBe(404);
+    expect((await request.fetch('/api/student/grades',{method,maxRedirects:0})).status(),method).toBe(404);
+   }
+  });
+  if (allowed) test('synthetic demo sends browser connection isolation headers',async({request})=>{
+   const response=await request.get('/staging/merit-approval');
+   expect(response.status()).toBe(200);
+   expect(response.headers()['content-security-policy']).toContain("connect-src 'self'");
+   expect(response.headers()['content-security-policy']).toContain("form-action 'none'");
+   expect(response.headers()['x-robots-tag']).toContain('noindex');
+  });
+ }
+
+ if (!isolatedPreview) {
+  test('non-preview modes keep the existing API gate rather than preview middleware', async ({request})=>{
+   const response=await request.post('/api/student/grades',{data:{studentNumber:'00001'},maxRedirects:0});
+   expect(response.status()).toBe(503);
+  });
+ }

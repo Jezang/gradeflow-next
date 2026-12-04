@@ -9,7 +9,7 @@ const clothes={rose:'#e6a6bf',mint:'#9cc6ad',lavender:'#b9a3dd',wizard:'#745b99'
 const frames={none:'transparent',rose:'#d78cab',gold:'#c69b55',moon:'#9d8dcb'};
 export function AvatarScene({config}:{config:AvatarConfig}){
  const c=parseAvatar(config);
- return <div className="avatar-studio-scene" style={{background:backgrounds[c.background],borderColor:frames[c.frame]}} aria-label="ตัวอย่างตัวละคร">
+ return <div className="avatar-studio-scene" style={{background:backgrounds[c.background],borderColor:frames[c.frame]}} role="img" aria-label={`ตัวอย่างตัวละคร ${labels[c.animal]}`}>
  <div className="avatar-studio-character"><SakuraAnimalAvatar animal={c.animal}/><svg className="avatar-studio-layer" viewBox="0 0 160 180" aria-hidden="true">
  <path d="M53 121Q40 135 47 154Q80 167 113 154Q120 135 107 121L91 129 80 143 69 129Z" fill={clothes[c.outfit]} stroke="#79677c" strokeWidth="2"/><path d="M76 140h8v8h-8z" fill="#f4d99a"/>
  {c.outfit==='uniform'&&<g stroke="#596c86" strokeWidth="2"><path d="M61 124l19 10 19-10M52 151h56" fill="none"/><path d="M80 134l-5 9 5 7 5-7z" fill="#7890b1"/></g>}

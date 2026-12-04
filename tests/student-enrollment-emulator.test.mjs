@@ -130,6 +130,20 @@ test('an authorized sync cannot recreate a term during or after withdrawal', asy
   assert.equal((await result.get()).get('score'),15);
   assert.equal((await result.get()).get('subjectName'),'English');
 
+  // Metadata edit must update the same published work without altering its score.
+  await work.update({title:'1',maxScore:20});
+  await sync(teacher);
+  const before=(await result.get()).data();
+  assert.equal(before.title,'1');
+  await work.update({title:'2',maxScore:25});
+  await assert.rejects(sync('sync-other'),StudentSyncForbidden);
+  assert.deepEqual((await result.get()).data(),before);
+  await sync(teacher);
+  assert.deepEqual((await result.get()).data(),{...before,title:'2',maxScore:25});
+  assert.equal((await work.collection('submissions').doc(sid).get()).get('score'),15);
+  await sync(teacher);
+  assert.equal((await term.collection('works').get()).size,1);
+
   const withdraw = db.runTransaction(async tx => {
     const rows = await tx.get(term.collection('works'));
     for (const row of rows.docs) tx.delete(row.ref);

@@ -1,0 +1,100 @@
+.sr-main{max-width:740px;margin:0 auto;padding:12px;display:grid;gap:12px;color:#503b50;background:#fff4f8;min-height:100dvh;box-sizing:border-box}.sr-main *{box-sizing:border-box}.sr-card{min-width:0;margin:0;padding:14px;border:1px solid #e8c5d6;border-radius:18px;background:#fff;display:grid;gap:10px;overflow-wrap:anywhere}.sr-card legend{padding:0 8px;font-weight:700;color:#77506c}.sr-card h1{font-size:1.55rem;margin:0}.sr-card p{margin:0}.sr-card label{display:grid;gap:5px}.sr-card label:has(input[type=checkbox]){display:flex;align-items:center;gap:8px}.sr-card select,.sr-card button{font:inherit;color:#344c3c;background:#edf7ef;border:1px solid #bed4c3;border-radius:12px;min-height:44px;padding:8px;max-width:100%;white-space:normal}.sr-card button:disabled,.sr-card fieldset:disabled{opacity:.6}.sr-avatar{max-width:180px;width:100%;margin:auto}.sr-avatar svg{display:block;width:100%;height:auto}.sr-plot{display:grid;gap:8px;padding:10px;background:#faf2fa;border-radius:12px;min-width:0}.sr-card :focus-visible{outline:3px solid #8266ad;outline-offset:2px}@media(min-width:600px){.sr-main{padding:20px}.sr-plot{grid-template-columns:1fr 1fr}.sr-plot strong{grid-column:1/-1}}
+.sr-slot-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;min-width:0}.sr-slot-grid>div{min-width:0;display:grid;gap:5px}.sr-slot-grid progress{width:100%;accent-color:#8eaf9b}.sr-slot-grid button[aria-pressed=true]{outline:2px solid #a37fba;outline-offset:-2px}.sr-card select{width:100%;min-width:0}
+
+/* Phase 8: compact local Sakura Life controls, without changing authorization or persistence. */
+@media(max-width:599px){
+ .sr-main{padding:10px;gap:10px}
+ .sr-card{padding:12px;gap:8px}
+ .sr-avatar{max-width:140px}
+ .sr-plot{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:8px}
+ .sr-plot>strong,.sr-plot>span{grid-column:1/-1}
+ .sr-card select,.sr-card button{font-size:max(16px,1em);min-height:44px;min-width:0;overflow-wrap:anywhere}
+ .sr-card label:has(input[type=checkbox]){min-height:44px}
+}
+
+/* Phase 8A: decorative pet feedback on a newly loaded or changed care state. */
+.sr-pet-avatar svg{animation:sr-pet-feedback 480ms ease-out 1;transform-origin:center bottom}
+@keyframes sr-pet-feedback{
+ 0%,100%{transform:translateY(0)}
+ 45%{transform:translateY(-4px)}
+}
+@media(prefers-reduced-motion:reduce){.sr-pet-avatar svg{animation:none}}
+
+/* Phase 8A: state-derived local previews, no extra interactions or network. */
+.sr-house-preview{margin:0;min-width:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:8px;padding:8px;border:1px solid #efd3df;background:#fff5f8;border-radius:14px}
+.sr-house-preview[data-theme=mint]{background:#edf7ef;border-color:#c6ddcf}
+.sr-house-preview[data-theme=magic]{background:#f4effb;border-color:#dfd0ee}
+.sr-house-preview svg{width:100%;height:auto;display:block}
+.sr-house-preview figcaption{display:grid;gap:4px;min-width:0;font-size:.875rem;line-height:1.4}
+.sr-growth{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;align-items:center;font-size:.875rem}
+.sr-growth>span{grid-column:1/-1}
+.sr-growth progress{width:100%;min-width:0;accent-color:#648971}
+
+/* Phase 8B: preview is local-only; locked costumes have no purchase action. */
+.sr-wardrobe-note{display:grid;gap:5px;padding:10px;border-radius:12px;background:#f4effb;border:1px solid #dfd0ee;color:#503b50;font-size:.875rem;line-height:1.5;min-width:0}
+
+/* Phase 8C: opt-in decorative animation, never an actual award. */
+.sr-champion-stage{min-width:0;display:grid;justify-items:center;text-align:center;gap:6px;padding:12px;border-radius:14px;border:1px solid #efd3df;background:#fff5f8;color:#503b50}
+.sr-champion-stage svg{display:block;width:108px;max-width:100%;height:auto;transform-origin:center}
+.sr-champion-stage p{font-size:.875rem;line-height:1.5}
+.sr-champion-motion{animation:sr-champion-pop 700ms ease-out 1}
+@keyframes sr-champion-pop{0%{transform:scale(.9)}45%{transform:translateY(-5px) scale(1.05)}100%{transform:none}}
+@media(prefers-reduced-motion:reduce){.sr-champion-motion{animation:none}}
+
+/* Festival display follows the validated policy, not the draft selector. */
+.sr-festival{min-width:0;display:grid;gap:4px;padding:10px 12px;border:1px solid #efd3df;border-radius:14px;background:#fff5f8;color:#503b50}
+.sr-festival p{font-size:.875rem;line-height:1.45}
+.sr-festival[data-festival=christmas]{background:#edf7ef;border-color:#bed8c8}
+.sr-festival[data-festival=halloween]{background:#fff0e4;border-color:#e7c6ae}
+.sr-festival[data-festival=magic]{background:#f4effb;border-color:#dfd0ee}
+
+.sr-share-canvas{display:block;width:100%;max-width:216px;height:auto;margin:auto;border-radius:12px;border:1px solid #efd3df}
+
+/* Phase 8E: local section navigation with no script or motion dependency. */
+.sr-section-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;min-width:0}
+.sr-section-nav a,.sr-back-top{display:flex;align-items:center;justify-content:center;min-height:44px;padding:8px;text-align:center;text-decoration:underline;color:#503b50;background:#f7eaf1;border:1px solid #dec2d2;border-radius:12px;font-size:1rem;overflow-wrap:anywhere;min-width:0}
+.sr-main [id^=sr-]{scroll-margin-top:12px}
+.sr-main a:focus-visible,.sr-main [tabindex="-1"]:focus-visible{outline:3px solid #8266ad;outline-offset:2px}
+@media(min-width:600px){.sr-section-nav{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(prefers-reduced-motion:reduce){.sr-main,.sr-main *{scroll-behavior:auto}}
+
+/* Final local polish: consistent palette, clear control states, no layout-changing motion. */
+.sr-main{--sr-ink:#503b50;--sr-pink:#f8e4ed;--sr-mint:#e5f2e9;--sr-lilac:#eee6f8;background:linear-gradient(180deg,#fce5ef 0,#fff7f9 340px,#f3f8f3 100%);line-height:1.5}
+.sr-main>.sr-card{border-color:#e3c8d7;box-shadow:0 2px 8px #503b500b}
+.sr-main>header.sr-card{background:linear-gradient(135deg,#fffafc,#f6eaf5);border-radius:20px}
+.sr-brand{display:flex;align-items:center;gap:7px;color:#77506c;font-size:.75rem;font-weight:700;letter-spacing:.045em;min-width:0}
+.sr-brand svg{flex:none}
+.sr-card legend{border-radius:10px;background:#fff5f8}
+.sr-card button:not(:disabled){font-weight:600;cursor:pointer}
+.sr-card button[aria-pressed=true]{background:#eee6f8}
+.sr-card button:disabled,.sr-card select:disabled{opacity:.65;cursor:not-allowed}
+.sr-section-nav a{background:#f9e6ef;font-weight:600}
+.sr-section-nav a:nth-child(3n){background:var(--sr-mint)}
+.sr-section-nav a:nth-child(3n + 2){background:var(--sr-lilac)}
+.sr-plot{background:#f8f5fa;border:1px solid #e9dfea}
+.sr-garden-art{display:block;width:100%;height:64px;grid-column:1/-1;background:linear-gradient(#f1f7ee,#e8f2e4);border-radius:10px}
+@media(hover:hover){.sr-section-nav a:hover,.sr-back-top:hover{border-color:#98758f}.sr-card button:not(:disabled):hover{border-color:#68917a}}
+
+/* local avatar layer alignment: base and costume share the same 8:9 viewBox ratio. */
+.sr-avatar .avatar-studio-scene{position:relative;display:grid;place-items:center;border:2px solid transparent;border-radius:16px;overflow:hidden;padding:8px}
+.sr-avatar .avatar-studio-character{position:relative;width:100%;aspect-ratio:8/9;min-width:0}
+.sr-avatar .avatar-studio-character>svg{position:absolute;inset:0;width:100%;height:100%}
+.sr-avatar .avatar-studio-layer{pointer-events:none}
+.sr-avatar .avatar-studio-pet{position:absolute;bottom:5px;right:5px;width:30%;height:auto}
+.sr-avatar .avatar-studio-sparkle{position:absolute;top:4px;right:7px;color:#9a708e;font-size:14px;pointer-events:none}
+
+/* Local UX cleanup: use wide screens without changing mobile reading order. */
+.sr-home-overview,.sr-home-summary{display:grid;gap:8px;min-width:0;align-items:center}
+.sr-home-summary>p{font-size:.875rem;line-height:1.45;font-weight:600}
+.sr-profile-summary{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;color:#77506c;font-size:.875rem;font-weight:600}
+@media(min-width:360px){
+ .sr-home-overview{grid-template-columns:minmax(0,1fr) minmax(0,1.55fr)}
+ .sr-home-overview .sr-house-preview{grid-template-columns:minmax(0,1fr);gap:4px}
+ .sr-home-overview .sr-house-preview svg{max-height:90px}
+}
+@media(min-width:900px){
+ .sr-main[data-view=student]{max-width:1200px;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;align-content:start}
+ .sr-main[data-view=student]>header,.sr-main[data-view=student]>.sr-section-nav,.sr-main[data-view=student]>.sr-back-top{grid-column:1/-1}
+ .sr-main[data-view=student]>.sr-section-nav{grid-template-columns:repeat(6,minmax(0,1fr))}
+ .sr-main[data-view=teacher]{align-content:start}
+}

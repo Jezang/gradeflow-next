@@ -92,15 +92,32 @@ const COURSE='demo-wallet-course';
 const safeUid=uid=>typeof uid==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(uid);
 // Test-only server boundary. Verifier supplied by trusted caller, never by an HTTP body.
 export async function authorizedWalletOperation(db,verifier,token,student,action){
+ return authorizedOperation(db,verifier,token,student,action,false);
+}
+// Separate, local-only rehearsal boundary. Never import into an application route.
+// The dedicated path deliberately cannot award points, review scores, or spend Petals.
+const LIFE_ONLY=new Set(['life-read','life-home','life-garden','life-sharing','profile-read','profile-animal','profile-equip','profile-reset','village-read','village-control','village-visit','village-heart','life-gift-control','life-gift-claim','village-teacher-read','life-gift-read','life-inventory-read']);
+export async function authorizedLifeRehearsalOperation(db,verifier,token,student,action){
+ if(process.env.VERCEL||process.env.VERCEL_ENV||process.env.NODE_ENV==='production'||!action||!LIFE_ONLY.has(action.kind))throw Error('Dedicated local life rehearsal only');
+ // Snapshot the request before awaiting identity verification to prevent action mutation.
+ return authorizedOperation(db,verifier,token,student,structuredClone(action),true);
+}
+async function authorizedOperation(db,verifier,token,student,action,lifeOnly){
  guardWallet(db,student);
  if(typeof token!=='string'||!token||token.length>8192||!action||typeof action!=='object')throw Error('Invalid request');
  const identity=await verifier.verifyIdToken(token,true);
  if(!safeUid(identity?.uid))throw Error('Invalid identity');
- const uid=identity.uid,review=['review','life-gift-control','village-control'].includes(action.kind);
+ const uid=identity.uid,review=['review','life-gift-control','village-control','village-teacher-read'].includes(action.kind);
+ if(!lifeOnly&&['village-teacher-read','life-gift-read','life-inventory-read'].includes(action.kind))throw Error('Dedicated life rehearsal only');
  const authorize=async tx=>{
   const course=db.doc('teachingAssignments/'+COURSE);
   const [gate,assignment,roster,record]=await tx.getAll(db.doc('portalConfig/student'),course,course.collection('roster').doc(student),db.doc('students/'+student));
-  if(gate.get('enabled')!==true||assignment.get('active')!==true||roster.get('active')!==true||roster.get('studentId')!==student||record.get('active')!==true)throw Error('Inactive scope');
+  if(lifeOnly){
+   const config=await tx.get(db.doc('sakuraLifeConfig/rehearsal'));
+   const c=config.data();
+   if(gate.get('enabled')!==false||!c||Object.keys(c).length!==4||c.enabled!==true||c.mode!=='emulator-only'||c.realScoreWrites!==false||c.sgsEnabled!==false)throw Error('Dedicated life gate closed');
+  }else if(gate.get('enabled')!==true)throw Error('Inactive scope');
+  if(assignment.get('active')!==true||roster.get('active')!==true||roster.get('studentId')!==student||record.get('active')!==true)throw Error('Inactive scope');
   if(review){
    const profile=await tx.get(db.doc('profiles/'+uid));
    if(profile.get('active')!==true||!['teacher','admin','super_admin'].includes(profile.get('role'))||assignment.get('teacherUid')!==uid||identity.email_verified!==true)throw Error('Teacher scope denied');
@@ -111,10 +128,16 @@ export async function authorizedWalletOperation(db,verifier,token,student,action
   }
   return uid;
  };
- if(['village-control','village-read','village-visit','village-heart'].includes(action.kind))return villageOperation(db,student,action,authorize);
+ if(action.kind==='life-inventory-read')return db.runTransaction(async tx=>{
+  await authorize(tx);
+  const owned=storedWallet(await tx.get(db.doc('sakuraWalletRehearsal/'+student))).owned;
+  const allowed=catalog=>catalog.filter(x=>x.cost===0||owned.includes(x.id)).map(x=>x.id);
+  return {houses:allowed(HOUSE_CATALOG),furniture:allowed(ROOM_ITEMS),costumes:allowed(COSTUME_CATALOG)};
+ });
+ if(['village-control','village-read','village-visit','village-heart','village-teacher-read'].includes(action.kind))return villageOperation(db,student,action,authorize);
  if(['life-read','life-home','life-garden','life-sharing'].includes(action.kind))return lifeOperation(db,student,action,authorize);
  if(['profile-read','profile-animal','profile-equip','profile-reset'].includes(action.kind))return profileOperation(db,student,action,authorize);
- if(action.kind==='life-gift-control'||action.kind==='life-gift-claim')return lifeGiftOperation(db,student,action,authorize);
+ if(['life-gift-control','life-gift-claim','life-gift-read'].includes(action.kind))return lifeGiftOperation(db,student,action,authorize);
  if(review)return reviewWalletScore(db,TEACHER,student,action.id,action.decision,action.reason,authorize);
  if(action.kind==='request')return requestWalletScore(db,student,student,action.id,action.category,action.points,authorize);
  if(['attendance','costume','furniture','house'].includes(action.kind))return applyWalletDemo(db,student,student,action,authorize);
@@ -200,11 +223,17 @@ async function lifeOperation(db,student,action,authorize){
 async function lifeGiftOperation(db,student,action,authorize){
  guardWallet(db,student);
  const item=action.item;
- if(item!==null&&!ROOM_ITEMS.some(x=>x.id===item&&x.cost>0))throw Error('Unknown premium furniture gift');
+ if(action.kind!=='life-gift-read'&&item!==null&&!ROOM_ITEMS.some(x=>x.id===item&&x.cost>0))throw Error('Unknown premium furniture gift');
  const policy=db.doc('sakuraLifeGiftRehearsal/'+COURSE);
  return db.runTransaction(async tx=>{
   const actor=await authorize(tx);
   const config=await tx.get(policy);
+  if(action.kind==='life-gift-read'){
+   const available=config.exists?config.get('item'):null;
+   if(available!==null&&!ROOM_ITEMS.some(x=>x.id===available&&x.cost>0))throw Error('Invalid gift policy');
+   const wallet=storedWallet(await tx.get(db.doc('sakuraWalletRehearsal/'+student)));
+   return {item:available,claimable:available!==null&&!wallet.owned.includes(available)};
+  }
   if(action.kind==='life-gift-control'){
    if(config.exists&&config.get('item')===item)return {item,replayed:true};
    tx.set(policy,{item,updatedBy:actor,updatedAt:FieldValue.serverTimestamp()});
@@ -244,6 +273,12 @@ async function villageOperation(db,student,action,authorize){
    tx.set(policy,{...next,updatedBy:actor,updatedAt:FieldValue.serverTimestamp()});return next;
   }
   if(action.kind==='village-read')return current;
+  if(action.kind==='village-teacher-read'){
+   const gift=await tx.get(db.doc('sakuraLifeGiftRehearsal/'+COURSE));
+   const giftItem=gift.exists?gift.get('item'):null;
+   if(giftItem!==null&&!ROOM_ITEMS.some(x=>x.id===giftItem&&x.cost>0))throw Error('Invalid gift policy');
+   return {policy:current,giftItem};
+  }
   if(!current.visitsEnabled)throw Error('Village visits closed');
   const owner=action.owner;
   const heart=policy.collection('hearts').doc(student+'_'+owner);
