@@ -4,6 +4,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {openWalletEmulator,applyWalletDemo,sampleQr,requestWalletScore,reviewWalletScore} from '../scripts/sakura-wallet-emulator.mjs';
 import {Timestamp} from 'firebase-admin/firestore';
 import {exportLifeSnapshot,restoreLifeSnapshot,exportWalletSnapshot,restoreWalletSnapshot} from '../scripts/sakura-wallet-recovery.mjs';
+import {traceRecoveryOperation,traceRecoveryTransactions} from './sakura-recovery-transaction-trace.mjs';
 const open=()=>openWalletEmulator('demo-gf-wallet-'+randomUUID().slice(0,8));
 const qr={kind:'attendance',token:sampleQr,at:1000};
 function alter(snapshot,fn){
@@ -54,14 +55,14 @@ test('wallet restore preserves ledger, costumes, requests and reservations witho
 for(const mode of ['concurrent','sequential','concurrent-repeat-2','concurrent-repeat-3'])test('v2 life bundle restores house, pet, garden, avatar and wallet atomically without restoring consent'+(mode==='concurrent'?'':' ('+mode+' control)'),async t=>{
  const step=async(label,fn)=>{
   const start=performance.now();
-  try{const value=await fn();t.diagnostic(mode+' '+label+' resolved in '+Math.round(performance.now()-start)+'ms');return value}
+  try{const value=await traceRecoveryOperation(mode,label,fn);t.diagnostic(mode+' '+label+' resolved in '+Math.round(performance.now()-start)+'ms');return value}
   catch(error){t.diagnostic(mode+' '+label+' rejected in '+Math.round(performance.now()-start)+'ms; code='+String(error?.code??'domain'));throw error}
  };
  // Infrastructure errors must never satisfy an expected domain rejection.
  const rejectsDomain=(label,fn,message)=>assert.rejects(()=>step(label,fn),error=>error instanceof Error&&error.code===undefined&&error.message===message);
  const source=open(),target=open(),conflict=open(),sid='demo-1';
  try{
-  const a=source.db,b=target.db,c=conflict.db;
+  const a=traceRecoveryTransactions(source.db),b=traceRecoveryTransactions(target.db),c=traceRecoveryTransactions(conflict.db);
   const wallet=db=>db.doc('sakuraWalletRehearsal/'+sid),life=db=>db.doc('sakuraLifeRehearsal/'+sid),profile=db=>db.doc('sakuraProfileRehearsal/'+sid);
   const audit={updatedBy:'fixture-student',updatedAt:Timestamp.fromMillis(1000)};
   const home={shape:'witch',theme:'magic',slots:['bed','desk','snowman','plant',null,null],pet:'rabbit',full:80,clean:60,happy:100,rest:60};
