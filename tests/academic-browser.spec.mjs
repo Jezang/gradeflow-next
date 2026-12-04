@@ -185,7 +185,7 @@ test('assignment metadata Enter and button persist without changing deadlines or
  await expect(page.locator('.login-status')).toHaveText('บัญชีได้รับอนุญาตแล้ว',{timeout:30000});
  const open=async()=>{
   await page.goto(base+'/workspace');
-  await page.getByRole('button',{name:'ตรวจงาน',exact:true}).first().click();
+  await page.locator('.dashboard-shortcuts').getByRole('button',{name:/ตรวจงาน/}).click({timeout:30000});
   await page.getByLabel('รายวิชา',{exact:true}).selectOption('DEMO');
   await page.getByLabel('ห้องเรียน',{exact:true}).selectOption('DEMO');
   await page.getByLabel('งานที่ต้องการตรวจ',{exact:true}).selectOption(id);
