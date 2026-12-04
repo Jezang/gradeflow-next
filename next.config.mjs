@@ -12,6 +12,7 @@ export default {
   async headers(){return [{source:'/student/link',headers:[{key:'Referrer-Policy',value:'no-referrer'},{key:'Cache-Control',value:'no-store'},{key:'X-Robots-Tag',value:'noindex, nofollow'}]}]},
   env: {
     NEXT_PUBLIC_GRADEFLOW_FIREBASE_MODE: mode,
+    NEXT_PUBLIC_ZIPGRADE_STAGING_WRITE: (mode === 'preview' || mode === 'emulator') && process.env.ZIPGRADE_STAGING_WRITE_ENABLED === 'true' ? 'true' : 'false',
     NEXT_PUBLIC_MULTI_CLASS_METADATA_ENABLED: mode === 'preview' || mode === 'emulator' ||
       (mode === 'production' && process.env.MULTI_CLASS_METADATA_PRODUCTION_ENABLED === 'true')
       ? 'true' : 'false',
