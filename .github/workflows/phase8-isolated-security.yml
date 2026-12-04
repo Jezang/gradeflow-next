@@ -1,0 +1,62 @@
+name: Phase 8 isolated static security audit
+on:
+  push:
+    branches: ['qa/phase8-security-audit']
+    paths: ['.github/workflows/phase8-isolated-security.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 5b2070c40732ea363f702a7730f9ea667e130e2b
+          persist-credentials: false
+      - name: Read-only candidate source inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 5b2070c40732ea363f702a7730f9ea667e130e2b
+          python3 - <<'PY'
+          from pathlib import Path
+          import re, json
+          root=Path('.')
+          routes=['academic-demo','attendance-history','exam-manager','exam-monitor','exam-results','merit-approval','online-exam-demo','qr-merit']
+          middleware=Path('middleware.ts').read_text()
+          gate=Path('lib/staging-demo-gate.ts').read_text()
+          config=Path('next.config.mjs').read_text()
+          admin=Path('lib/student-admin-sdk.ts').read_text()
+          for route in routes:
+              assert '/staging/'+route in middleware, route
+              assert 'hostedStagingDemoReady()' in Path('app/staging',route,'page.tsx').read_text(), route
+          for marker in ["request.method === 'GET'", "request.method === 'HEAD'", "connect-src 'self'", "status: 404"]:
+              assert marker in middleware, marker
+          for key in ['NEXT_PUBLIC_CLASS_ATTENDANCE_PILOT','NEXT_PUBLIC_QUALITATIVE_ASSESSMENT_PILOT','NEXT_PUBLIC_TERM_BONUS_PILOT','NEXT_PUBLIC_GRADING_PROFILE_PILOT','NEXT_PUBLIC_ACADEMIC_RECOVERY_PILOT','NEXT_PUBLIC_STUDENT_PORTAL_ENABLED','NEXT_PUBLIC_STUDENT_PORTAL_ADMIN_ENABLED','STUDENT_PORTAL_SERVER_ENABLED','STUDENT_PORTAL_PRODUCTION_ENABLED']:
+              assert key in gate, key
+          assert "env[k]!=='false'" in gate
+          assert 'STAGING_FIREBASE_ADMIN_CREDENTIALS_JSON' in admin and 'PRODUCTION_FIREBASE_ADMIN_CREDENTIALS_JSON' in admin
+          assert 'cert(readStudentServiceAccount(account, projectId))' in admin
+          assert 'applicationDefault(' not in admin
+          assert json.loads(Path('vercel.json').read_text())['git']['deploymentEnabled']=={'**':False,'main':True}
+          print('Pinned source guard assertions: PASS (presence checks, not behavioral proof)')
+          patterns={
+              'network':r'\b(?:fetch|XMLHttpRequest|WebSocket|sendBeacon|https?\.request|https?\.get)\s*\(',
+              'credential':r'(?i)applicationDefault\(|GOOGLE_APPLICATION_CREDENTIALS|private_key|ADMIN_CREDENTIALS|access_token|id_token',
+              'firebase':r'\b(?:initializeApp|getFirestore|firebaseServices|runTransaction|setDoc|updateDoc|deleteDoc)\s*\(',
+              'process':r'node:child_process|\b(?:spawn|execFile|execSync)\s*\('
+          }
+          counts={}
+          for base in ['app','lib','scripts']:
+              for p in sorted(Path(base).rglob('*')):
+                  if not p.is_file() or p.suffix not in {'.ts','.tsx','.js','.mjs','.cjs'}: continue
+                  categories=[k for k,v in patterns.items() if re.search(v,p.read_text(errors='replace'))]
+                  for k in categories: counts[k]=counts.get(k,0)+1
+                  if categories: print(str(p),','.join(categories))
+          print('Inventory totals:',json.dumps(counts,sort_keys=True))
+          package=json.loads(Path('package.json').read_text())
+          print('Direct dependencies:',','.join(sorted(package.get('dependencies',{}))))
+          print('Script names:',','.join(sorted(package.get('scripts',{}))))
+          print('LIMITATION: static inventory only; no npm install, build, deployment, cloud credentials, or runtime permission test. RELEASE_HOLD.')
+          PY
