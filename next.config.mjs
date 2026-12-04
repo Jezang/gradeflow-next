@@ -17,7 +17,6 @@ export default {
       ? 'true' : 'false',
     // Deferred: keep timed private grade codes out of this release, including preview.
     NEXT_PUBLIC_STUDENT_GRADE_CODE_ENABLED: 'false',
-    NEXT_PUBLIC_STUDENT_SCHOOL_GOOGLE_ENABLED: mode === 'preview' || (mode === 'production' && process.env.STUDENT_STAFF_LOOKUP_PRODUCTION_ENABLED === 'true' && process.env.STUDENT_VIEWING_WINDOW_PRODUCTION_ENABLED === 'true' && process.env.STUDENT_SCHOOL_GOOGLE_PRODUCTION_ENABLED === 'true') ? 'true' : 'false',
     NEXT_PUBLIC_STUDENT_PERSONAL_LINK_ENABLED: mode === 'preview' || (mode === 'production' && process.env.STUDENT_STAFF_LOOKUP_PRODUCTION_ENABLED === 'true' && process.env.STUDENT_VIEWING_WINDOW_PRODUCTION_ENABLED === 'true' && process.env.STUDENT_PERSONAL_LINK_PRODUCTION_ENABLED === 'true') ? 'true' : 'false',
     NEXT_PUBLIC_STUDENT_VIEWING_WINDOW_ENABLED: mode === 'preview' || (mode === 'production' && process.env.STUDENT_STAFF_LOOKUP_PRODUCTION_ENABLED === 'true' && process.env.STUDENT_VIEWING_WINDOW_PRODUCTION_ENABLED === 'true') ? 'true' : 'false',
     NEXT_PUBLIC_GROUPED_WORK_ARCHIVE_ENABLED: (studentPortalAllowed || (mode === 'production' && process.env.STUDENT_STAFF_LOOKUP_PRODUCTION_ENABLED === 'true')) &&

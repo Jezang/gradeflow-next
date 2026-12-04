@@ -69,7 +69,6 @@ export default function StudentAdminPage() {
         <h1>จัดการ Student Portal</h1>
         <nav aria-label="พื้นที่ทำงาน">
           <Link href="/workspace">พื้นที่ทำงานครู</Link>
-          <Link href="/student-admin-preview">ตัวอย่างข้อมูลสมมติ</Link>
         </nav>
       </header>
       {!enabled ? (

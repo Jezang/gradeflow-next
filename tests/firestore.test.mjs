@@ -37,7 +37,7 @@ test('portal projections remain inaccessible directly under the current release 
   }
 });
 
-test('advisor scope, deadline and attendance writes are separated from scoring',async()=>{
+test('legacy advisor grants confer no access while course owners retain attendance and scoring',async()=>{
  const owner=db('owner'),teacher=db('teacher'),other=db('candidate'),admin=db('admin');
  const cid='teacher__R1__ENG2__T1',wid='trackingW',student='S1';
  await env.withSecurityRulesDisabled(async c=>{const d=c.firestore();await updateDoc(doc(d,'teachingAssignments',cid),{active:true});await setDoc(doc(d,'rooms','R2'),{code:'R2',name:'R2',active:true});await setDoc(doc(d,'teachingAssignments','outsideTracking'),{teacherUid:'teacher',roomId:'R2',subjectId:'ENG2',termId:'T1',active:true});});
@@ -51,13 +51,14 @@ test('advisor scope, deadline and attendance writes are separated from scoring',
  await assertSucceeds(setDoc(att(teacher),payload));await assertFails(setDoc(att(other),{...payload,updatedBy:'candidate'}));await assertFails(setDoc(att(teacher),{...payload,status:'bad'}));
  await assertFails(getDoc(work(other)));await assertFails(setDoc(grant(other),{roomId:'R1',active:true,updatedBy:'candidate',updatedAt:serverTimestamp()}));
  await assertFails(setDoc(grant(admin),{roomId:'R1',active:true,updatedBy:'admin',updatedAt:serverTimestamp()}));
- await assertSucceeds(setDoc(grant(owner),{roomId:'R1',active:true,updatedBy:'owner',updatedAt:serverTimestamp()}));
- await assertSucceeds(getDoc(work(other)));await assertSucceeds(getDoc(att(other)));await assertSucceeds(getDocs(query(collection(other,'teachingAssignments'),where('roomId','==','R1'),where('active','==',true))));
+ await assertFails(setDoc(grant(owner),{roomId:'R1',active:true,updatedBy:'owner',updatedAt:serverTimestamp()}));
+ await env.withSecurityRulesDisabled(async c=>{await setDoc(grant(c.firestore()),{roomId:'R1',active:true,updatedBy:'owner',updatedAt:serverTimestamp()});});
+ await assertFails(getDoc(work(other)));await assertFails(getDoc(att(other)));await assertFails(getDocs(query(collection(other,'teachingAssignments'),where('roomId','==','R1'),where('active','==',true))));
  await assertFails(getDoc(doc(other,'teachingAssignments','outsideTracking')));await assertFails(setDoc(att(other),{...payload,updatedBy:'candidate'}));
  await assertFails(setDoc(sub(other),{studentId:student,submitted:true,score:10,updatedBy:'candidate',updatedAt:serverTimestamp()}));
  await assertSucceeds(setDoc(sub(teacher),{studentId:student,submitted:true,score:0,updatedBy:'teacher',updatedAt:serverTimestamp()}));
- await assertSucceeds(getDoc(sub(other)));await assertFails(setDoc(att(teacher),payload));
- await assertSucceeds(setDoc(grant(owner),{roomId:'R1',active:false,updatedBy:'owner',updatedAt:serverTimestamp()}));await assertFails(getDoc(work(other)));
+ await assertFails(getDoc(sub(other)));await assertFails(setDoc(att(teacher),payload));
+ await assertFails(getDoc(grant(other)));
 });
 
 test('student identities cannot read or forge bindings, enrollments or another student projection while gated',async()=>{
