@@ -1,5 +1,6 @@
 'use client';
 import {useState} from 'react';
+import SakuraLaunchpad from './sakura-launchpad';
 import {AvatarScene} from '../../components/avatar-studio';
 import StudentProfileDemo from './student-profile-demo';
 import ChampionsShowcase from './champions-showcase';
@@ -21,6 +22,7 @@ export default function MeritApproval(){
  function apply(action:(s:MeritState)=>MeritState,success:string){try{setState(action(state));setMessage(success)}catch{setMessage('ไม่สามารถดำเนินการ: ตรวจสอบ QR ซ้ำ หมดเวลา แต้ม เพดาน เกณฑ์ปัจจุบัน หรือเหตุผลอีกครั้ง')}}
  return <main className="panel exam-manager-mobile exam-monitor">
  <header className="exam-manager-heading"><small>SAKURA · TEACHER STUDIO</small><h1>Merit Approval Center</h1><p>ห้อง DEMO · ทดลองบทบาทครูและนักเรียน · ไม่ใช่คะแนนจริง</p></header>
+ <SakuraLaunchpad/>
  <section className="exam-manager-section sakura-studio-controls" aria-label="เลือกนักเรียนและเมนู"><label>นักเรียน<select aria-label="นักเรียน" value={student} onChange={e=>setStudent(e.target.value)}>{DEMO_IDS.map(id=><option key={id} value={id}>{names[id]}</option>)}</select></label><p><strong>{wallet.balance} Petals</strong> · พร้อมใช้ {costume.available} · สำรอง {costume.reserved}</p><nav className="sakura-studio-nav" aria-label="เมนู Sakura Studio">{sections.map(s=><button key={s.id} type="button" aria-pressed={section===s.id} onClick={()=>setSection(s.id)}>{s.label}</button>)}</nav></section>
  <button type="button" onClick={()=>{setLifeReset(n=>n+1);setState(newMeritState(DEFAULT_MERIT_POLICY,'zero'));setPolicy({rate:'5',cap:'2',before:'2',after:'2'});setNote('');setShopFilter('free');setMessage('เริ่มจำลองจากศูนย์แล้ว')}}>เริ่มจำลองจากศูนย์</button>
  <div className="sakura-studio-panel" hidden={section!=='all'&&section!=='attendance'}><UnifiedAttendance state={state} student={student} onChange={apply}/></div>
