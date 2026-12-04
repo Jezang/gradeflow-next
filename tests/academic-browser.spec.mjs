@@ -185,10 +185,19 @@ test('assignment metadata Enter and button persist without changing deadlines or
  await expect(page.locator('.login-status')).toHaveText('บัญชีได้รับอนุญาตแล้ว',{timeout:30000});
  const open=async()=>{
   await page.goto(base+'/workspace');
-  await page.locator('.dashboard-shortcuts').getByRole('button',{name:/ตรวจงาน/}).click({timeout:30000});
-  await page.getByLabel('รายวิชา',{exact:true}).selectOption('DEMO');
-  await page.getByLabel('ห้องเรียน',{exact:true}).selectOption('DEMO');
-  await page.getByLabel('งานที่ต้องการตรวจ',{exact:true}).selectOption(id);
+  const shortcut=page.locator('.dashboard-shortcuts').getByRole('button',{name:/ตรวจงาน/});
+  await expect(shortcut).toBeVisible({timeout:30000});
+  await shortcut.click({timeout:30000});
+  const scanner=page.locator('.sakura-scanner');
+  await expect(scanner).toBeVisible({timeout:30000});
+  const selectors=scanner.locator('.checking-selectors select');
+  const subject=selectors.nth(0),room=selectors.nth(1),work=selectors.nth(2);
+  await expect(subject.locator('option[value="DEMO"]')).toHaveCount(1,{timeout:30000});
+  await subject.selectOption('DEMO');
+  await expect(room.locator('option[value="DEMO"]')).toHaveCount(1,{timeout:30000});
+  await room.selectOption('DEMO');
+  await expect(work.locator('option[value="'+id+'"]')).toHaveCount(1,{timeout:30000});
+  await work.selectOption(id);
   await page.getByRole('button',{name:'แก้ไขงาน',exact:true}).click();
   await page.getByRole('button',{name:'ตรวจสอบห้องที่มีงานนี้',exact:true}).click();
   await expect(page.getByLabel('ชื่องานใหม่',{exact:true})).toBeVisible({timeout:30000});
