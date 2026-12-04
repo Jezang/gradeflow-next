@@ -11,8 +11,9 @@ function BadgeArt({kind,earned}:{kind:keyof typeof colors;earned:boolean}){
 }
 export default function ChampionsShowcase({state,student}:{state:MeritState;student:string}){
  const [filter,setFilter]=useState<'all'|'earned'>('all');
+ const [celebration,setCelebration]=useState(0);
  const p=profilePreview(state,student),s=demoChampionsShowcase(student);
- return <section className="exam-manager-section champions-rehearsal"><small>SAKURA · ACHIEVEMENT STUDIO</small><h2>Sakura Champions 2.5</h2><p>รางวัลจากความพยายาม · ข้อมูลสมมติเท่านั้น · ไม่มีอันดับสาธารณะ</p><AvatarScene config={p.config}/><p>สะสมเหรียญ {s.earnedCount} / {s.badges.length} · ไม่ต้องใช้ Petals</p>
+ return <section className="exam-manager-section champions-rehearsal"><small>SAKURA · ACHIEVEMENT STUDIO</small><h2>Sakura Champions 2.5</h2><p>รางวัลจากความพยายาม · ข้อมูลสมมติเท่านั้น · ไม่มีอันดับสาธารณะ</p><div key={student+':'+celebration} className={celebration?'champions-celebration':''}><AvatarScene config={p.config}/></div><button type="button" onClick={()=>setCelebration(n=>n+1)}>ฉลองความพยายาม</button><p>แอนิเมชันตัวอย่าง · ไม่เปลี่ยนเหรียญหรือคะแนนจริง</p><p>สะสมเหรียญ {s.earnedCount} / {s.badges.length} · ไม่ต้องใช้ Petals</p>
  <label>แสดงเหรียญ<select aria-label="แสดงเหรียญ" value={filter} onChange={e=>setFilter(e.target.value==='earned'?'earned':'all')}><option value="all">ทั้งหมด</option><option value="earned">ได้รับแล้ว</option></select></label>
  <div className="champions-rehearsal-grid">{s.badges.filter(b=>filter==='all'||b.earned).map(b=><article key={b.id} className="champions-rehearsal-badge"><BadgeArt kind={b.kind} earned={b.earned}/><strong>{b.title}</strong><small>{b.description}</small><span>{b.earned?'ได้รับในแบบจำลอง':'ยังไม่ผ่านเกณฑ์'}</span></article>)}</div>
  <p>ชุด Champion Royal เป็นของตกแต่ง ไม่ใช่เหรียญความสำเร็จ</p><ShareStudio kind="champions" key={student}/><p>การ์ดแชร์เป็นภาพฉลองทั่วไป ไม่เปิดเผยชื่อ คะแนน อันดับ หรือผลการเรียน</p></section>
