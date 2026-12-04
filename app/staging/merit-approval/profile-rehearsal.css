@@ -17,3 +17,10 @@
 .sakura-studio-nav button:focus-visible{outline:2px solid #8d5576;outline-offset:2px}
 .sakura-studio-panel[hidden]{display:none!important}
 @media(max-width:600px){.sakura-studio-nav{grid-template-columns:repeat(3,minmax(0,1fr))}}
+
+.sakura-launchpad{border:1px solid #e5cbd8;border-radius:14px;background:#fff8fc;padding:12px;margin:8px 0;color:#503d50}
+.sakura-launchpad summary{min-height:44px;display:list-item;align-content:center;font-weight:700;cursor:pointer}
+.sakura-launchpad nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.sakura-launchpad nav a{display:flex;flex-direction:column;justify-content:center;min-height:52px;padding:8px;border:1px solid #e5cbd8;border-radius:10px;background:white;color:#674468;text-decoration:none;overflow-wrap:anywhere}
+.sakura-launchpad small{color:#526658}.sakura-launchpad :focus-visible{outline:3px solid #67468e;outline-offset:2px}
+@media(max-width:340px){.sakura-launchpad nav{grid-template-columns:1fr}}
