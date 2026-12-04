@@ -500,3 +500,48 @@ if(allowed){
    expect(response.status()).toBe(503);
   });
  }
+
+if(allowed){
+ test('2.1 launchpad, costume previews and favorite outfits remain synthetic and isolated',async({page})=>{
+  const blocked=await forbidNetworkMutation(page);
+  await page.goto('/staging/merit-approval');
+  await page.getByText('GradeFlow 2.1 · ศูนย์รวมเครื่องมือทดลอง',{exact:true}).click();
+  const launch=page.getByRole('navigation',{name:'เครื่องมือ GradeFlow 2.1'});
+  await expect(launch.getByRole('link')).toHaveCount(7);
+  await expect(launch.getByRole('link',{name:/Academic Studio/})).toHaveAttribute('href','/staging/academic-demo');
+  await page.getByText('GradeFlow 2.1 · ศูนย์รวมเครื่องมือทดลอง',{exact:true}).click();
+  const nav=page.getByRole('navigation',{name:'เมนู Sakura Studio'});
+  const student=page.getByLabel('นักเรียน',{exact:true});
+  await nav.getByRole('button',{name:'ร้านชุด',exact:true}).click();
+  await page.getByLabel('หมวดร้านค้า',{exact:true}).selectOption('premium');
+  const balance=page.locator('.sakura-studio-controls p');
+  const initial=await balance.innerText();
+  await page.getByRole('button',{name:'ทดลองสวม Magic Academy',exact:true}).click();
+  await expect(page.getByText(/ทดลองสวม Magic Academy · ยังไม่แลกแต้ม/)).toBeVisible();
+  await expect(balance).toHaveText(initial);
+  await page.getByRole('button',{name:'ออกจากการทดลองสวม',exact:true}).click();
+  await nav.getByRole('button',{name:'โปรไฟล์',exact:true}).click();
+  const favorites=page.getByRole('region',{name:'ชุดโปรด',exact:true});
+  const save=favorites.getByRole('button',{name:'บันทึกชุดที่สวมอยู่',exact:true});
+  await save.click();await expect(save).toBeDisabled();
+  await page.getByLabel('ตัวละครฟรี',{exact:true}).selectOption('rabbit');
+  await save.click();
+  await favorites.getByRole('button',{name:'ดูตัวอย่างชุดโปรด 1',exact:true}).click();
+  await expect(page.getByLabel('ตัวละครฟรี',{exact:true})).toHaveValue('rabbit');
+  await favorites.getByRole('button',{name:'กลับชุดปัจจุบัน',exact:true}).click();
+  await student.selectOption('demo-2');
+  await expect(favorites.getByRole('article')).toHaveCount(0);
+  await student.selectOption('demo-1');
+  await expect(favorites.getByRole('article')).toHaveCount(2);
+  await favorites.getByRole('button',{name:'ลบชุดโปรด 1',exact:true}).click();
+  await expect(favorites.getByRole('article')).toHaveCount(1);
+  await page.getByRole('button',{name:'เริ่มจำลองจากศูนย์',exact:true}).click();
+  await expect(favorites.getByRole('article')).toHaveCount(0);
+  await nav.getByRole('button',{name:'รางวัล',exact:true}).click();
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.getByRole('button',{name:'ฉลองความพยายาม',exact:true}).click();
+  await expect(page.locator('.champions-celebration .avatar-studio-character')).toHaveCSS('animation-name','none');
+  await noOverflow(page);
+  expect(blocked).toEqual([]);
+ });
+}
