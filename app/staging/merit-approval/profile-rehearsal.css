@@ -24,3 +24,14 @@
 .sakura-launchpad nav a{display:flex;flex-direction:column;justify-content:center;min-height:52px;padding:8px;border:1px solid #e5cbd8;border-radius:10px;background:white;color:#674468;text-decoration:none;overflow-wrap:anywhere}
 .sakura-launchpad small{color:#526658}.sakura-launchpad :focus-visible{outline:3px solid #67468e;outline-offset:2px}
 @media(max-width:340px){.sakura-launchpad nav{grid-template-columns:1fr}}
+
+.sakura-favorites{margin:12px 0;padding:12px;border:1px solid #e5cbd8;border-radius:14px;background:#fff8fc}
+.sakura-favorite-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px}
+.sakura-favorite-grid article{display:grid;gap:6px;min-width:0;padding:8px;border:1px solid #e5cbd8;border-radius:12px;background:white;overflow-wrap:anywhere}
+.sakura-favorite-grid button{min-height:44px;width:100%;white-space:normal}
+.sakura-favorite-grid .avatar-studio-scene{width:100%;max-width:100%;min-width:0}
+.champions-celebration .avatar-studio-character{animation:sakura-champion-celebrate .9s ease-out 1}
+@keyframes sakura-champion-celebrate{0%,100%{transform:translateY(0) scale(1)}40%{transform:translateY(-6px) scale(1.04)}}
+@media(prefers-reduced-motion:reduce){.champions-celebration .avatar-studio-character{animation:none}}
+@media(max-width:600px){.sakura-favorite-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:340px){.sakura-favorite-grid{grid-template-columns:1fr}.sakura-studio-nav{grid-template-columns:repeat(2,minmax(0,1fr))}}
