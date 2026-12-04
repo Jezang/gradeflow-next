@@ -83,7 +83,7 @@ test('student identities cannot read or forge bindings, enrollments or another s
  }
 });
 
-test('student projection is default-off, own-only, read-only and revocable',async()=>{
+test('published grades deny direct client reads including old student credentials',async()=>{
  const path=['studentPortalViews','portal-u1','terms','T1','works','W1'];
  const termPath=path.slice(0,4);
  const seed=async(fn)=>env.withSecurityRulesDisabled(c=>fn(c.firestore()));
@@ -103,15 +103,15 @@ test('student projection is default-off, own-only, read-only and revocable',asyn
  await assertFails(getDoc(doc(own,...path)));
  await seed(d=>setDoc(doc(d,'portalConfig','student'),{enabled:true}));
  try{
-  const ownResult=await assertSucceeds(getDoc(doc(own,...path)));
-  if(ownResult.data()?.score!==0)throw Error('Published zero score was lost');
-  await assertSucceeds(getDocs(collection(own,...path.slice(0,3))));
+  await assertFails(getDoc(doc(own,...path)));
+  await assertFails(getDoc(doc(studentSession('portal-u1',{firebase:{sign_in_provider:'google.com'},email:'00001@spw.ac.th',email_verified:true}),...path)));
+  await assertFails(getDocs(collection(own,...path.slice(0,3))));
   await assertFails(getDocs(collection(db('portal-u1'),...path.slice(0,3))));
   await assertFails(getDoc(doc(studentSession('portal-u1',{gradeflowStudentSession:'old-version'}),...path)));
   await assertFails(getDoc(doc(studentSession('portal-u1',{firebase:{sign_in_provider:'password'}}),...path)));
   await assertFails(getDocs(collection(other,...path.slice(0,3))));
   await assertFails(updateDoc(doc(own,...termPath),{label:'changed'}));
-  await assertSucceeds(getDocs(collection(own,...path.slice(0,-1))));
+  await assertFails(getDocs(collection(own,...path.slice(0,-1))));
   await seed(d=>updateDoc(doc(d,'students','portal-s1'),{active:false}));
   await assertFails(getDocs(collection(own,...path.slice(0,3))));
   await assertFails(getDoc(doc(own,...path)));
@@ -134,11 +134,11 @@ test('student projection is default-off, own-only, read-only and revocable',asyn
   const oldSession=studentSession('portal-u1',{auth_time:99});
   const newSession=studentSession('portal-u1',{auth_time:100});
   await assertFails(getDoc(doc(oldSession,...path)));
-  await assertSucceeds(getDoc(doc(newSession,...path)));
+  await assertFails(getDoc(doc(newSession,...path)));
   await seed(d=>setDoc(doc(d,'studentPortalBindings','portal-u1'),{...binding,credentialVersion:'test-version-2',minAuthTime:100}));
   const rotatedSession=studentSession('portal-u1',{auth_time:100,gradeflowStudentSession:'test-version-2'});
   await assertFails(getDoc(doc(newSession,...path)));
-  await assertSucceeds(getDoc(doc(rotatedSession,...path)));
+  await assertFails(getDoc(doc(rotatedSession,...path)));
   await seed(d=>deleteDoc(doc(d,...termPath)));
   await assertFails(getDoc(doc(rotatedSession,...path)));
   await assertFails(getDocs(collection(rotatedSession,...path.slice(0,-1))));
