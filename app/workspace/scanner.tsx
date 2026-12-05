@@ -20,7 +20,7 @@ import {sortByClassroomNumber,numberSearch,type ClassroomNumber} from '../../lib
 import ClassroomNumberEditor,{fetchClassroomNumbers} from './classroom-number-editor';
 import type {Role} from '../../lib/access';
 import ZipGradeUpload from './zipgrade-upload';
-import {zipWriteEnvironment,validateZipWriteEntries,writeStagingZipScores,type ZipWriteEntry,type ZipWriteReceipt} from '../../lib/zipgrade-staging-write';
+import {importZipGrade,zipWriteEnvironment,writeStagingZipScores,type ZipWriteEntry,type ZipWriteReceipt} from '../../lib/zipgrade-staging-write';
 import type {ZipExamTarget} from '../../lib/zipgrade-import';
 type Row={id:string;data:DocumentData};
 type TrackingFilter=ScoreStatusFilter|'leave'|'absent'|'outstanding';
@@ -139,26 +139,22 @@ export default function Scanner({uid,role}:{uid:string;role:Role}){
    setMessage(synced?'ซิงก์คะแนนงานนี้แล้ว':'ซิงก์คะแนนไม่สำเร็จ · ลองซิงก์อีกครั้งโดยใช้คะแนนที่บันทึกไว้');
   }finally{lock.current=false;setBusy(false)}
  }
- async function saveZip(target:ZipExamTarget,entries:ZipWriteEntry[]):Promise<ZipWriteReceipt[]>{
+ async function saveZip(target:ZipExamTarget,entries:ZipWriteEntry[],onProgress:(rows:ZipWriteReceipt[])=>void):Promise<ZipWriteReceipt[]>{
   if(lock.current||busy||quickEdit!==null||!selected||!selectedWork||!coursesReady||!recordsReady||rosterState!=='ready'||roster.length>=500||records.length>=500||target.courseId!==course||target.workId!==task||target.title!==selectedWork.data.title||target.max!==selectedWork.data.maxScore)throw Error('ข้อมูลยังไม่พร้อม กรุณาตรวจใหม่');
-  validateZipWriteEntries(target,entries);
   const {db,auth}=firebaseServices(),mode=process.env.NEXT_PUBLIC_GRADEFLOW_FIREBASE_MODE,enabled=process.env.NEXT_PUBLIC_ZIPGRADE_STAGING_WRITE;
   if(!zipWriteEnvironment(mode,db.app.options.projectId,enabled)||auth.currentUser?.uid!==uid)throw Error('ยังไม่เปิดการทดสอบบันทึก');
   lock.current=true;setBusy(true);setCamera(false);
   try{
-   try{
-    await writeStagingZipScores(db,uid,target,entries,mode,enabled);
-   }catch{
-    setMessage('ยืนยันผลการบันทึกทั้งชุดไม่ได้ · โหลดคะแนนล่าสุดและตรวจใหม่ก่อนลองอีกครั้ง');
-    return entries.map(({id})=>({id,state:'blocked-or-unknown'}));
-   }
-   const receipts=await Promise.all(entries.map(async ({id}):Promise<ZipWriteReceipt>=>{
-    const synced=await syncStudentWork(uid,course,task,id);
-    return {id,state:'saved',projection:synced?'synced':'pending'};
-   }));
-   setMessage(receipts.some(row=>row.projection==='pending')
-    ? 'บันทึกคะแนนครบชุด · ใช้ปุ่มซิงก์คะแนนในงานนี้เพื่อซิงก์ซ้ำ'
-    : 'บันทึกคะแนนครบชุด '+entries.length+' คน');
+   const receipts=await importZipGrade(target,entries,async batch=>{
+    if(auth.currentUser?.uid!==uid)throw Error('Session changed');
+    await writeStagingZipScores(db,uid,target,batch,mode,enabled);
+   },id=>syncStudentWork(uid,course,task,id),onProgress);
+   const saved=receipts.filter(row=>row.state==='saved').length;
+   setMessage(saved!==entries.length
+    ? 'หยุดนำเข้า · บันทึกแล้ว '+saved+'/'+entries.length+' คน · โหลดคะแนนล่าสุดแล้วตรวจรายการที่เหลือ'
+    : receipts.some(row=>row.state==='saved'&&row.projection==='pending')
+     ? 'บันทึกคะแนนครบ · ใช้ปุ่มซิงก์คะแนนในงานนี้เพื่อซิงก์ซ้ำ'
+     : 'บันทึกคะแนนครบ '+saved+' คน');
    return receipts;
   }finally{lock.current=false;setBusy(false)}
  }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {initializeTestEnvironment} from '@firebase/rules-unit-testing';
 import {doc,setDoc,getDoc,getDocs,collection,Timestamp} from 'firebase/firestore';
-import {writeStagingZipScores} from '../lib/zipgrade-staging-write.ts';
+import {importZipGrade,writeStagingZipScores} from '../lib/zipgrade-staging-write.ts';
 import {parseExamCsv} from '../lib/exam-import-preview.ts';
 import {ZIPGRADE_HEADERS,previewZipGrade,buildScopedZipReview} from '../lib/zipgrade-import.ts';
 
@@ -69,6 +69,34 @@ test('ZipGrade CSV to actual emulator transaction: zero, audited edit, stale and
   for(const {id} of finalEntries){
    assert.equal((await getDoc(doc(db,finalWork+'/submissions/'+id))).data().score,15);
    assert.equal((await getDocs(collection(db,finalWork+'/submissions/'+id+'/history'))).size,1);
+  }
+
+  const bulkIds=['00011','00012','00013','00014','00015','00016','00017'];
+  await env.withSecurityRulesDisabled(async ctx=>{
+   const fixtures=ctx.firestore();
+   for(const id of bulkIds){
+    await setDoc(doc(fixtures,path+'/roster/'+id),{studentId:id,name:'Synthetic '+id,active:true});
+   }
+   await setDoc(doc(fixtures,finalWork+'/submissions/'+bulkIds[4]),{
+    studentId:bulkIds[4],score:12,submitted:true,updatedBy:'zip_teacher',updatedAt:Timestamp.fromMillis(prior.updatedAt),
+   });
+  });
+  const bulkRows=bulkIds.map(id=>({id,score:14,previous:null}));
+  const synced=[];
+  const receipts=await importZipGrade(final,bulkRows,batch=>write(batch,final),async id=>{
+   synced.push(id);
+   return true;
+  });
+  assert.deepEqual(receipts.map(row=>row.state),[
+   'saved','saved','saved','blocked-or-unknown','blocked-or-unknown','blocked-or-unknown','not-attempted',
+  ]);
+  assert.deepEqual(synced,bulkIds.slice(0,3));
+  for(const id of bulkIds.slice(0,3)){
+   assert.equal((await getDoc(doc(db,finalWork+'/submissions/'+id))).data().score,14);
+  }
+  assert.equal((await getDoc(doc(db,finalWork+'/submissions/'+bulkIds[4]))).data().score,12);
+  for(const i of [3,5,6]){
+   assert.equal((await getDoc(doc(db,finalWork+'/submissions/'+bulkIds[i]))).exists(),false);
   }
 
  }finally{await env.cleanup()}
