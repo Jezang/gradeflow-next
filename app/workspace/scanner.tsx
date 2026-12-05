@@ -20,7 +20,7 @@ import {sortByClassroomNumber,numberSearch,type ClassroomNumber} from '../../lib
 import ClassroomNumberEditor,{fetchClassroomNumbers} from './classroom-number-editor';
 import type {Role} from '../../lib/access';
 import ZipGradeUpload from './zipgrade-upload';
-import {zipWriteEnvironment,validateZipWriteEntries,writeStagingZipScore,type ZipWriteEntry,type ZipWriteReceipt} from '../../lib/zipgrade-staging-write';
+import {zipWriteEnvironment,validateZipWriteEntries,writeStagingZipScores,type ZipWriteEntry,type ZipWriteReceipt} from '../../lib/zipgrade-staging-write';
 import type {ZipExamTarget} from '../../lib/zipgrade-import';
 type Row={id:string;data:DocumentData};
 type TrackingFilter=ScoreStatusFilter|'leave'|'absent'|'outstanding';
@@ -129,20 +129,37 @@ export default function Scanner({uid,role}:{uid:string;role:Role}){
 
  function beep(ok:boolean){if(!sound)return;try{const a=new AudioContext(),o=a.createOscillator(),g=a.createGain();o.frequency.value=ok?740:250;g.gain.value=.07;o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+.12);o.onended=()=>void a.close()}catch{}}
  async function change(id:string,value:number|null,submitted:boolean,expected?:Row){if(lock.current||busy||!selected||!selectedWork||!recordsReady||rosterState!=='ready')return false;lock.current=true;setBusy(true);try{const {db}=firebaseServices();const ref=doc(db,'teachingAssignments',course,'work',task,'submissions',id),audit=doc(collection(ref,'history'));const result=await runTransaction(db,async tx=>{const old=await tx.get(ref);const prior=old.data();const next={studentId:id,submitted,score:value,updatedBy:uid,updatedAt:serverTimestamp()};if(expected){if(!prior||prior.auditId!==expected.data.auditId||prior.score!==expected.data.score||prior.submitted!==expected.data.submitted)throw Error('stale')}else if(prior?.submitted===true)return false;if(old.exists()){tx.set(audit,{beforeScore:prior!.score,beforeSubmitted:prior!.submitted,afterScore:value,afterSubmitted:submitted,actor:uid,at:serverTimestamp()});tx.set(ref,{...next,auditId:audit.id,...(prior?.legacy?{legacy:prior.legacy}:{})})}else{if(expected||!submitted)throw Error();tx.set(ref,next)}return true});const synced=!result||await syncStudentWork(uid,course,task,id);setMessage(result?'บันทึกสำเร็จ: '+(roster.find(x=>x.id===id)?.data.name||id)+(synced?'':' · ซิงก์ระบบนักเรียนไม่สำเร็จ'):'รายการนี้ส่งงานแล้ว ไม่บันทึกซ้ำ');beep(result);setScan('');setHistoryId('');return result}catch{setMessage('บันทึกไม่สำเร็จ: ข้อมูลอาจเปลี่ยนแล้ว หรือสิทธิ์ไม่เพียงพอ');beep(false);return false}finally{lock.current=false;setBusy(false);if(!expected)input.current?.focus()}}
+ async function retryZipProjection(){
+  if(lock.current||busy||!selected||!selectedWork||!coursesReady||!recordsReady||rosterState!=='ready')return;
+  const {db,auth}=firebaseServices();
+  if(!zipWriteEnvironment(process.env.NEXT_PUBLIC_GRADEFLOW_FIREBASE_MODE,db.app.options.projectId,process.env.NEXT_PUBLIC_ZIPGRADE_STAGING_WRITE)||auth.currentUser?.uid!==uid)return;
+  lock.current=true;setBusy(true);setCamera(false);
+  try{
+   const synced=await syncStudentWork(uid,course,task);
+   setMessage(synced?'ซิงก์คะแนนงานนี้แล้ว':'ซิงก์คะแนนไม่สำเร็จ · ลองซิงก์อีกครั้งโดยใช้คะแนนที่บันทึกไว้');
+  }finally{lock.current=false;setBusy(false)}
+ }
  async function saveZip(target:ZipExamTarget,entries:ZipWriteEntry[]):Promise<ZipWriteReceipt[]>{
   if(lock.current||busy||quickEdit!==null||!selected||!selectedWork||!coursesReady||!recordsReady||rosterState!=='ready'||roster.length>=500||records.length>=500||target.courseId!==course||target.workId!==task||target.title!==selectedWork.data.title||target.max!==selectedWork.data.maxScore)throw Error('ข้อมูลยังไม่พร้อม กรุณาตรวจใหม่');
   validateZipWriteEntries(target,entries);
   const {db,auth}=firebaseServices(),mode=process.env.NEXT_PUBLIC_GRADEFLOW_FIREBASE_MODE,enabled=process.env.NEXT_PUBLIC_ZIPGRADE_STAGING_WRITE;
   if(!zipWriteEnvironment(mode,db.app.options.projectId,enabled)||auth.currentUser?.uid!==uid)throw Error('ยังไม่เปิดการทดสอบบันทึก');
-  lock.current=true;setBusy(true);setCamera(false);const receipts:ZipWriteReceipt[]=[];let stopped=false;
-  try{for(const e of entries){
-   if(stopped){receipts.push({id:e.id,state:'not-attempted'});continue}
-   try{if(auth.currentUser?.uid!==uid)throw Error('session changed');
-    await writeStagingZipScore(db,uid,target,e,mode,enabled);
-    const synced=await syncStudentWork(uid,course,task,e.id);
-    receipts.push({id:e.id,state:'saved',projection:synced?'synced':'pending'});if(!synced)stopped=true;
-   }catch{receipts.push({id:e.id,state:'blocked-or-unknown'});stopped=true}
-  }setMessage('ZipGrade ทดสอบบันทึก '+receipts.filter(r=>r.state==='saved').length+'/'+entries.length+' คน · ตรวจผลก่อนทำซ้ำ');return receipts;
+  lock.current=true;setBusy(true);setCamera(false);
+  try{
+   try{
+    await writeStagingZipScores(db,uid,target,entries,mode,enabled);
+   }catch{
+    setMessage('ยืนยันผลการบันทึกทั้งชุดไม่ได้ · โหลดคะแนนล่าสุดและตรวจใหม่ก่อนลองอีกครั้ง');
+    return entries.map(({id})=>({id,state:'blocked-or-unknown'}));
+   }
+   const receipts=await Promise.all(entries.map(async ({id}):Promise<ZipWriteReceipt>=>{
+    const synced=await syncStudentWork(uid,course,task,id);
+    return {id,state:'saved',projection:synced?'synced':'pending'};
+   }));
+   setMessage(receipts.some(row=>row.projection==='pending')
+    ? 'บันทึกคะแนนครบชุด · ใช้ปุ่มซิงก์คะแนนในงานนี้เพื่อซิงก์ซ้ำ'
+    : 'บันทึกคะแนนครบชุด '+entries.length+' คน');
+   return receipts;
   }finally{lock.current=false;setBusy(false)}
  }
  async function record(code:string){if(lock.current||busy||!selected||!selectedWork||!recordsReady||quickEdit!==null||rosterState!=='ready'){setMessage('ยังไม่พร้อมบันทึก กรุณารอข้อมูลแล้วกดบันทึก');return}const id=code.trim();if(!roster.some(x=>x.id===id&&x.data.active===true)){setMessage('ไม่พบรหัสนักเรียนในรายวิชานี้');beep(false);return}const value=mode==='submit'?null:Number(score);if(value!==null&&(!score.trim()||!Number.isFinite(value)||value<0||value>selectedWork.data.maxScore)){setMessage('คะแนนต้องอยู่ในช่วง 0 ถึงคะแนนเต็ม');return}await change(id,value,true)}

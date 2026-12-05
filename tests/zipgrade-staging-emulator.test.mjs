@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {initializeTestEnvironment} from '@firebase/rules-unit-testing';
 import {doc,setDoc,getDoc,getDocs,collection,Timestamp} from 'firebase/firestore';
-import {writeStagingZipScore} from '../lib/zipgrade-staging-write.ts';
+import {writeStagingZipScores} from '../lib/zipgrade-staging-write.ts';
 import {parseExamCsv} from '../lib/exam-import-preview.ts';
 import {ZIPGRADE_HEADERS,previewZipGrade,buildScopedZipReview} from '../lib/zipgrade-import.ts';
 
@@ -33,14 +33,17 @@ test('ZipGrade CSV to actual emulator transaction: zero, audited edit, stale and
   assert.equal(preview.results.find(r=>r.id===absent).state,'missing');
   const review=buildScopedZipReview(preview,[a,b],target,true);
   const entries=review.entries.map(r=>({id:r.id,score:r.proposed,previous:r.id===b?prior:null}));
-  const write=(e,t=target,client=db,actor='zip_teacher',mode='emulator',flag='true')=>writeStagingZipScore(client,actor,t,e,mode,flag);
-  await assert.rejects(write(entries[0],target,db,'zip_teacher','production'));
-  await assert.rejects(write(entries[0],target,db,'zip_teacher','emulator','false'));
-  await assert.rejects(write(entries[0],{...target,room:'2/4'}));
-  await assert.rejects(write(entries[0],target,other,'zip_other'));
-  await assert.rejects(write({...entries[0],id:inactive}));
+  const write=(rows,t=target,client=db,actor='zip_teacher',mode='emulator',flag='true')=>writeStagingZipScores(client,actor,t,rows,mode,flag);
+  await assert.rejects(write([entries[0]],target,db,'zip_teacher','production'));
+  await assert.rejects(write([entries[0]],target,db,'zip_teacher','emulator','false'));
+  await assert.rejects(write([entries[0]],{...target,room:'2/4'}));
+  await assert.rejects(write([entries[0]],target,other,'zip_other'));
+  await assert.rejects(write([entries[0],{...entries[0],id:inactive}]));
+  await assert.rejects(write([entries[0],{...entries[1],previous:{...prior,score:11}}]));
+  assert.equal((await getDoc(doc(db,work+'/submissions/'+b))).data().score,12);
+  assert.equal((await getDocs(collection(db,work+'/submissions/'+b+'/history'))).size,0);
   assert.equal((await getDoc(doc(db,work+'/submissions/'+a))).exists(),false);
-  await write(entries[0]);await write(entries[1]);
+  await write(entries);
   assert.equal((await getDoc(doc(db,work+'/submissions/'+a))).data().score,0);
   const saved=(await getDoc(doc(db,work+'/submissions/'+b))).data();
   assert.equal(saved.score,18);assert.ok(saved.auditId);
@@ -48,8 +51,25 @@ test('ZipGrade CSV to actual emulator transaction: zero, audited edit, stale and
   assert.equal(history.size,1);assert.equal(history.docs[0].id,saved.auditId);
   assert.equal(history.docs[0].data().beforeScore,12);assert.equal(history.docs[0].data().afterScore,18);
   assert.equal((await getDoc(doc(db,work+'/submissions/'+absent))).exists(),false);
-  await assert.rejects(write(entries[1]));await assert.rejects(write(entries[0]));
+  await assert.rejects(write([entries[1]]));await assert.rejects(write([entries[0]]));
   assert.equal((await getDocs(collection(db,work+'/submissions/'+b+'/history'))).size,1);
   assert.equal((await getDoc(doc(db,work+'/submissions/'+b))).data().score,18);
+  const final={...target,workId:'final',title:'สอบปลายภาค',period:'final'};
+  const finalWork=path+'/work/final';
+  await env.withSecurityRulesDisabled(async ctx=>{
+   const fixtures=ctx.firestore();
+   await setDoc(doc(fixtures,finalWork),{title:final.title,maxScore:20,active:true});
+   for(const id of [a,b,absent]){
+    await setDoc(doc(fixtures,finalWork+'/submissions/'+id),{studentId:id,score:12,submitted:true,updatedBy:'zip_teacher',updatedAt:Timestamp.fromMillis(prior.updatedAt)});
+   }
+  });
+  const finalEntries=[a,b,absent].map(id=>({id,score:15,previous:prior}));
+  await write(finalEntries,final);
+  await assert.rejects(write(finalEntries,final));
+  for(const {id} of finalEntries){
+   assert.equal((await getDoc(doc(db,finalWork+'/submissions/'+id))).data().score,15);
+   assert.equal((await getDocs(collection(db,finalWork+'/submissions/'+id+'/history'))).size,1);
+  }
+
  }finally{await env.cleanup()}
 });
