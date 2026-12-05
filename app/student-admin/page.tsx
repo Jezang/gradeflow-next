@@ -10,7 +10,6 @@ import './student-admin.css';
 import MembershipEditor from './membership-editor';
 import EnrollmentEditor from './enrollment-editor';
 import BulkAccounts from './bulk-accounts';
-import GradeCodePanel from './grade-code-panel';
 import ViewingWindowPanel from './viewing-window-panel';
 
 type Access =
@@ -69,7 +68,6 @@ export default function StudentAdminPage() {
         <h1>จัดการ Student Portal</h1>
         <nav aria-label="พื้นที่ทำงาน">
           <Link href="/workspace">พื้นที่ทำงานครู</Link>
-          <Link href="/student-admin-preview">ตัวอย่างข้อมูลสมมติ</Link>
         </nav>
       </header>
       {!enabled ? (
@@ -198,8 +196,6 @@ function ManagementForms({ user, admin }: { user: User; admin: boolean }) {
     <>
       {admin && process.env.NEXT_PUBLIC_STUDENT_VIEWING_WINDOW_ENABLED==='true' && <ViewingWindowPanel user={user}/>}
       {admin && <StudentLookup user={user} select={setSelectedStudent} />}
-      {admin && process.env.NEXT_PUBLIC_STUDENT_GRADE_CODE_ENABLED === 'true' &&
-        <GradeCodePanel key={'grade-code:'+selectedStudent} user={user} studentId={selectedStudent} />}
       {admin && (
         <section aria-labelledby="student-admin-accounts">
           <h2 id="student-admin-accounts">บัญชีนักเรียน</h2>

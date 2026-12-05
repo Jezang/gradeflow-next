@@ -1,2 +1,2 @@
-import ScoreLookupPage from '../score-lookup';
-export default function StudentLinkPage(){return <ScoreLookupPage audience="link"/>}
+import {redirect} from 'next/navigation';
+export default function StudentLinkPage(){redirect('/student')}
