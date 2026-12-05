@@ -14,6 +14,7 @@ test('review validation preserves zero, rejects duplicate, invalid, unchanged or
  assert.doesNotThrow(()=>validateZipWriteEntries(t,[e]));
  for(const rows of [[],[e,e],[{...e,id:'1'}],[{...e,score:21}],[{...e,previous:{score:0,submitted:true,auditId:'a',updatedAt:1}}],[{...e,previous:{score:null,submitted:false,auditId:null,updatedAt:null}}]])assert.throws(()=>validateZipWriteEntries(t,rows));
  assert.throws(()=>validateZipWriteEntries({...t,period:null},[e]));
+ assert.doesNotThrow(()=>validateZipWriteEntries({...t,title:'คะแนนเก็บ',period:null},[e]));
  assert.throws(()=>validateZipWriteEntries({...t,workId:'../bad'},[e]));
 });
 

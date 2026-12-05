@@ -1,5 +1,5 @@
 import {collection,doc,runTransaction,serverTimestamp,type Firestore} from 'firebase/firestore';
-import {sameExamPrevious,type ExamPrevious} from './exam-entry.ts';
+import {matchesExamPeriod,sameExamPrevious,type ExamPrevious} from './exam-entry.ts';
 import {validateZipExamTarget,type ZipExamTarget} from './zipgrade-import.ts';
 
 export type ZipWriteEntry={id:string;score:number;previous:ExamPrevious};
@@ -17,7 +17,7 @@ export function zipWriteEnvironment(mode:unknown,project:unknown,enabled:unknown
 }
 export function validateZipWriteEntries(target:ZipWriteTarget,entries:readonly ZipWriteEntry[]){
  validateZipExamTarget(target,target.room,target.max,target.title);
- if(!target.period||!entries.length||entries.length>ZIP_IMPORT_LIMIT||new Set(entries.map(e=>e.id)).size!==entries.length)throw Error('Invalid exam selection');
+ if((target.period===null&&(matchesExamPeriod(target.title,'midterm')||matchesExamPeriod(target.title,'final')))||!entries.length||entries.length>ZIP_IMPORT_LIMIT||new Set(entries.map(e=>e.id)).size!==entries.length)throw Error('Invalid exam selection');
  if(![target.courseId,target.workId].every(id=>/^[A-Za-z0-9_-]{1,128}$/.test(id)))throw Error('Invalid document path');
  for(const e of entries){
   const p=e.previous;
