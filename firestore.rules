@@ -211,10 +211,9 @@ service cloud.firestore {
   match /studentPortalOwners/{sid} { allow read, write: if false; }
   match /portalConfig/{id} { allow read, write: if false; }
 
-  // One explicitly published school-contact record. No academic data or disabled contact values.
+  // Serve only approved school channels through the filtered school-contact API.
   match /publicSchoolContact/teacher {
-   allow get: if true;
-   allow list: if false;
+   allow read: if false;
    allow create, update: if admin()
     && request.resource.data.keys().hasOnly(['name','hours','line','email','form','phone'])
     && request.resource.data.keys().hasAll(['name','hours','line','email','form','phone'])

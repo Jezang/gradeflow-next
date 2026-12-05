@@ -1,10 +1,12 @@
 import {readFileSync} from 'node:fs';
+import {headers} from 'next/headers';
 import {cert, getApps, initializeApp} from 'firebase-admin/app';
 import {getAuth} from 'firebase-admin/auth';
 import {getFirestore} from 'firebase-admin/firestore';
 import {readStudentServiceAccount, validateStudentFirebaseTarget} from './firebase-environment';
 import {firebaseMode, firebaseWebConfig} from './firebase-target';
 import {staffGradeLookupEnabled} from './student-staff-results';
+import {createStagingOidcClients} from './student-staging-oidc';
 
 export function studentServerEnabled() {
   return process.env.STUDENT_PORTAL_SERVER_ENABLED === 'true' && (
@@ -25,11 +27,29 @@ export function staffGradeAdminServices() {
   return configuredStudentServices();
 }
 
+let keylessServices: {auth:ReturnType<typeof getAuth>;db:ReturnType<typeof getFirestore>}|undefined;
+
 function configuredStudentServices() {
   const projectId = validateStudentFirebaseTarget(
     firebaseMode, firebaseWebConfig().projectId, process.env.STUDENT_PORTAL_PROJECT_ID,
     process.env.FIREBASE_AUTH_EMULATOR_HOST, process.env.FIRESTORE_EMULATOR_HOST,
   );
+  if (firebaseMode === 'preview' && process.env.STAGING_FIREBASE_AUTH_MODE === 'oidc') {
+    if (!keylessServices) {
+      const {credential,db,serviceAccountId} = createStagingOidcClients(projectId, process.env, async () => {
+        const token = (await headers()).get('x-vercel-oidc-token');
+        if (!token) throw Error('Vercel Runtime OIDC token unavailable');
+        return token;
+      });
+      const app = initializeApp({credential,projectId,serviceAccountId},'gradeflow-staging-oidc');
+      keylessServices = {auth:getAuth(app),db};
+    }
+    if (keylessServices.auth.app.options.projectId !== projectId) throw Error('Student Firebase project mismatch');
+    return keylessServices;
+  }
+  if (firebaseMode === 'preview' && process.env.STAGING_FIREBASE_AUTH_MODE &&
+      process.env.STAGING_FIREBASE_AUTH_MODE !== 'certificate') throw Error('Unknown Staging credential mode');
+
   let account: string | undefined;
   if (firebaseMode === 'production') {
     account = process.env.PRODUCTION_FIREBASE_ADMIN_CREDENTIALS_JSON;
