@@ -23,6 +23,8 @@ jobs:
         run: npx --yes firebase-tools@14.27.0 emulators:exec --only firestore --project demo-gradeflow "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/student-personal-link-emulator.test.mjs"
       - name: Classroom roll number integration
         run: npx --yes firebase-tools@14.27.0 emulators:exec --only firestore --project demo-gradeflow "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/classroom-numbering-emulator.test.mjs"
+      - name: Keyless Staging client adapter on local emulators
+        run: npx --yes firebase-tools@14.27.0 emulators:exec --only auth,firestore --project demo-gradeflow "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/student-staging-oidc-emulator.test.mjs"
       - name: School contact settings integration
         run: npx --yes firebase-tools@14.27.0 emulators:exec --only firestore --project demo-gradeflow "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/sakura-contact-emulator.test.mjs"
       - name: School Google login and published score isolation
