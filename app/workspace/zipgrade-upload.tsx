@@ -1,6 +1,6 @@
 'use client';
 import {useRef,useState} from 'react';
-import {parseScoreCsv,parseScoreCells,previewScoreFile,type ScoreFile} from '../../lib/score-file-import';
+import {parseScoreCsv,parseScoreXlsx,previewScoreFile,type ScoreFile} from '../../lib/score-file-import';
 import {matchesExamPeriod,type ExamPrevious} from '../../lib/exam-entry';
 import type {ZipExamTarget,ZipRoster} from '../../lib/zipgrade-import';
 import {ZIP_IMPORT_LIMIT,type ZipWriteEntry,type ZipWriteReceipt} from '../../lib/zipgrade-staging-write';
@@ -18,10 +18,7 @@ export default function ScoreFileUpload({target,ready,numberingReady,roster,busy
    let parsed:ScoreFile;
    if(input.name.toLowerCase().endsWith('.csv'))parsed=parseScoreCsv(await input.text());
    else if(input.name.toLowerCase().endsWith('.xlsx')){
-    const {Workbook}=await import('exceljs');const workbook=new Workbook();await workbook.xlsx.load(await input.arrayBuffer());
-    const sheet=workbook.worksheets[0];
-    if(workbook.worksheets.length!==1||!sheet||sheet.rowCount>1501||sheet.columnCount>100)throw Error('ใช้แผ่นงานเดียว ไม่เกิน 1,500 แถวและ 100 คอลัมน์');
-    parsed=parseScoreCells(Array.from({length:sheet.rowCount},(_,i)=>Array.from({length:sheet.columnCount},(_,j)=>sheet.getRow(i+1).getCell(j+1).value)));
+    parsed=await parseScoreXlsx(await input.arrayBuffer());
    }else throw Error('รองรับ CSV และ XLSX เท่านั้น');
    if(version===request.current)setFile(parsed);
   }catch(e){if(version===request.current)setError(e instanceof Error?e.message:'อ่านไฟล์ไม่ได้')}

@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import {initializeTestEnvironment} from '@firebase/rules-unit-testing';
 import {doc,setDoc,getDoc,getDocs,collection,Timestamp} from 'firebase/firestore';
 import {importZipGrade,writeStagingZipScores} from '../lib/zipgrade-staging-write.ts';
+import {parseScoreXlsx,previewScoreFile} from '../lib/score-file-import.ts';
 import {parseExamCsv} from '../lib/exam-import-preview.ts';
 import {ZIPGRADE_HEADERS,previewZipGrade,buildScopedZipReview} from '../lib/zipgrade-import.ts';
 
@@ -70,6 +71,36 @@ test('ZipGrade CSV to actual emulator transaction: zero, audited edit, stale and
    assert.equal((await getDoc(doc(db,finalWork+'/submissions/'+id))).data().score,15);
    assert.equal((await getDocs(collection(db,finalWork+'/submissions/'+id+'/history'))).size,1);
   }
+
+  // Generic XLSX score import for ordinary coursework, through actual Rules.
+  const ordinary={...target,workId:'coursework',title:'คะแนนเก็บ',period:null};
+  const ordinaryWork=path+'/work/'+ordinary.workId;
+  await env.withSecurityRulesDisabled(async ctx=>{
+   const fixtures=ctx.firestore();
+   await setDoc(doc(fixtures,ordinaryWork),{title:ordinary.title,maxScore:20,active:true});
+   await setDoc(doc(fixtures,ordinaryWork+'/submissions/'+b),{studentId:b,score:12,submitted:true,updatedBy:'zip_teacher',updatedAt:Timestamp.fromMillis(prior.updatedAt)});
+  });
+  const {Workbook}=await import('exceljs');
+  const wb=new Workbook(),sheet=wb.addWorksheet('Scores');
+  sheet.addRows([['No','Score'],[1,0],[2,18.5],[3,null],[999,12]]);
+  const bytes=new Uint8Array(await wb.xlsx.writeBuffer());
+  const generic=await parseScoreXlsx(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength));
+  const genericPreview=previewScoreFile({file:generic,idCol:0,scoreCol:1,mode:'roll',roster:roster.map((r,i)=>({...r,no:i+1})),max:20,numberingReady:true,confirmed:true});
+  assert.deepEqual(genericPreview.results.map(r=>r.state),['proposed','conflict','missing']);
+  assert.equal(genericPreview.unmatched,1);
+  const genericRows=genericPreview.results.filter(r=>['proposed','conflict'].includes(r.state)).map(r=>({id:r.id,score:r.proposed,previous:r.id===b?prior:null}));
+  await assert.rejects(write(genericRows,ordinary,other,'zip_other'));
+  await assert.rejects(write(genericRows,ordinary,db,'zip_teacher','production'));
+  const genericReceipts=await importZipGrade(ordinary,genericRows,batch=>write(batch,ordinary),async()=>true);
+  assert.ok(genericReceipts.every(r=>r.state==='saved'));
+  assert.equal((await getDoc(doc(db,ordinaryWork+'/submissions/'+a))).data().score,0);
+  assert.equal((await getDoc(doc(db,ordinaryWork+'/submissions/'+b))).data().score,18.5);
+  assert.equal((await getDoc(doc(db,ordinaryWork+'/submissions/'+absent))).exists(),false);
+  const ordinaryAudit=await getDocs(collection(db,ordinaryWork+'/submissions/'+b+'/history'));
+  assert.equal(ordinaryAudit.size,1);
+  assert.equal(ordinaryAudit.docs[0].data().beforeScore,12);
+  assert.equal(ordinaryAudit.docs[0].data().afterScore,18.5);
+  await assert.rejects(write(genericRows,ordinary));
 
   const bulkIds=['00011','00012','00013','00014','00015','00016','00017'];
   await env.withSecurityRulesDisabled(async ctx=>{
