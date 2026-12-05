@@ -1,0 +1,13 @@
+'use client';
+import {useState} from 'react';
+import ScoreFileUpload from '../workspace/zipgrade-upload';
+import type {ZipWriteEntry,ZipWriteReceipt} from '../../lib/zipgrade-staging-write';
+const target={courseId:'synthetic-course',workId:'synthetic-work',title:'คะแนนเก็บ',room:'2/2',term:'synthetic-term',subject:'English',max:20};
+const roster=[{id:'00001',no:1,name:'Synthetic A',score:null,submitted:false,previous:null},{id:'00002',no:2,name:'Synthetic B',score:12,submitted:true,previous:{score:12,submitted:true,auditId:null,updatedAt:1700000000000}},{id:'00003',no:3,name:'Synthetic C',score:null,submitted:false,previous:null}];
+export default function Fixture(){
+ const [applied,setApplied]=useState<ZipWriteEntry[]>([]);
+ const [write,setWrite]=useState(true);
+ return <main style={{maxWidth:960,margin:'0 auto',padding:12}}><h1>Local synthetic score import QA</h1><button id="toggle-write" onClick={()=>setWrite(v=>!v)}>Toggle synthetic writer</button>
+ <ScoreFileUpload target={target} roster={roster} ready={true} numberingReady={true} busy={false} writeEnabled={write} onApply={async(_t,rows,onProgress)=>{setApplied(rows);const result:ZipWriteReceipt[]=rows.map(r=>({id:r.id,state:'saved',projection:'synced'}));onProgress(result);return result}}/>
+ <output id="applied">{JSON.stringify(applied.map(r=>[r.id,r.score]))}</output></main>
+}
