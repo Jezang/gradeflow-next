@@ -25,7 +25,7 @@ test('duplicate, over-maximum, missing, and excessive precision cannot be import
 });
 
 test('real XLSX workbook bytes preserve text IDs, zeros and reject formula and multiple-sheet files',async()=>{
- const {Workbook}=await import('exceljs');
+ const {default:{Workbook}}=await import('exceljs');
  const wb=new Workbook(),sheet=wb.addWorksheet('Scores');
  sheet.addRows([['ID','Score'],['00001',0],['00002',18.5]]);
  const bytes=async()=>{const b=new Uint8Array(await wb.xlsx.writeBuffer());return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength)};

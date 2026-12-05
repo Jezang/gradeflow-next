@@ -19,7 +19,7 @@ export function parseScoreCells(cells:unknown[][]):ScoreFile{
 }
 export async function parseScoreXlsx(bytes:ArrayBuffer):Promise<ScoreFile>{
  if(bytes.byteLength>2*1024*1024)throw Error('ไฟล์ต้องไม่เกิน 2 MB');
- const {Workbook}=await import('exceljs');const workbook=new Workbook();await workbook.xlsx.load(bytes);
+ const {default:{Workbook}}=await import('exceljs');const workbook=new Workbook();await workbook.xlsx.load(bytes);
  const sheet=workbook.worksheets[0];
  if(workbook.worksheets.length!==1||!sheet||sheet.rowCount>1501||sheet.columnCount>100)throw Error('ใช้แผ่นงานเดียว ไม่เกิน 1,500 แถวและ 100 คอลัมน์');
  return parseScoreCells(Array.from({length:sheet.rowCount},(_,i)=>Array.from({length:sheet.columnCount},(_,j)=>sheet.getRow(i+1).getCell(j+1).value)));

@@ -80,7 +80,7 @@ test('ZipGrade CSV to actual emulator transaction: zero, audited edit, stale and
    await setDoc(doc(fixtures,ordinaryWork),{title:ordinary.title,maxScore:20,active:true});
    await setDoc(doc(fixtures,ordinaryWork+'/submissions/'+b),{studentId:b,score:12,submitted:true,updatedBy:'zip_teacher',updatedAt:Timestamp.fromMillis(prior.updatedAt)});
   });
-  const {Workbook}=await import('exceljs');
+  const {default:{Workbook}}=await import('exceljs');
   const wb=new Workbook(),sheet=wb.addWorksheet('Scores');
   sheet.addRows([['No','Score'],[1,0],[2,18.5],[3,null],[999,12]]);
   const bytes=new Uint8Array(await wb.xlsx.writeBuffer());
