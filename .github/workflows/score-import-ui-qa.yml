@@ -1,0 +1,19 @@
+name: Score import mobile UI QA
+on:
+  pull_request:
+    branches: [feat/sakura-core-score-import]
+permissions:
+  contents: read
+jobs:
+  synthetic-component:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - run: test "$(npm --version)" = 10.9.9 && npm ci --no-audit --no-fund
+      - run: node scripts/score-import-ui-check.mjs
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
