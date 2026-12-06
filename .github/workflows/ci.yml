@@ -12,7 +12,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,6 +21,38 @@ jobs:
       - run: test "$(npm --version)" = 10.9.9 && npm ci --no-audit --no-fund
       - run: npm run typecheck
       - run: npm run build
+      - name: Build and smoke the complete Cloud Run image
+        env:
+          QA_PROJECT: gradeflow-next-fixture-qa
+        run: |
+          set -euo pipefail
+          df -h .
+          docker system df
+          docker build --pull --progress=plain \
+            --build-arg GRADEFLOW_CLOUD_RUN_QA_PROJECT_ID="$QA_PROJECT" \
+            --build-arg NEXT_PUBLIC_STAGING_FIREBASE_PROJECT_ID="$QA_PROJECT" \
+            --build-arg NEXT_PUBLIC_STAGING_FIREBASE_API_KEY=fixture-not-a-real-key \
+            --build-arg NEXT_PUBLIC_STAGING_FIREBASE_AUTH_DOMAIN="$QA_PROJECT.firebaseapp.com" \
+            --build-arg NEXT_PUBLIC_STAGING_FIREBASE_APP_ID=1:000000000000:web:0000000000000000000000 \
+            --tag gradeflow-next-cloud-run-fixture:ci .
+          docker run --detach --name gradeflow-cloud-run-docker-smoke \
+            --publish 127.0.0.1:18080:8080 gradeflow-next-cloud-run-fixture:ci
+          trap 'docker rm --force gradeflow-cloud-run-docker-smoke >/dev/null 2>&1 || true' EXIT
+          ready=false
+          for attempt in $(seq 1 30); do
+            if curl --silent --fail --output /dev/null http://127.0.0.1:18080/; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ready" != true ]; then
+            docker logs gradeflow-cloud-run-docker-smoke
+            exit 1
+          fi
+          curl --silent --show-error --fail --output /dev/null http://127.0.0.1:18080/
+          docker system df
+          df -h .
       - name: Application regression tests
         run: |
           npm run test:ranking
