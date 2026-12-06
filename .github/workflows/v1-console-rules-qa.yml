@@ -24,6 +24,8 @@ jobs:
           java-version: '21'
       - run: npm install --no-audit --no-fund
       - name: Test supplied rules in ephemeral checkout only
+        env:
+          GRADEFLOW_TEST_CONSOLE_RULES_SNAPSHOT: "1"
         run: |
           set -eu
           sha256sum tests/fixtures/v1-console-rules.txt
