@@ -53,6 +53,8 @@ jobs:
           curl --silent --show-error --fail --output /dev/null http://127.0.0.1:18080/
           docker system df
           df -h .
+      - name: Vercel OIDC unit and regression checks
+        run: node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/student-production-vercel-oidc.test.mjs
       - name: Application regression tests
         run: |
           npm run test:ranking
@@ -78,4 +80,4 @@ jobs:
           java-version: '21.0.13+2'
       - run: test "$(npm --version)" = 10.9.9 && npm ci --no-audit --no-fund
       - name: Test rules with local emulator only
-        run: npx --yes firebase-tools@14.27.0 emulators:exec --only firestore --project demo-gradeflow "npm run test:rules && npm run test:recovery"
+        run: npx --yes firebase-tools@14.27.0 emulators:exec --only firestore,auth --project demo-gradeflow "npm run test:rules && npm run test:recovery && node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/student-production-vercel-oidc-emulator.test.mjs"

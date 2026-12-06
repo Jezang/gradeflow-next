@@ -38,7 +38,7 @@ test('Keyless configuration cannot target Production or accept a certificate fal
  assert.equal(calls,0);
 });
 
-test('Auth and Firestore Emulator operations work with the keyless client adapter',async()=>{
+test('Auth token supplier and local Firestore Emulator operations use their respective test credentials',async()=>{
  const projectId='demo-gradeflow';
  const fixtureToken='emulator-only-access-token';
  const authClient=new OAuth2Client();
@@ -56,11 +56,17 @@ test('Auth and Firestore Emulator operations work with the keyless client adapte
   await auth.createUser({uid,email:'keyless-fixture-'+process.pid+'@example.com',emailVerified:true});
   assert.equal((await auth.getUser(uid)).emailVerified,true);
 
+  // The Firestore Emulator accepts valid Firebase/OAuth JWTs or its local
+  // emulator-only owner token. The opaque fixture token above tests the
+  // keyless token supplier, but is not a JWT and must not be sent to Firestore.
+  authClient.setCredentials({access_token:'owner',expiry_date:Date.now()+600_000});
   const ref=db.doc('keylessEmulatorFixtures/'+uid);
   await ref.set({synthetic:true,score:16});
   const result=await db.runTransaction(async tx=>(await tx.get(ref)).data(),{readOnly:true});
   assert.deepEqual(result,{synthetic:true,score:16});
   await ref.delete();
+
+  authClient.setCredentials({access_token:fixtureToken,expiry_date:Date.now()+600_000});
   await auth.deleteUser(uid);
 
   authClient.setCredentials({access_token:fixtureToken,expiry_date:undefined});

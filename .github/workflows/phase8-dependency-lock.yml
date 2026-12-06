@@ -1,0 +1,29 @@
+name: Phase 8 dependency lock refresh
+on:
+  push:
+    branches:
+      - security/phase8-dependency-audit-remediation
+permissions:
+  contents: write
+jobs:
+  lock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Resolve the lockfile without running package scripts
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund --fetch-retries=5 --fetch-timeout=120000 --fetch-retry-mintimeout=20000 --fetch-retry-maxtimeout=120000
+      - name: Commit the reviewed lockfile resolution on this isolated branch
+        run: |
+          if git diff --quiet -- package-lock.json; then
+            echo "package-lock.json is already synchronized"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package-lock.json
+          git commit -m "Resolve Phase 8 dependency lockfile"
+          git push origin "HEAD:${GITHUB_REF_NAME}"

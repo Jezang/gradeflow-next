@@ -1,0 +1,58 @@
+name: Phase 8 dependency audit
+on:
+  push:
+    branches:
+      - security/phase8-dependency-audit-remediation
+  pull_request:
+    branches:
+      - infra/phase8-cloud-run-fallback
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - run: test "$(npm --version)" = 10.9.9 && npm ci --no-audit --no-fund
+      - name: Report every advisory and classify production dependency reachability
+        id: audit
+        shell: bash
+        run: |
+          set +e
+          npm audit --json > "$RUNNER_TEMP/npm-audit-all.json"
+          full_status=$?
+          npm audit --omit=dev --json > "$RUNNER_TEMP/npm-audit-runtime.json"
+          runtime_status=$?
+          set -e
+          FULL_AUDIT_STATUS="$full_status" RUNTIME_AUDIT_STATUS="$runtime_status" node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
+          for (const [label, file, status] of [
+            ['ALL', process.env.RUNNER_TEMP + '/npm-audit-all.json', process.env.FULL_AUDIT_STATUS],
+            ['RUNTIME', process.env.RUNNER_TEMP + '/npm-audit-runtime.json', process.env.RUNTIME_AUDIT_STATUS],
+          ]) {
+            let audit;
+            try { audit = JSON.parse(fs.readFileSync(file, 'utf8')); }
+            catch { console.log(label + ': registry did not return a parseable npm audit report'); continue; }
+            const vulns = audit.vulnerabilities || {};
+            console.log(label + ' counts: ' + JSON.stringify(audit.metadata?.vulnerabilities || {}));
+            console.log(label + ' command exit: ' + status);
+            for (const [name, v] of Object.entries(vulns).sort(([a], [b]) => a.localeCompare(b))) {
+              const devFlags = (v.nodes || []).map(node => lock.packages?.[node]?.dev === true);
+              const scope = devFlags.length && devFlags.every(Boolean) ? 'development-only' : 'production dependency tree';
+              const installed = (v.nodes || []).map(node => node + '@' + (lock.packages?.[node]?.version || '?')).join(',');
+              const advisories = (v.via || []).map(item => {
+                if (typeof item === 'string') return 'transitive via ' + item;
+                return [item.title || item.name, item.range, item.url].filter(Boolean).join(' | ');
+              }).join('; ');
+              console.log([v.severity, name, 'installed=' + installed, 'vulnerable_ranges=' + (v.range || 'see advisory'),
+                'scope=' + scope, 'fix=' + JSON.stringify(v.fixAvailable ?? null),
+                'advisories=' + advisories].join(' || '));
+            }
+            if (audit.error) console.log(label + ' error: ' + JSON.stringify(audit.error));
+          }
+          NODE
