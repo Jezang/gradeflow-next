@@ -53,6 +53,8 @@ jobs:
           curl --silent --show-error --fail --output /dev/null http://127.0.0.1:18080/
           docker system df
           df -h .
+      - name: Vercel OIDC unit and regression checks
+        run: node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/student-production-vercel-oidc.test.mjs
       - name: Application regression tests
         run: |
           npm run test:ranking
