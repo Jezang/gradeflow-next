@@ -1,5 +1,3 @@
-import {Firestore} from '@google-cloud/firestore';
-import type {Credential} from 'firebase-admin/app';
 import {ExternalAccountClient,GoogleAuth} from 'google-auth-library';
 import {createStudentCloudClients} from './student-staging-oidc.ts';
 
@@ -100,15 +98,5 @@ export function createProductionVercelOidcClients(
   });
   if(!account)throw Error('Production Vercel federation client unavailable');
   const auth=new GoogleAuth({authClient:account,projectId,scopes:[cloudScope]});
-  const credential:Credential={
-    async getAccessToken(){
-      const client=await auth.getClient();
-      const {token}=await client.getAccessToken();
-      const expiry=client.credentials.expiry_date;
-      const expiresIn=typeof expiry==='number'?Math.floor((expiry-Date.now())/1000):0;
-      if(!token||!Number.isFinite(expiresIn)||expiresIn<=0)throw Error('Production federated access token unavailable');
-      return {access_token:token,expires_in:expiresIn};
-    },
-  };
-  return {credential,db:new Firestore({projectId,auth,preferRest:true}),serviceAccountId:config.serviceAccountId};
+  return {...createStudentCloudClients(projectId,auth),serviceAccountId:config.serviceAccountId};
 }
