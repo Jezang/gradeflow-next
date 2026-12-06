@@ -33,6 +33,10 @@ export function staffGradeAdminServices() {
 let keylessServices: {auth:ReturnType<typeof getAuth>;db:ReturnType<typeof getFirestore>}|undefined;
 
 function configuredStudentServices() {
+  if (process.env.PRODUCTION_FIREBASE_AUTH_MODE === 'oidc' &&
+      (firebaseMode !== 'production' || process.env.VERCEL !== '1' || process.env.VERCEL_ENV !== 'production')) {
+    throw Error('Production OIDC mode is only valid in Vercel Production');
+  }
   const projectId = validateStudentFirebaseTarget(
     firebaseMode, firebaseWebConfig().projectId, process.env.STUDENT_PORTAL_PROJECT_ID,
     process.env.FIREBASE_AUTH_EMULATOR_HOST, process.env.FIRESTORE_EMULATOR_HOST,
