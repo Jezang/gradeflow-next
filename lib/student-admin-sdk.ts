@@ -6,11 +6,13 @@ import {getFirestore} from 'firebase-admin/firestore';
 import {readStudentServiceAccount, validateStudentFirebaseTarget} from './firebase-environment';
 import {firebaseMode, firebaseWebConfig} from './firebase-target';
 import {staffGradeLookupEnabled} from './student-staff-results';
+import {cloudRunQaRuntime} from './hosting-environment.mjs';
+import {createCloudRunStudentClients} from './student-cloud-run-adc';
 import {createStagingOidcClients} from './student-staging-oidc';
 
 export function studentServerEnabled() {
   return process.env.STUDENT_PORTAL_SERVER_ENABLED === 'true' && (
-    (firebaseMode === 'preview' && process.env.VERCEL === '1' && process.env.VERCEL_ENV === 'preview') ||
+    (firebaseMode === 'preview' && ((process.env.VERCEL === '1' && process.env.VERCEL_ENV === 'preview') || cloudRunQaRuntime(process.env))) ||
     (firebaseMode === 'production' && process.env.VERCEL === '1' && process.env.VERCEL_ENV === 'production' &&
       process.env.STUDENT_PORTAL_PRODUCTION_ENABLED === 'true') ||
     (firebaseMode === 'emulator' && process.env.NODE_ENV === 'development' && process.env.VERCEL !== '1')
@@ -34,6 +36,15 @@ function configuredStudentServices() {
     firebaseMode, firebaseWebConfig().projectId, process.env.STUDENT_PORTAL_PROJECT_ID,
     process.env.FIREBASE_AUTH_EMULATOR_HOST, process.env.FIRESTORE_EMULATOR_HOST,
   );
+  if (firebaseMode === 'preview' && process.env.GRADEFLOW_HOST === 'cloud-run' && process.env.VERCEL !== '1') {
+    if (!keylessServices) {
+      const {credential, db, serviceAccountId} = createCloudRunStudentClients(process.env, projectId);
+      const app = initializeApp({credential, projectId, serviceAccountId}, 'gradeflow-cloud-run-qa');
+      keylessServices = {auth: getAuth(app), db};
+    }
+    if (keylessServices.auth.app.options.projectId !== projectId) throw Error('Student Firebase project mismatch');
+    return keylessServices;
+  }
   if (firebaseMode === 'preview' && process.env.STAGING_FIREBASE_AUTH_MODE === 'oidc') {
     if (!keylessServices) {
       const {credential,db,serviceAccountId} = createStagingOidcClients(projectId, process.env, async () => {

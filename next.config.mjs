@@ -1,17 +1,17 @@
-const vercelEnvironment = process.env.VERCEL === '1' ? process.env.VERCEL_ENV : undefined;
-const mode = vercelEnvironment === 'preview' ? 'preview'
-  : vercelEnvironment === 'production' ? 'production'
-  : process.env.VERCEL !== '1' && process.env.NODE_ENV === 'development' &&
-      process.env.NEXT_PUBLIC_STUDENT_PORTAL_DEMO_EMULATORS === 'true' ? 'emulator'
-  : 'disabled';
+import {cloudRunQaProject, firebaseHostingMode} from './lib/hosting-environment.mjs';
+
+const mode = firebaseHostingMode(process.env);
+const cloudRunBuild = process.env.GRADEFLOW_HOST === 'cloud-run' && process.env.VERCEL !== '1';
 
 const studentPortalAllowed = mode === 'preview' || mode === 'emulator' ||
   (mode === 'production' && process.env.STUDENT_PORTAL_PRODUCTION_ENABLED === 'true');
 
 export default {
+  ...(cloudRunBuild ? {output: 'standalone'} : {}),
   async headers(){return [{source:'/student/link',headers:[{key:'Referrer-Policy',value:'no-referrer'},{key:'Cache-Control',value:'no-store'},{key:'X-Robots-Tag',value:'noindex, nofollow'}]}]},
   env: {
     NEXT_PUBLIC_GRADEFLOW_FIREBASE_MODE: mode,
+    NEXT_PUBLIC_GRADEFLOW_CLOUD_RUN_QA_PROJECT_ID: cloudRunBuild && mode === 'preview' ? cloudRunQaProject(process.env) : '',
     NEXT_PUBLIC_ZIPGRADE_STAGING_WRITE: (mode === 'preview' || mode === 'emulator') && process.env.ZIPGRADE_STAGING_WRITE_ENABLED === 'true' ? 'true' : 'false',
     NEXT_PUBLIC_MULTI_CLASS_METADATA_ENABLED: mode === 'preview' || mode === 'emulator' ||
       (mode === 'production' && process.env.MULTI_CLASS_METADATA_PRODUCTION_ENABLED === 'true')

@@ -1,3 +1,4 @@
+import {staffTrialEnabled} from '../../../../lib/student-staff-results.ts';
 import {publishedStudentSummary, publishedPlace} from '../../../../lib/student-published-results.ts';
 import {studentProgress} from '../../../../lib/student-foundation.ts';
 import {rank, place, rate, type Summary} from '../../../../lib/ranking.ts';
@@ -47,9 +48,7 @@ function demoStandings(number: string) {
   return {room:board(room),overall:board(overall)};
 }
 export async function POST(request: Request) {
-  if (process.env.VERCEL !== '1' || process.env.VERCEL_ENV !== 'preview' ||
-      process.env.STUDENT_PORTAL_SERVER_ENABLED !== 'true' ||
-      process.env.STUDENT_PORTAL_PROJECT_ID !== 'radeflow-next-staging') {
+  if (!staffTrialEnabled(process.env)) {
     return json({error:'Unavailable'}, 503);
   }
   const body = await request.json().catch(() => null);

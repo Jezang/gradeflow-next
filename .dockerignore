@@ -1,0 +1,14 @@
+**
+!app/
+!app/**
+!lib/
+!lib/**
+!public/
+!public/**
+!next.config.mjs
+!package.json
+!package-lock.json
+!tsconfig.json
+**/.env*
+**/*credentials*.json
+**/*service-account*.json
