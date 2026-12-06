@@ -17,7 +17,7 @@ The adapter reuses PR #171's Firebase Admin Credential/Firestore client construc
 
 ## Staging IAM policy proposal (not applied)
 
-This is a proposed delta, not a freshly exported IAM-policy diff. Current Staging bindings and provider conditions must be read again by an authorized operator before any change. No live GCP API was changed by this branch.
+This is a proposed delta, not a freshly exported IAM-policy diff. Read-only evidence recorded in #137 comment 7456971598 says the separate Staging project has a `phase8-acceptance` pool with QA/release GitHub providers, lane-specific impersonation bindings, and a long-lived release-probe key. No Vercel provider was observed in Production; the exact Staging provider mappings/conditions and project number still need a current read-back. This PR does not introduce an IAM grant or alter either existing lane. No live GCP API was changed by this branch.
 
 | Principal / binding | Proposed Staging state |
 | --- | --- |
@@ -35,7 +35,7 @@ Capture the Staging project number, service accounts, direct and inherited IAM b
 
 Before any future approved change, export the current policy and provider condition. If a rollout fails, restore only the saved Staging bindings/provider condition and disable the candidate runtime mode through its environment configuration. Do not touch Production IAM, Production keys, Firestore Rules, or V1 credentials. This PR does not execute rollback actions.
 
-## Evidence boundaries and release gate
+## V1 dependency and audit log status\n\nThe read-only source review in #137 comment 7457161764 confirms the deployed V1 code at SHA `93bfbc8` reads `PRODUCTION_FIREBASE_ADMIN_CREDENTIALS_JSON` into Firebase Admin `cert()` in `lib/student-admin-sdk.ts`; multiple Student/Staff API routes call this service. Gate values remain encrypted and invocation frequency is unknown. The existing Production key must stay intact until caller/dependency mapping, review, and a separately approved migration are complete. Cloud Audit Logs have not yet been retrieved; a field-limited owner handoff was requested. No audit-log result is assumed in this proposal.\n\n## Evidence boundaries and release gate
 
 Automated tests cover pure configuration and claim rejection, including Preview/Development, issuer/audience/subject mismatch, expiry and supplier refresh. They use synthetic JWT-shaped fixtures; they do not verify a Vercel signature or contact STS. CI regression and Firebase Emulator results are pending this Draft PR.
 
