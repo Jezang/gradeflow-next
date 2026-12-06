@@ -19,6 +19,7 @@ jobs:
           node-version: '22.23.5'
       - run: test "$(npm --version)" = 10.9.9 && npm ci --no-audit --no-fund
       - name: Report every advisory and classify production dependency reachability
+        id: audit
         shell: bash
         run: |
           set +e
@@ -27,6 +28,8 @@ jobs:
           npm audit --omit=dev --json > "$RUNNER_TEMP/npm-audit-runtime.json"
           runtime_status=$?
           set -e
+          printf 'full_status=%s\n' "$full_status" >> "$GITHUB_OUTPUT"
+          printf 'runtime_status=%s\n' "$runtime_status" >> "$GITHUB_OUTPUT"
           node --input-type=module <<'NODE'
           import fs from 'node:fs';
           const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
