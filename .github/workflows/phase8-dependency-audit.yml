@@ -28,9 +28,7 @@ jobs:
           npm audit --omit=dev --json > "$RUNNER_TEMP/npm-audit-runtime.json"
           runtime_status=$?
           set -e
-          printf 'full_status=%s\n' "$full_status" >> "$GITHUB_OUTPUT"
-          printf 'runtime_status=%s\n' "$runtime_status" >> "$GITHUB_OUTPUT"
-          node --input-type=module <<'NODE'
+          FULL_AUDIT_STATUS="$full_status" RUNTIME_AUDIT_STATUS="$runtime_status" node --input-type=module <<'NODE'
           import fs from 'node:fs';
           const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
           for (const [label, file, status] of [
@@ -57,6 +55,3 @@ jobs:
             if (audit.error) console.log(label + ' error: ' + JSON.stringify(audit.error));
           }
           NODE
-        env:
-          FULL_AUDIT_STATUS: ${{ steps.audit.outputs.full_status }}
-          RUNTIME_AUDIT_STATUS: ${{ steps.audit.outputs.runtime_status }}
