@@ -149,7 +149,26 @@ test('student projection is default-off, own-only, read-only and revocable',asyn
  }finally{await seed(d=>setDoc(doc(d,'portalConfig','student'),{enabled:false}))}
 });
 
-test('public teacher contact is explicitly scoped, validated and admin-only writable',async()=>{
+const isConsoleRulesSnapshot = process.env.GRADEFLOW_TEST_CONSOLE_RULES_SNAPSHOT === '1';
+
+if (isConsoleRulesSnapshot) {
+ test('console snapshot denies direct public teacher contact access',async()=>{
+  const path=['publicSchoolContact','teacher'];
+  const data={name:'Synthetic contact',email:'contact@example.com'};
+  await env.withSecurityRulesDisabled(context=>setDoc(doc(context.firestore(),...path),data));
+
+  const clients=[env.unauthenticatedContext().firestore(),db('candidate'),db('teacher'),db('admin'),db('owner')];
+  for (const client of clients) {
+   const contact=doc(client,...path);
+   await assertFails(getDoc(contact));
+   await assertFails(getDocs(collection(client,'publicSchoolContact')));
+   await assertFails(setDoc(doc(client,'publicSchoolContact','other'),data));
+   await assertFails(updateDoc(contact,{email:'changed@example.com'}));
+   await assertFails(deleteDoc(contact));
+  }
+ });
+} else {
+ test('public teacher contact is explicitly scoped, validated and admin-only writable',async()=>{
  const path=['publicSchoolContact','teacher'];
  const data={name:'School contact',hours:'08:00–16:00',line:'https://lin.ee/Test123',email:'teacher@example.com',form:'https://forms.gle/Test123',phone:''};
  const admin=db('admin'), teacher=db('teacher'), anon=env.unauthenticatedContext().firestore();
@@ -165,6 +184,7 @@ test('public teacher contact is explicitly scoped, validated and admin-only writ
  await assertSucceeds(setDoc(doc(admin,...path),{...data,line:'',phone:'+66812345678'}));
  await assertSucceeds(deleteDoc(doc(admin,...path)));
 });
+}
 
 test('multi-class work IDs are isolated by course and retain existing scores and permission checks',async()=>{
  const teacher=db('teacher'),admin=db('admin'),ids=['bulk-test-1','bulk-test-2','bulk-test-other','bulk-test-inactive'];
