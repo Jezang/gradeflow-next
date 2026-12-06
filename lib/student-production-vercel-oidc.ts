@@ -68,7 +68,7 @@ export function validateVercelSubjectToken(token:string,config:ProductionVercelO
      typeof exp!=='number'||!Number.isFinite(exp)||exp<=now+30||
      typeof iat!=='number'||!Number.isFinite(iat)||iat>now+60||
      exp<=iat||exp-iat>3600||
-     (typeof nbf==='number'&&(!Number.isFinite(nbf)||nbf>now+30))) {
+     (nbf!==undefined&&(typeof nbf!=='number'||!Number.isFinite(nbf)||nbf>now+30))) {
     throw Error('Vercel OIDC token claims rejected');
   }
   return token;
