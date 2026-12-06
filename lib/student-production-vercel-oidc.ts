@@ -76,7 +76,11 @@ export function validateVercelSubjectToken(token:string,config:ProductionVercelO
   return token;
 }
 
-export function createProductionSubjectTokenSupplier(fetchToken:()=>Promise<string>,config:ProductionVercelOidcConfig,clock:()=>number=Date.now){\n  return async()=>validateVercelSubjectToken(await fetchToken(),config,clock());\n}\n\nexport function createProductionVercelOidcClients(
+export function createProductionSubjectTokenSupplier(fetchToken:()=>Promise<string>,config:ProductionVercelOidcConfig,clock:()=>number=Date.now){
+  return async()=>validateVercelSubjectToken(await fetchToken(),config,clock());
+}
+
+export function createProductionVercelOidcClients(
   projectId:string,
   env:NodeJS.ProcessEnv,
   subjectToken:()=>Promise<string>,
