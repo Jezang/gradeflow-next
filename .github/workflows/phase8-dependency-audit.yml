@@ -44,12 +44,13 @@ jobs:
             for (const [name, v] of Object.entries(vulns).sort(([a], [b]) => a.localeCompare(b))) {
               const devFlags = (v.nodes || []).map(node => lock.packages?.[node]?.dev === true);
               const scope = devFlags.length && devFlags.every(Boolean) ? 'development-only' : 'production dependency tree';
+              const installed = (v.nodes || []).map(node => node + '@' + (lock.packages?.[node]?.version || '?')).join(',');
               const advisories = (v.via || []).map(item => {
                 if (typeof item === 'string') return 'transitive via ' + item;
                 return [item.title || item.name, item.range, item.url].filter(Boolean).join(' | ');
               }).join('; ');
-              console.log([v.severity, name, 'installed=' + (v.range || 'see nodes'), 'scope=' + scope,
-                'fix=' + JSON.stringify(v.fixAvailable ?? null), 'nodes=' + (v.nodes || []).join(','),
+              console.log([v.severity, name, 'installed=' + installed, 'vulnerable_ranges=' + (v.range || 'see advisory'),
+                'scope=' + scope, 'fix=' + JSON.stringify(v.fixAvailable ?? null),
                 'advisories=' + advisories].join(' || '));
             }
             if (audit.error) console.log(label + ' error: ' + JSON.stringify(audit.error));
