@@ -80,4 +80,4 @@ jobs:
           java-version: '21.0.13+2'
       - run: test "$(npm --version)" = 10.9.9 && npm ci --no-audit --no-fund
       - name: Test rules with local emulator only
-        run: npx --yes firebase-tools@14.27.0 emulators:exec --only firestore --project demo-gradeflow "npm run test:rules && npm run test:recovery"
+        run: npx --yes firebase-tools@14.27.0 emulators:exec --only firestore,auth --project demo-gradeflow "npm run test:rules && npm run test:recovery && node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/student-production-vercel-oidc-emulator.test.mjs"
