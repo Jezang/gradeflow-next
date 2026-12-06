@@ -30,7 +30,7 @@
     "pdfjs-dist": "4.10.38",
     "jszip": "^3.10.1",
     "firebase-admin": "14.5.1",
-    "@google-cloud/firestore": "9.4.1",
+    "@google-cloud/firestore": "8.7.1",
     "google-auth-library": "10.9.1"
   },
   "devDependencies": {
