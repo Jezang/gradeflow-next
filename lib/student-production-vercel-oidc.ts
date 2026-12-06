@@ -35,7 +35,7 @@ export function productionVercelOidcConfig(env:NodeJS.ProcessEnv,projectId:strin
      !projectNumber||!/^\d{6,15}$/.test(projectNumber)||
      !serviceAccountId||!/^[a-z][a-z0-9-]{4,28}[a-z0-9]@gradeflow-next\.iam\.gserviceaccount\.com$/.test(serviceAccountId)||
      !issuer||!teamSlug||!vercelAudience||!audienceTeam||teamSlug!==audienceTeam||
-     !subject||!subjectMatch||subjectMatch[1]!==teamSlug||
+     !subject||!subjectMatch||subjectMatch[1]!==teamSlug||subjectMatch[2]!==productionProject||
      env.PRODUCTION_FIREBASE_ADMIN_CREDENTIALS_JSON!==undefined||
      env.STAGING_FIREBASE_ADMIN_CREDENTIALS_JSON!==undefined||
      env.GOOGLE_APPLICATION_CREDENTIALS!==undefined) {
