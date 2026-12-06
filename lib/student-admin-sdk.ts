@@ -9,6 +9,7 @@ import {staffGradeLookupEnabled} from './student-staff-results';
 import {cloudRunQaRuntime} from './hosting-environment.mjs';
 import {createCloudRunStudentClients} from './student-cloud-run-adc';
 import {createStagingOidcClients} from './student-staging-oidc';
+import {createProductionVercelOidcClients} from './student-production-vercel-oidc';
 
 export function studentServerEnabled() {
   return process.env.STUDENT_PORTAL_SERVER_ENABLED === 'true' && (
@@ -32,6 +33,10 @@ export function staffGradeAdminServices() {
 let keylessServices: {auth:ReturnType<typeof getAuth>;db:ReturnType<typeof getFirestore>}|undefined;
 
 function configuredStudentServices() {
+  if (process.env.PRODUCTION_FIREBASE_AUTH_MODE === 'oidc' &&
+      (firebaseMode !== 'production' || process.env.VERCEL !== '1' || process.env.VERCEL_ENV !== 'production')) {
+    throw Error('Production OIDC mode is only valid in Vercel Production');
+  }
   const projectId = validateStudentFirebaseTarget(
     firebaseMode, firebaseWebConfig().projectId, process.env.STUDENT_PORTAL_PROJECT_ID,
     process.env.FIREBASE_AUTH_EMULATOR_HOST, process.env.FIRESTORE_EMULATOR_HOST,
@@ -60,6 +65,22 @@ function configuredStudentServices() {
   }
   if (firebaseMode === 'preview' && process.env.STAGING_FIREBASE_AUTH_MODE &&
       process.env.STAGING_FIREBASE_AUTH_MODE !== 'certificate') throw Error('Unknown Staging credential mode');
+
+  if (firebaseMode === 'production' && process.env.PRODUCTION_FIREBASE_AUTH_MODE === 'oidc') {
+    if (!keylessServices) {
+      const {credential,db,serviceAccountId}=createProductionVercelOidcClients(projectId,process.env,async()=>{
+        const token=(await headers()).get('x-vercel-oidc-token');
+        if (!token) throw Error('Vercel Runtime OIDC token unavailable');
+        return token;
+      });
+      const app=initializeApp({credential,projectId,serviceAccountId},'gradeflow-production-oidc');
+      keylessServices={auth:getAuth(app),db};
+    }
+    if (keylessServices.auth.app.options.projectId!==projectId) throw Error('Student Firebase project mismatch');
+    return keylessServices;
+  }
+  if (firebaseMode === 'production' && process.env.PRODUCTION_FIREBASE_AUTH_MODE &&
+      process.env.PRODUCTION_FIREBASE_AUTH_MODE !== 'certificate') throw Error('Unknown Production credential mode');
 
   let account: string | undefined;
   if (firebaseMode === 'production') {
