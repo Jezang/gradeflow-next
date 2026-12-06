@@ -79,8 +79,14 @@ test('v2 life bundle restores house, pet, garden, avatar and wallet atomically w
   await assert.rejects(restoreLifeSnapshot(c,sid,snap));
   assert.equal((await wallet(c).get()).exists,false);
   assert.equal((await life(c).get()).exists,false);
-  const results=await Promise.all([restoreLifeSnapshot(b,sid,snap),restoreLifeSnapshot(b,sid,JSON.parse(JSON.stringify(snap)))]);
-  assert.equal(results.filter(x=>!x.replayed).length,1);
+  const attempts=await Promise.allSettled([
+   restoreLifeSnapshot(b,sid,snap),
+   restoreLifeSnapshot(b,sid,JSON.parse(JSON.stringify(snap))),
+  ]);
+  const failures=attempts.flatMap((attempt,index)=>attempt.status==='rejected'
+   ?[new Error('Concurrent restore '+(index+1)+' failed',{cause:attempt.reason})]:[]);
+  if(failures.length)throw new AggregateError(failures,'Concurrent life bundle restore failed');
+  assert.equal(attempts.filter(attempt=>!attempt.value.replayed).length,1);
   assert.deepEqual(await exportLifeSnapshot(b,sid),snap);
   assert.deepEqual((await life(b).get()).get('home'),home);
   assert.deepEqual((await life(b).get()).get('garden'),garden);
