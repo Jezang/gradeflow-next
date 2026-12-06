@@ -13,7 +13,8 @@ export const ZIP_WRITE_LIMIT=3;
 export const ZIP_IMPORT_LIMIT=499;
 
 export function zipWriteEnvironment(mode:unknown,project:unknown,enabled:unknown){
- return enabled==='true'&&((mode==='preview'&&project==='radeflow-next-staging')||(mode==='emulator'&&project==='demo-gradeflow'));
+ const cloudRunProject=process.env.NEXT_PUBLIC_GRADEFLOW_CLOUD_RUN_QA_PROJECT_ID;
+ return enabled==='true'&&((mode==='preview'&&(project==='radeflow-next-staging'||(Boolean(cloudRunProject)&&project===cloudRunProject)))||(mode==='emulator'&&project==='demo-gradeflow'));
 }
 export function validateZipWriteEntries(target:ZipWriteTarget,entries:readonly ZipWriteEntry[]){
  validateZipExamTarget(target,target.room,target.max,target.title);

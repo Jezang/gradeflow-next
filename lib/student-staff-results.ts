@@ -1,3 +1,4 @@
+import {cloudRunQaRuntime} from './hosting-environment.mjs';
 import type {Firestore, DocumentReference, Query} from 'firebase-admin/firestore';
 import {adminSourceAdapter} from './student-admin-source-adapter.ts';
 import {readStudentProjectionSource} from './student-projection-source.ts';
@@ -7,9 +8,10 @@ import {publishedStudentSummary} from './student-published-results.ts';
 import {readStaffHall} from './student-staff-hall.ts';
 
 export function staffTrialEnabled(env: NodeJS.ProcessEnv) {
-  return env.VERCEL === '1' && env.VERCEL_ENV === 'preview' &&
-    env.STUDENT_PORTAL_PROJECT_ID === 'radeflow-next-staging' &&
-    env.STUDENT_PORTAL_SERVER_ENABLED === 'true';
+  return env.STUDENT_PORTAL_SERVER_ENABLED === 'true' && (
+    (env.VERCEL === '1' && env.VERCEL_ENV === 'preview' && env.STUDENT_PORTAL_PROJECT_ID === 'radeflow-next-staging') ||
+    cloudRunQaRuntime(env)
+  );
 }
 
 // Separate opt-in: enabling staff lookup never enables the student-account routes.
