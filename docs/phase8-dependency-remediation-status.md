@@ -12,18 +12,20 @@ The affected production packages were:
 - High: `@firebase/firestore`, `@firebase/firestore-compat`, `@grpc/grpc-js`, `firebase`, `postcss`.
 - Moderate: `@google-cloud/firestore`, `@google-cloud/storage`, `archiver`, `archiver-utils`, `exceljs`, `firebase-admin`, `gaxios`, `glob`, `google-gax`, `next`, `retry-request`, `rimraf`, `teeny-request`, `uuid`, `zip-stream`.
 
-The audit workflow records exact installed versions, dependency paths, severity, advisory ranges, and whether each package is present in the production tree or is development-only.
+The audit workflow records exact installed versions, paths, severity, advisory ranges, and whether each package is in the production tree or development-only.
 
-## Candidate audit and compatibility
+## Candidate findings
 
-On candidate `7cadc24fba7fb88a46d00b46b9368fbae0305157`, the full and production-tree audits reported 0 high and 6 moderate findings. The remaining advisory chain is `archiver`, `archiver-utils`, `exceljs`, `glob`, `rimraf`, and `zip-stream`. The available npm fix for this chain proposes a major ExcelJS upgrade, so it requires a compatibility review before adoption.
+The current candidate uses `@google-cloud/firestore@8.7.1` and `firebase-admin@14.5.1`. The audit on commit `8c27e61ea1d84c9bca398694c4a251f35ecc12a0` reports 0 high and 8 moderate findings in both the full tree and production dependency tree. The remaining packages are `archiver`, `archiver-utils`, `exceljs`, `glob`, `google-gax`, `minimatch`, `rimraf`, and `zip-stream`. npm's reported fix for the ExcelJS/archiver chain is a major ExcelJS upgrade; do not apply it without a compatibility review. No high-severity advisory remains in this candidate's audit, but the moderate production findings remain open.
 
-That candidate passed 7 of 8 regular PR workflows. The Firestore security workflow failed the keyless Auth/Firestore emulator test with `invalid jwt` while writing to Firestore. This is a failed compatibility gate and remains unresolved.
+## Emulator JWT failure and resolution
 
-The direct `@google-cloud/firestore` package was then narrowed to `8.7.1` and its lockfile synchronized at `663939e0ff4727572681d51e2fd29f75620d48b8`. GitHub marked checks for that bot-generated lock-refresh commit as `action_required` before starting any jobs. Therefore, the 8.7.1 candidate has no audit or compatibility result yet. Keep the PR Draft until checks run and all remaining advisories and regressions are reviewed.
+The first keyless Auth/Firestore Emulator run failed because the test supplied the opaque placeholder `emulator-only-access-token` to the Firestore Emulator as though it were a JWT. Auth Emulator operations passed; Firestore rejected the malformed token with `invalid jwt`. The test now checks the keyless token supplier separately and uses the Firestore Emulator's local-only `owner` test token for emulator database operations, then restores the fixture token for Auth Emulator cleanup. Production OIDC/runtime code was not changed.
+
+The updated candidate passed all 9 of 9 GitHub Actions workflows on `8c27e61ea1d84c9bca398694c4a251f35ecc12a0`, including dependency audit, Firestore security, prototype build and emulator checks. This verifies repository compatibility on CI for the current lockfile. It does not validate the real Vercel-to-Google token exchange or Hosted QA runtime.
 
 ## Current disposition
 
-- No dependency candidate is approved for merge.
+- PR #172 remains Draft; dependency changes require independent review before merge.
 - No Billing, cloud service, deployment, Production change, SGS or real score write occurred.
 - `RELEASE_HOLD` remains active.
