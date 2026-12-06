@@ -76,7 +76,7 @@ export function validateVercelSubjectToken(token:string,config:ProductionVercelO
   return token;
 }
 
-export function createProductionVercelOidcClients(
+export function createProductionSubjectTokenSupplier(fetchToken:()=>Promise<string>,config:ProductionVercelOidcConfig,clock:()=>number=Date.now){\n  return async()=>validateVercelSubjectToken(await fetchToken(),config,clock());\n}\n\nexport function createProductionVercelOidcClients(
   projectId:string,
   env:NodeJS.ProcessEnv,
   subjectToken:()=>Promise<string>,
@@ -91,7 +91,7 @@ export function createProductionVercelOidcClients(
     service_account_impersonation:{token_lifetime_seconds:600},
     scopes:[cloudScope],
     subject_token_supplier:{
-      getSubjectToken:async()=>validateVercelSubjectToken(await subjectToken(),config),
+      getSubjectToken:createProductionSubjectTokenSupplier(subjectToken,config),
     },
   });
   if(!account)throw Error('Production Vercel federation client unavailable');
