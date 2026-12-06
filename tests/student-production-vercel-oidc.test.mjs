@@ -66,6 +66,7 @@ test('subject token precheck accepts exact production claims and rejects other o
     token({exp:Math.floor(now/1000)-1}),
     token({iat:Math.floor(now/1000)+120}),
     token({nbf:Math.floor(now/1000)+120}),
+    token({nbf:'malformed'}),
     token({exp:Math.floor(now/1000)+4000}),
     'not-a-jwt',
   ]) assert.throws(()=>validateVercelSubjectToken(bad,config,now));
