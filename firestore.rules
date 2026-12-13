@@ -78,7 +78,11 @@ service cloud.firestore {
      && request.resource.data.studentId == sid && request.resource.data.active is bool
      && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 160
      && request.resource.data.name == get(/databases/$(database)/documents/students/$(sid)).data.name
-     && (request.resource.data.active == false || activeRecord('students',sid));
+     && ((request.resource.data.active == true && activeRecord('students',sid))
+       || (owner() && resource != null && resource.data.active == true
+         && request.resource.data.active == false
+         && get(/databases/$(database)/documents/students/$(sid)).data.active == false
+         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active'])));
    allow delete: if false;
   }
   match /teachingAssignments/{cid}/work/{wid} {
