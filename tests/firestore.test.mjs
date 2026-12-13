@@ -153,7 +153,7 @@ test('deployed contact policy denies direct Firestore access',async()=>{
  const path=['publicSchoolContact','teacher'];
  const data={name:'Synthetic school contact',email:'teacher@example.com'};
  const anon=env.unauthenticatedContext().firestore();
- await seed(d=>setDoc(doc(d,...path),data));
+ await env.withSecurityRulesDisabled(ctx=>setDoc(doc(ctx.firestore(),...path),data));
  for(const client of [anon,db('teacher'),db('admin')]){
   await assertFails(getDoc(doc(client,...path)));
   await assertFails(getDocs(collection(client,'publicSchoolContact')));
