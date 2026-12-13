@@ -246,10 +246,13 @@ jobs:
             const context=await browser.newContext({viewport});
             try{
              const page=await context.newPage();
+             page.on('pageerror',e=>console.log('Synthetic page error: '+e.message));
+             page.on('console',m=>{if(m.type()==='error')console.log('Synthetic browser console: '+m.text())});
              await page.goto(origin+'/qa-withdrawal');
-             await page.getByLabel('รายวิชา',{exact:true}).selectOption('SYN-English',{timeout:60000});
-             await page.getByLabel('ห้องเรียน',{exact:true}).selectOption('SYN-room');
-             await page.getByLabel('งานที่ต้องการตรวจ',{exact:true}).selectOption('SYN-work',{timeout:30000});
+             try{
+             await page.locator('select').filter({has:page.locator('option[value="SYN-English"]')}).selectOption('SYN-English',{timeout:60000});
+             await page.locator('select').filter({has:page.locator('option[value="SYN-room"]')}).selectOption('SYN-room',{timeout:30000});
+             await page.locator('select').filter({has:page.locator('option[value="SYN-work"]')}).selectOption('SYN-work',{timeout:30000});
              const table=page.getByRole('region',{name:'ตารางคะแนนงานปัจจุบัน'});
              await table.getByText('Synthetic withdrawn',{exact:true}).waitFor({timeout:30000});
              await page.getByText('จัดการรายชื่อและสรุปคะแนน',{exact:true}).click();
@@ -268,6 +271,7 @@ jobs:
              assert.deepEqual((await score.get()).data(),prior);
              assert.deepEqual((await keepScore.get()).data(),priorKeep);
              console.log('PASS synthetic Scanner withdrawal viewport '+viewport.width);
+             }catch(e){console.log('Synthetic page body: '+(await page.locator('body').innerText().catch(()=>'' )).slice(0,4000));throw e;}
             }finally{await context.close();}
            }
           }finally{await browser?.close();try{process.kill(-server.pid,'SIGTERM')}catch{}await deleteApp(app)}
