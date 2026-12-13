@@ -8,7 +8,7 @@ permissions:
 jobs:
   synthetic-qa:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       CI: 'true'
       GCLOUD_PROJECT: demo-gradeflow-withdrawal
@@ -139,3 +139,139 @@ jobs:
         run: npx --yes firebase-tools@14.27.0 emulators:exec --only firestore --project demo-gradeflow-withdrawal 'node --test tests/v1-withdrawal-emulator.test.mjs'
       - name: Existing Firestore rules regression (synthetic only)
         run: npx --yes firebase-tools@14.27.0 emulators:exec --only firestore --project demo-gradeflow 'npm run test:rules'
+      - name: Report and ranking regression
+        run: |
+          npm run test:reports
+          npm run test:ranking
+          cat > tests/v1-withdrawal-export.test.mjs <<'JS'
+          import assert from 'node:assert/strict';
+          import {test} from 'node:test';
+          import {summarize,provisionalGrade} from '../lib/ranking.ts';
+          import {advisorPreview} from '../lib/advisor-preview.ts';
+          import {scoreExportTable,scoreExportSnapshotKey} from '../lib/score-export.ts';
+          import {gradebookCsvPreview} from '../lib/gradebook-csv-preview.ts';
+          import {scoreExportXlsx} from '../lib/score-export-xlsx.ts';
+          import ExcelJS from 'exceljs';
+          test('withdrawn student excluded from ranking, advisor and real CSV/XLSX while other scores preserved',async()=>{
+           const roster=[{id:'SYN-left',name:'Synthetic withdrawn',active:true},{id:'SYN-keep',name:'Synthetic active',active:true},{id:'SYN-zero',name:'Synthetic zero',active:true}];
+           const submissions=[{id:'SYN-left',submitted:true,score:10},{id:'SYN-keep',submitted:true,score:7},{id:'SYN-zero',submitted:true,score:0}];
+           const original=structuredClone(submissions);
+           const course=()=>({id:'SYN-course',roomId:'SYN-room',students:roster.filter(s=>s.active).map(({id,name})=>({id,name})),work:[{id:'SYN-work',maxScore:10,submissions}]});
+           const scope={term:'SYN-term',subject:'English',room:'SYN-room'};
+           const exportRows=c=>summarize([c]).allStudents.map(s=>({...s,studentId:s.id,grade:provisionalGrade(s,[80,75,70,65,60,55,50])}));
+           const before=exportRows(course());
+           const key=scoreExportSnapshotKey(scope,before);
+           roster[0].active=false;
+           const after=exportRows(course());
+           assert.deepEqual(after,before.filter(s=>s.studentId!=='SYN-left'));
+           assert.deepEqual(submissions,original);
+           assert.equal(summarize([course()]).rooms[0].expected,2);
+           const advisor=advisorPreview(roster,[{id:'SYN-work',title:'Synthetic work',maxScore:10,active:true,records:submissions}]);
+           assert.deepEqual(advisor.students.map(s=>[s.id,s.points]),[['SYN-keep',7],['SYN-zero',0]]);
+           assert.notEqual(scoreExportSnapshotKey(scope,after),key);
+           const table=scoreExportTable(scope,after);
+           const csv=gradebookCsvPreview(table);
+           assert(!csv.includes('SYN-left'));
+           assert(csv.includes('SYN-keep')&&csv.includes('SYN-zero'));
+           const bytes=await scoreExportXlsx(table),book=new ExcelJS.Workbook();
+           await book.xlsx.load(Buffer.from(bytes));
+           const sheet=book.getWorksheet('Scores');
+           assert.equal(sheet.rowCount,7);
+           assert.equal(sheet.getCell('A6').value,'SYN-keep');assert.equal(sheet.getCell('F6').value,7);
+           assert.equal(sheet.getCell('A7').value,'SYN-zero');assert.equal(sheet.getCell('F7').value,0);
+          });
+          JS
+          node --experimental-strip-types --test tests/v1-withdrawal-export.test.mjs
+      - name: Build actual V1 candidate (Firebase disabled)
+        run: npm run build
+      - name: Install browser QA tooling only
+        run: |
+          npm install --no-save --no-package-lock --no-audit --no-fund playwright@1.57.0
+          npx playwright install --with-deps chromium
+      - name: Desktop and mobile synthetic Scanner QA
+        run: |
+          mkdir -p app/qa-withdrawal
+          cat > app/qa-withdrawal/page.tsx <<'TSX'
+          'use client';
+          import {useEffect,useState} from 'react';
+          import {signInWithEmailAndPassword} from 'firebase/auth';
+          import {firebaseServices} from '../../lib/firebase';
+          import Scanner from '../workspace/scanner';
+          import '../workspace/garden.css';
+          export default function QA(){
+           const [uid,setUid]=useState(''),[error,setError]=useState('');
+           useEffect(()=>{
+            if(location.hostname!=='127.0.0.1'||process.env.NEXT_PUBLIC_GRADEFLOW_FIREBASE_MODE!=='emulator'){setError('Emulator only');return;}
+            signInWithEmailAndPassword(firebaseServices().auth,'synthetic-withdrawal@example.test','SyntheticOnly123!').then(c=>setUid(c.user.uid)).catch(e=>setError(String(e)));
+           },[]);
+           return error?<p role="alert">{error}</p>:uid?<Scanner uid={uid} role="super_admin"/>:<p>Preparing synthetic fixture</p>
+          }
+          TSX
+          cat > tests/v1-withdrawal-browser.mjs <<'JS'
+          import assert from 'node:assert/strict';
+          import {spawn} from 'node:child_process';
+          import {initializeApp,deleteApp} from 'firebase-admin/app';
+          import {getFirestore} from 'firebase-admin/firestore';
+          import {chromium} from 'playwright';
+          if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8080'||process.env.FIREBASE_AUTH_EMULATOR_HOST!=='127.0.0.1:9099')throw Error('Loopback emulator required');
+          const projectId='demo-gradeflow';
+          const account=await fetch('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo-gradeflow',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:'synthetic-withdrawal@example.test',password:'SyntheticOnly123!',returnSecureToken:true})});
+          if(!account.ok)throw Error('Synthetic auth signup failed');
+          const {localId:uid}=await account.json();
+          assert(uid);
+          const app=initializeApp({projectId}),db=getFirestore(app),cid=uid+'__SYN-room__SYN-English__SYN-term';
+          const course=db.doc('teachingAssignments/'+cid),left=course.collection('roster').doc('SYN-left'),keep=course.collection('roster').doc('SYN-keep');
+          const score=course.collection('work').doc('SYN-work').collection('submissions').doc('SYN-left');
+          const oldScore={studentId:'SYN-left',submitted:true,score:10,updatedBy:uid,updatedAt:new Date('2026-01-01T00:00:00Z')};
+          await db.doc('profiles/'+uid).set({role:'super_admin',active:true,name:'Synthetic owner',email:'synthetic-withdrawal@example.test'});
+          await db.doc('students/SYN-left').set({code:'SYN-left',name:'Synthetic withdrawn',active:false});
+          await db.doc('students/SYN-keep').set({code:'SYN-keep',name:'Synthetic active',active:true});
+          await course.set({teacherUid:uid,roomId:'SYN-room',subjectId:'SYN-English',termId:'SYN-term',active:true});
+          await keep.set({studentId:'SYN-keep',name:'Synthetic active',active:true});
+          await course.collection('work').doc('SYN-work').set({title:'Synthetic work',maxScore:10,active:true});
+          await score.set(oldScore);
+          const keepScore=course.collection('work').doc('SYN-work').collection('submissions').doc('SYN-keep');
+          await keepScore.set({...oldScore,studentId:'SYN-keep',score:7});
+          const prior=(await score.get()).data(),priorKeep=(await keepScore.get()).data();
+          const server=spawn('npm',['run','dev','--','--hostname','127.0.0.1','--port','3100'],{stdio:'inherit',detached:true,env:{...process.env,VERCEL:'0',NEXT_PUBLIC_STUDENT_PORTAL_DEMO_EMULATORS:'true'}});
+          let browser;
+          try{
+           const origin='http://127.0.0.1:3100';
+           let ready=false;
+           for(let i=0;i<90;i++){try{const r=await fetch(origin+'/qa-withdrawal',{signal:AbortSignal.timeout(20000)});if(r.ok){ready=true;break}}catch{}await new Promise(r=>setTimeout(r,1000));}
+           assert(ready,'Next dev server not ready');
+           browser=await chromium.launch({headless:true});
+           for(const viewport of [{width:1280,height:900},{width:390,height:844}]){
+            await left.set({studentId:'SYN-left',name:'Synthetic withdrawn',active:true});
+            const context=await browser.newContext({viewport});
+            try{
+             const page=await context.newPage();
+             await page.goto(origin+'/qa-withdrawal');
+             await page.getByLabel('รายวิชา',{exact:true}).selectOption('SYN-English',{timeout:60000});
+             await page.getByLabel('ห้องเรียน',{exact:true}).selectOption('SYN-room');
+             await page.getByLabel('งานที่ต้องการตรวจ',{exact:true}).selectOption('SYN-work',{timeout:30000});
+             const table=page.getByRole('region',{name:'ตารางคะแนนงานปัจจุบัน'});
+             await table.getByText('Synthetic withdrawn',{exact:true}).waitFor({timeout:30000});
+             await page.getByText('จัดการรายชื่อและสรุปคะแนน',{exact:true}).click();
+             const button=page.getByRole('button',{name:'ถอนออกจากรายวิชา',exact:true});
+             await button.waitFor({timeout:30000});
+             page.once('dialog',d=>d.dismiss());
+             await button.click();
+             assert.equal((await left.get()).data().active,true);
+             page.once('dialog',d=>d.accept('SYN-left'));
+             await button.click();
+             await page.getByText('ถอนนักเรียนออกจากรายวิชาแล้ว · เก็บคะแนนเดิมไว้',{exact:true}).waitFor({timeout:30000});
+             await table.getByText('Synthetic withdrawn',{exact:true}).waitFor({state:'hidden'});
+             await table.getByText('Synthetic active',{exact:true}).waitFor();
+             assert.equal((await left.get()).data().active,false);
+             assert.equal((await keep.get()).data().active,true);
+             assert.deepEqual((await score.get()).data(),prior);
+             assert.deepEqual((await keepScore.get()).data(),priorKeep);
+             console.log('PASS synthetic Scanner withdrawal viewport '+viewport.width);
+            }finally{await context.close();}
+           }
+          }finally{await browser?.close();try{process.kill(-server.pid,'SIGTERM')}catch{}await deleteApp(app)}
+          
+          JS
+          node -e "const fs=require('node:fs');const c=JSON.parse(fs.readFileSync('firebase.json','utf8'));c.emulators={auth:{host:'127.0.0.1',port:9099},firestore:{host:'127.0.0.1',port:8080},ui:{enabled:false}};fs.writeFileSync('firebase.json',JSON.stringify(c))"
+          npx --yes firebase-tools@14.27.0 emulators:exec --only auth,firestore --project demo-gradeflow 'node tests/v1-withdrawal-browser.mjs'
