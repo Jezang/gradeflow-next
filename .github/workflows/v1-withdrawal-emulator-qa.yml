@@ -263,8 +263,9 @@ jobs:
              assert.equal((await left.get()).data().active,true);
              page.once('dialog',d=>d.accept('SYN-left'));
              await button.click();
-             await page.getByText('ถอนนักเรียนออกจากรายวิชาแล้ว · เก็บคะแนนเดิมไว้',{exact:true}).waitFor({timeout:30000});
+             await page.locator('p.hybrid-scan-notice[role="status"]').filter({hasText:'ถอนนักเรียนออกจากรายวิชาแล้ว · เก็บคะแนนเดิมไว้'}).waitFor({timeout:30000});
              await table.getByText('Synthetic withdrawn',{exact:true}).waitFor({state:'hidden'});
+             await page.getByText('คะแนนเฉลี่ยของงาน (เฉพาะผู้ได้คะแนน): 7.00 / 10',{exact:true}).waitFor({state:'attached'});
              await table.getByText('Synthetic active',{exact:true}).waitFor();
              assert.equal((await left.get()).data().active,false);
              assert.equal((await keep.get()).data().active,true);
