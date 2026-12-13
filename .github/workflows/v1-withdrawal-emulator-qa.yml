@@ -1,0 +1,61 @@
+name: V1 withdrawal final acceptance
+on:
+  push:
+    branches: ['release/v1-withdrawal']
+permissions:
+  contents: read
+jobs:
+  synthetic-qa:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CI: 'true'
+      GCLOUD_PROJECT: demo-gradeflow
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Verify release SHA and install dependencies
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          npm install --no-audit --no-fund
+      - name: Typecheck and build
+        run: |
+          npm run typecheck
+          npm run build
+      - name: Firestore permissions and withdrawal data preservation
+        run: npx --yes firebase-tools@14.27.0 emulators:exec --only firestore --project demo-gradeflow 'node --test tests/v1-withdrawal-emulator.test.mjs'
+      - name: Withdrawal CSV and XLSX
+        run: node --experimental-strip-types --test tests/v1-withdrawal-export.test.mjs
+      - name: Install Playwright Chromium
+        run: |
+          npm install --no-save --no-package-lock --no-audit --no-fund playwright@1.57.0
+          npx playwright install --with-deps chromium
+      - name: Desktop and mobile withdrawal using loopback emulators
+        run: |
+          mkdir -p app/qa-withdrawal
+          cat > app/qa-withdrawal/page.tsx <<'TSX'
+          'use client';
+          import {useEffect,useState} from 'react';
+          import {signInWithEmailAndPassword} from 'firebase/auth';
+          import {firebaseServices} from '../../lib/firebase';
+          import Scanner from '../workspace/scanner';
+          import '../workspace/garden.css';
+          export default function QA(){
+           const [uid,setUid]=useState(''),[error,setError]=useState('');
+           useEffect(()=>{
+            if(location.hostname!=='127.0.0.1'||process.env.NEXT_PUBLIC_GRADEFLOW_FIREBASE_MODE!=='emulator'){setError('Emulator only');return;}
+            signInWithEmailAndPassword(firebaseServices().auth,'synthetic-withdrawal@example.test','SyntheticOnly123!').then(c=>setUid(c.user.uid)).catch(e=>setError(String(e)));
+           },[]);
+           return error?<p role="alert">{error}</p>:uid?<Scanner uid={uid} role="super_admin"/>:<p>Preparing synthetic fixture</p>
+          }
+          TSX
+          node -e "const fs=require('node:fs');const c=JSON.parse(fs.readFileSync('firebase.json','utf8'));c.emulators={auth:{host:'127.0.0.1',port:9099},firestore:{host:'127.0.0.1',port:8080},ui:{enabled:false}};fs.writeFileSync('firebase.json',JSON.stringify(c))"
+          npx --yes firebase-tools@14.27.0 emulators:exec --only auth,firestore --project demo-gradeflow 'node tests/v1-withdrawal-browser.mjs'
