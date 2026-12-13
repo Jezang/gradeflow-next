@@ -1,0 +1,141 @@
+name: V1 withdrawal synthetic emulator QA
+on:
+  push:
+    branches: ['qa/v1-withdrawal-emulator']
+    paths: ['.github/workflows/v1-withdrawal-emulator-qa.yml']
+permissions:
+  contents: read
+jobs:
+  synthetic-qa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CI: 'true'
+      GCLOUD_PROJECT: demo-gradeflow-withdrawal
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '93bfbc819feba14ae05bbf732cc487fc1043166a'
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Apply local candidate to exact V1 base (no push)
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+          assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip() == '93bfbc819feba14ae05bbf732cc487fc1043166a'
+          def once(s,a,b):
+              assert s.count(a)==1, a
+              return s.replace(a,b,1)
+          p=Path('app/workspace/scanner.tsx')
+          s=p.read_text()
+          func=''' async function withdrawArchivedStudent(row:Row){
+            if(role!=='super_admin'||lock.current||busy||quickEdit!==null||!selected||!coursesReady||rosterState!=='ready'||roster.length>=500||studentState!=='ready'||students.length>=500)return;
+            if(!students.some(s=>s.id===row.id&&s.data.active===false)||row.data.active!==true)return;
+            const cid=selected.id,term=selected.data.termId;
+            if(window.prompt('ถอนจากวิชา '+String(selected.data.subjectId)+' ห้อง '+String(selected.data.roomId)+' ภาคเรียน '+String(term)+' โดยเก็บคะแนนเดิม\\nพิมพ์รหัสนักเรียน '+row.id+' เพื่อยืนยัน')!==row.id)return;
+            lock.current=true;setBusy(true);setCamera(false);
+            try{
+             const {db}=firebaseServices();
+             const courseRef=doc(db,'teachingAssignments',cid),studentRef=doc(db,'students',row.id),rosterRef=doc(courseRef,'roster',row.id);
+             await runTransaction(db,async tx=>{
+              const [c,s,r]=await Promise.all([tx.get(courseRef),tx.get(studentRef),tx.get(rosterRef)]);
+              if(!c.exists()||c.data().active!==true||c.data().termId!==term||c.data().roomId!==selected.data.roomId||c.data().subjectId!==selected.data.subjectId||!s.exists()||s.data().active!==false||!r.exists()||r.data().active!==true||r.data().studentId!==row.id||r.data().name!==row.data.name||s.data().name!==r.data().name)throw Error('stale');
+              tx.update(rosterRef,{active:false});
+             });
+             setStudent('');setScan('');setHistoryId('');setSummary(null);setMessage('ถอนนักเรียนออกจากรายวิชาแล้ว · เก็บคะแนนเดิมไว้');
+            }catch{setMessage('ถอนไม่สำเร็จ: ตรวจสอบสถานะนักเรียน รายวิชา และสิทธิ์อีกครั้ง')}
+            finally{lock.current=false;setBusy(false)}
+           }
+          '''
+          a=' async function enroll(e:FormEvent)'
+          s=once(s,a,func+a)
+          a=' const recordsById=useMemo'
+          s=once(s,a,' const activeRosterIds=useMemo(()=>new Set(roster.filter(x=>x.data.active===true).map(x=>x.id)),[roster]);\n'+a)
+          row='<div key={x.id} className="rank"><div><strong>เลขที่ {numbers.get(x.id)??\'—\'} · {x.data.name}</strong><small>{x.id}</small></div></div>'
+          s=once(s,row,row[:-6]+'''{role==='super_admin'&&studentState==='ready'&&students.some(s=>s.id===x.id&&s.data.active===false)&&<button type="button" disabled={busy||quickEdit!==null||!coursesReady||roster.length>=500||students.length>=500} onClick={()=>void withdrawArchivedStudent(x)}>ถอนออกจากรายวิชา</button>}</div>''')
+          s=once(s,'records.filter(r=>r.data.submitted===true).length','records.filter(r=>activeRosterIds.has(r.id)&&r.data.submitted===true).length')
+          s=once(s,"records.filter(x=>x.data.submitted&&typeof x.data.score==='number')","records.filter(x=>activeRosterIds.has(x.id)&&x.data.submitted&&typeof x.data.score==='number')")
+          p.write_text(s)
+          p=Path('firestore.rules')
+          s=p.read_text()
+          start=s.index('  match /teachingAssignments/{cid}/roster/{sid} {')
+          end=s.index('   allow delete: if false;',start)
+          a="     && (request.resource.data.active == false || activeRecord('students',sid));"
+          b="""     && ((request.resource.data.active == true && activeRecord('students',sid))
+                 || (owner() && resource != null && resource.data.active == true
+                   && request.resource.data.active == false
+                   && get(/databases/$(database)/documents/students/$(sid)).data.active == false
+                   && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active'])));"""
+          p.write_text(s[:start]+once(s[start:end],a,b)+s[end:])
+          PY
+          cat > tests/v1-withdrawal-emulator.test.mjs <<'JS'
+          import assert from 'node:assert/strict';
+          import {test} from 'node:test';
+          import {readFileSync} from 'node:fs';
+          import {initializeTestEnvironment,assertFails,assertSucceeds} from '@firebase/rules-unit-testing';
+          import {doc,setDoc,getDoc,updateDoc,deleteDoc,writeBatch,serverTimestamp} from 'firebase/firestore';
+          const host=process.env.FIRESTORE_EMULATOR_HOST;
+          if(!host||!/^(127\.0\.0\.1|localhost):\d+$/.test(host))throw Error('Local emulator required');
+          test('withdraw archived student only in chosen course and preserve history',async()=>{
+           const env=await initializeTestEnvironment({projectId:'demo-gradeflow-withdrawal',firestore:{host:'127.0.0.1',port:Number(host.split(':').at(-1)),rules:readFileSync('firestore.rules','utf8')}});
+           try{
+            await env.clearFirestore();
+            const sid='SYN-withdrawn',other='SYN-other',cid='SYN-course',previous='SYN-previous-course',name='Synthetic student';
+            const roster=(d,c=cid,s=sid)=>doc(d,'teachingAssignments',c,'roster',s);
+            const sub=d=>doc(d,'teachingAssignments',cid,'work','SYN-work','submissions',sid);
+            const history=d=>doc(sub(d),'history','SYN-audit');
+            const score={studentId:sid,score:8,submitted:true,updatedBy:'SYN-teacher',auditId:'SYN-audit'};
+            const audit={beforeScore:7,afterScore:8,beforeSubmitted:true,afterSubmitted:true,actor:'SYN-teacher'};
+            await env.withSecurityRulesDisabled(async c=>{
+             const d=c.firestore();
+             for(const [id,role] of [['SYN-owner','super_admin'],['SYN-admin','admin'],['SYN-teacher','teacher']])await setDoc(doc(d,'profiles',id),{role,active:true});
+             await setDoc(doc(d,'students',sid),{code:sid,name,active:false});
+             for(const [course,termId] of [[cid,'SYN-current'],[previous,'SYN-past']]){
+              await setDoc(doc(d,'teachingAssignments',course),{teacherUid:'SYN-teacher',active:true,termId});
+              await setDoc(roster(d,course),{studentId:sid,name,active:true});
+             }
+             await setDoc(doc(d,'students',other),{code:other,name:'Synthetic classmate',active:true});
+             await setDoc(roster(d,cid,other),{studentId:other,name:'Synthetic classmate',active:true});
+             await setDoc(doc(d,'teachingAssignments',cid,'work','SYN-work'),{active:true,maxScore:10});
+             await setDoc(sub(d),score);await setDoc(history(d),audit);
+            });
+            const owner=env.authenticatedContext('SYN-owner').firestore(),teacher=env.authenticatedContext('SYN-teacher').firestore(),admin=env.authenticatedContext('SYN-admin').firestore();
+            await assertFails(updateDoc(roster(admin),{active:false}));
+            await assertFails(updateDoc(roster(teacher),{active:false}));
+            await assertFails(updateDoc(roster(owner,cid,other),{active:false}));
+            await assertSucceeds(updateDoc(roster(owner),{active:false}));
+            assert.equal((await getDoc(roster(owner))).data().active,false);
+            assert.equal((await getDoc(roster(owner,previous))).data().active,true);
+            assert.equal((await getDoc(roster(owner,cid,other))).data().active,true);
+            assert.deepEqual((await getDoc(sub(owner))).data(),score);
+            assert.deepEqual((await getDoc(history(owner))).data(),audit);
+            const batch=writeBatch(teacher);
+            batch.set(doc(sub(teacher),'history','SYN-new-audit'),{beforeScore:8,beforeSubmitted:true,afterScore:9,afterSubmitted:true,actor:'SYN-teacher',at:serverTimestamp()});
+            batch.set(sub(teacher),{...score,score:9,auditId:'SYN-new-audit',updatedAt:serverTimestamp()});
+            await assertFails(batch.commit());
+            await assertFails(deleteDoc(roster(owner)));
+            await assertFails(deleteDoc(sub(owner)));
+            await assertFails(updateDoc(roster(owner),{active:true}));
+            await assertSucceeds(updateDoc(doc(owner,'students',sid),{active:true}));
+            await assertSucceeds(updateDoc(roster(owner),{active:true}));
+            assert.deepEqual((await getDoc(sub(owner))).data(),score);
+           }finally{await env.cleanup()}
+          });
+          JS
+          git diff --check
+          git diff --stat
+      - name: Install dependencies
+        run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Targeted Firestore emulator test (synthetic only)
+        run: npx --yes firebase-tools@14.27.0 emulators:exec --only firestore --project demo-gradeflow-withdrawal 'node --test tests/v1-withdrawal-emulator.test.mjs'
+      - name: Existing Firestore rules regression (synthetic only)
+        run: npx --yes firebase-tools@14.27.0 emulators:exec --only firestore --project demo-gradeflow 'npm run test:rules'
