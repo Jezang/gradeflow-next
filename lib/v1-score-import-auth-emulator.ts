@@ -1,0 +1,66 @@
+// Test-only request boundary. No Next.js API route imports this module.
+import type {App} from 'firebase-admin/app';
+import {getAuth} from 'firebase-admin/auth';
+import {commitServerImportEmulator,type ServerImport} from './v1-score-import-server-emulator.ts';
+
+const limit=64*1024;
+const keys=(v:unknown,expected:string[]):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===expected.length&&expected.every(k=>Object.prototype.hasOwnProperty.call(v,k));
+const id=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,180}$/.test(v)&&!/^__.*__$/.test(v);
+const loopback=(host:string|undefined)=>{const m=/^127\.0\.0\.1:([1-9]\d{0,4})$/.exec(host??'');return !!m&&Number(m[1])<=65535};
+function enabled(app:App){
+ return app.options.projectId==='demo-gradeflow-import'&&loopback(process.env.FIRESTORE_EMULATOR_HOST)&&loopback(process.env.FIREBASE_AUTH_EMULATOR_HOST)&&process.env.VERCEL!=='1'&&process.env.NODE_ENV!=='production';
+}
+async function boundedJson(request:Request):Promise<unknown>{
+ if(!request.body)throw Error('body required');
+ const len=request.headers.get('content-length');
+ if(len!==null&&(!/^\d+$/.test(len)||Number(len)>limit))throw Error('body size');
+ const reader=request.body.getReader(),out=new Uint8Array(limit);let n=0;
+ try{
+  for(;;){const part=await reader.read();if(part.done)break;if(n+part.value.length>limit){await reader.cancel();throw Error('body size');}out.set(part.value,n);n+=part.value.length;}
+ }finally{reader.releaseLock();}
+ return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(out.subarray(0,n)));
+}
+function parse(input:unknown):ServerImport|null{
+ if(!keys(input,['courseId','workId','roomId','subjectId','termId','maxScore','operationId','allowUpdates','rows']))return null;
+ if(![input.courseId,input.workId,input.roomId,input.subjectId,input.termId,input.operationId].every(id)||typeof input.allowUpdates!=='boolean'||typeof input.maxScore!=='number'||!Number.isFinite(input.maxScore)||input.maxScore<=0||input.maxScore>1000||!Array.isArray(input.rows)||input.rows.length<1||input.rows.length>50)return null;
+ const max=input.maxScore;
+ const valid=(s:unknown)=>typeof s==='number'&&Number.isFinite(s)&&s>=0&&s<=max;
+ for(const row of input.rows){
+  if(!keys(row,['id','score','expected'])||!id(row.id)||!valid(row.score))return null;
+  if(row.expected!==null){
+   const p=row.expected;
+   if(!input.allowUpdates||!keys(p,['submitted','score','auditId','updatedAt'])||typeof p.submitted!=='boolean'||!(p.score===null||valid(p.score))||(!p.submitted&&p.score!==null)||!(p.auditId===null||id(p.auditId))||!keys(p.updatedAt,['seconds','nanoseconds']))return null;
+   const {seconds,nanoseconds}=p.updatedAt;
+   if(typeof seconds!=='number'||!Number.isSafeInteger(seconds)||typeof nanoseconds!=='number'||!Number.isInteger(nanoseconds)||nanoseconds<0||nanoseconds>=1e9)return null;
+  }
+ }
+ if(new Set(input.rows.map(r=>r.id)).size!==input.rows.length)return null;
+ return input as unknown as ServerImport;
+}
+const response=(status:number,value:unknown)=>Response.json(value,{status,headers:{'Cache-Control':'no-store'}});
+export async function handleSyntheticImport(app:App,request:Request):Promise<Response>{
+ // Must be the same isolated project in both emulators; never uses a production credential.
+ if(!enabled(app)||new URL(request.url).hostname!=='127.0.0.1')return response(503,{error:'disabled'});
+ if(request.method!=='POST')return response(405,{error:'method'});
+ if(request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json')return response(415,{error:'content-type'});
+ const token=/^Bearer ([^\s,]+)$/.exec(request.headers.get('authorization')??'')?.[1];
+ if(!token||token.length>16384)return response(401,{error:'unauthorized'});
+ let actor:string;
+ try{
+  const identity=await getAuth(app).verifyIdToken(token,true);
+  if(!id(identity.uid)||identity.aud!==app.options.projectId)return response(401,{error:'unauthorized'});
+  actor=identity.uid;
+ }catch{return response(401,{error:'unauthorized'});}
+ let input:ServerImport|null;
+ try{input=parse(await boundedJson(request));}catch{return response(400,{error:'invalid input'});}
+ if(!input)return response(400,{error:'invalid input'});
+ try{
+  const result=await commitServerImportEmulator(app,actor,input);
+  return response(200,{...result,portalSync:'not-attempted'});
+ }catch(e){
+  const msg=e instanceof Error?e.message:'';
+  if(['forbidden actor','inactive course teacher'].includes(msg))return response(403,{error:'forbidden'});
+  if(['stale scope','stale record','inactive or unknown student','operation conflict','invalid existing record','invalid existing timestamp'].includes(msg))return response(409,{error:'conflict'});
+  return response(503,{error:'unavailable; retry with the same operationId'});
+ }
+}
