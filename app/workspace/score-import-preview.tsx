@@ -1,5 +1,5 @@
 'use client';
-import {useRef,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {MAX_CSV_BYTES,parseScoreCsv,mapScoreRows,previewScoreImport,type ParsedScoreFile,type RosterRow,type SubmissionRow} from '../../lib/v1-score-import-preview';
 import {firebaseServices} from '../../lib/firebase';
 import type {ServerImport} from '../../lib/v1-score-import-server-emulator';
@@ -13,7 +13,31 @@ export default function ScoreImportPreview({title,scope,targetMax,roster,submiss
  const [confirmed,setConfirmed]=useState(''),[saveMessage,setSaveMessage]=useState(''),[inFlight,setInFlight]=useState(false),[pending,setPending]=useState<ServerImport|null>(null);
  const frozen=useRef<ServerImport|null>(null),sending=useRef(false);
  const saveEnabled=!!saveScope&&process.env.NEXT_PUBLIC_GRADEFLOW_FIREBASE_MODE==='emulator'&&process.env.NEXT_PUBLIC_V1_SCORE_IMPORT_EMULATOR_ENABLED==='true';
+ const [storageState,setStorageState]=useState<'checking'|'ready'|'other-scope'|'blocked'>('checking');
+ const storageKey=saveScope?'gradeflow-v1-import-qa:'+saveScope.uid:'';
+ const scopeKey=saveScope?JSON.stringify([saveScope.uid,saveScope.courseId,saveScope.workId,saveScope.roomId,saveScope.subjectId,saveScope.termId,targetMax]):'';
+ const setParentBusy=saveScope?.setBusy;
  const locked=pending!==null;
+ // The confirmed synthetic payload is retained only in this tab, never in
+ // Production, localStorage, or a token store. No automatic write on reload.
+ useEffect(()=>{
+  if(!saveEnabled||!storageKey||!saveScope)return;
+  try{
+   if(window.location.origin!=='http://127.0.0.1:3100'||firebaseServices().db.app.options.projectId!=='demo-gradeflow'||firebaseServices().auth.currentUser?.uid!==saveScope?.uid)throw Error('not isolated');
+   const raw=sessionStorage.getItem(storageKey);
+   if(!raw){setStorageState('ready');return;}
+   if(raw.length>65536)throw Error('invalid pending');
+   const entry=JSON.parse(raw);
+   const p=entry?.payload as ServerImport|undefined;
+   if(entry?.version!==1||entry?.uid!==saveScope.uid||!p||typeof p.operationId!=='string'||!/^[a-f0-9-]{36}$/.test(p.operationId)||!Array.isArray(p.rows)||p.rows.length<1||p.rows.length>50)throw Error('invalid pending');
+   const actual=JSON.stringify([entry.uid,p.courseId,p.workId,p.roomId,p.subjectId,p.termId,p.maxScore]);
+   if(actual!==scopeKey){setStorageState('other-scope');return;}
+   frozen.current=p;setPending(p);setStorageState('ready');setParentBusy?.(true);
+   setSaveMessage('พบรายการเดิมที่ยังรอตรวจผล · ตรวจผล/ซิงก์ซ้ำด้วยรายการเดิม');
+  }catch{setStorageState('blocked');setSaveMessage('ตรวจสอบรายการนำเข้าค้างไม่ได้ · ห้ามเริ่มรายการใหม่');}
+ // Scope key includes the actor, assignment and score maximum; remount on scope change.
+ // eslint-disable-next-line react-hooks/exhaustive-deps
+ },[saveEnabled,storageKey,scopeKey,setParentBusy]);
 
  async function read(f:File|undefined){
   if(frozen.current)return;
@@ -37,16 +61,25 @@ export default function ScoreImportPreview({title,scope,targetMax,roster,submiss
  const changes=preview?.rows.filter(r=>r.status==='create'||r.status==='update')??[];
  const revisionsValid=changes.every(r=>r.expected===null||!!submissions.find(s=>s.id===r.id)?.updatedAt);
  const signature=JSON.stringify({scope,title,targetMax,idCol,scoreCol,sourceMax,allowUpdates,changes,prior:changes.map(r=>submissions.find(s=>s.id===r.id)?.updatedAt??null)});
- const canSave=saveEnabled&&ready&&!locked&&!!preview&&!preview.errors&&changes.length>0&&changes.length<=50&&revisionsValid;
+ const canSave=saveEnabled&&storageState==='ready'&&ready&&!locked&&!!preview&&!preview.errors&&changes.length>0&&changes.length<=50&&revisionsValid;
  async function send(retry=false){
   if(!saveEnabled||!saveScope||sending.current)return;
   let payload=frozen.current;
   if(!retry){
    if(!canSave||confirmed!==signature)return;
    payload={courseId:saveScope.courseId,workId:saveScope.workId,roomId:saveScope.roomId,subjectId:saveScope.subjectId,termId:saveScope.termId,maxScore:targetMax,operationId:crypto.randomUUID(),allowUpdates,rows:changes.map(r=>({id:r.id,score:r.score!,expected:r.expected===null?null:{submitted:r.expected!.submitted,score:r.expected!.score,auditId:r.expected!.auditId??null,updatedAt:submissions.find(s=>s.id===r.id)!.updatedAt!}}))};
+   // Persist before issuing any write. If storage is unavailable, fail closed.
+   try{
+    if(window.location.origin!=='http://127.0.0.1:3100'||firebaseServices().db.app.options.projectId!=='demo-gradeflow'||firebaseServices().auth.currentUser?.uid!==saveScope.uid||sessionStorage.getItem(storageKey)!==null)throw Error('pending or wrong target');
+    const serialized=JSON.stringify({version:1,uid:saveScope.uid,payload});
+    if(serialized.length>65536)throw Error('pending too large');
+    sessionStorage.setItem(storageKey,serialized);
+    if(sessionStorage.getItem(storageKey)!==serialized)throw Error('pending not stored');
+   }catch{setStorageState('blocked');setSaveMessage('ไม่ส่งข้อมูล: เก็บรายการรอตรวจผลไม่ได้');return;}
    frozen.current=payload;setPending(payload);
   }
   if(!payload)return;
+  if(storageState!=='ready')return;
   sending.current=true;setInFlight(true);saveScope.setBusy(true);setSaveMessage('กำลังตรวจผลการบันทึก');
   let unlock=false;
   try{
@@ -65,7 +98,14 @@ export default function ScoreImportPreview({title,scope,targetMax,roster,submiss
    setSaveMessage('บันทึกคะแนนแล้ว '+result.committed+' รายการ · ระบบซิงก์ตอบรับแล้ว (ยังไม่ยืนยันการมองเห็นของนักเรียน)');
    unlock=true;setFile(null);setConfirmed('');setAllowUpdates(false);
   }catch{setSaveMessage('ยังยืนยันผลไม่ได้ · กดตรวจผล/ซิงก์ซ้ำด้วยรายการเดิม ห้ามเริ่มนำเข้าใหม่');}
-  finally{sending.current=false;setInFlight(false);if(unlock){frozen.current=null;setPending(null);saveScope.setBusy(false);}}
+  finally{sending.current=false;setInFlight(false);if(unlock){
+    try{
+     const stored=JSON.parse(sessionStorage.getItem(storageKey)??'null');
+     if(stored?.uid!==saveScope.uid||stored?.payload?.operationId!==payload.operationId)throw Error('pending changed');
+     sessionStorage.removeItem(storageKey);
+     frozen.current=null;setPending(null);saveScope.setBusy(false);
+    }catch{setSaveMessage('ยังล้างรายการรอตรวจผลไม่ได้ · ห้ามเริ่มนำเข้าใหม่');}
+   }}
  }
  return <details className="panel checking-tools"><summary>นำเข้าคะแนน CSV / XLSX · ตรวจตัวอย่างเท่านั้น (V1.1)</summary>
  <p>{saveEnabled?'SYNTHETIC ONLY — บันทึกได้ใน Emulator เท่านั้น':'RELEASE HOLD — ยังไม่บันทึกคะแนนและไม่ซิงก์ Student Portal'}</p><p>{scope} · {title} · {targetMax} คะแนน</p>
@@ -77,7 +117,7 @@ export default function ScoreImportPreview({title,scope,targetMax,roster,submiss
  {previewError&&<p role="alert">{previewError}</p>}
  {preview&&<><p role="status">รายการที่เสนอ {preview.proposedChanges} · ข้อผิดพลาด {preview.errors} · ยังไม่เขียนฐานข้อมูล</p><div className="score-table-scroll" role="region" aria-label="ตัวอย่างนำเข้าคะแนน" tabIndex={0}><table className="sakura-score-table"><thead><tr><th>รายการ</th><th>รหัส</th><th>คะแนนเดิม</th><th>คะแนนใหม่</th><th>สถานะ</th></tr></thead><tbody>{preview.rows.map((r,i)=><tr key={i}><td>{r.row}</td><td>{r.id}</td><td>{submissions.find(s=>s.id===r.id)?.score??'—'}</td><td>{r.score??'—'}</td><td>{r.reason?labels[r.reason]??r.reason:r.status==='update'?'แก้ไข (ตัวอย่าง)':'เพิ่ม (ตัวอย่าง)'}</td></tr>)}</tbody></table></div></>}
  <button type="button" disabled={locked} onClick={()=>{revision.current++;setFile(null);setAllowUpdates(false);setError('');setConfirmed('');setSaveMessage('')}}>ล้างตัวอย่าง</button></>}
- {saveEnabled&&<>{canSave&&<><label><input type="checkbox" checked={confirmed===signature} onChange={e=>setConfirmed(e.target.checked?signature:'')}/> ยืนยันรายการและคะแนนในตัวอย่างนี้ (Emulator)</label><button type="button" disabled={confirmed!==signature} onClick={()=>void send()}>ยืนยันนำเข้าคะแนน (Emulator)</button></>}
+ {saveEnabled&&<>{storageState==='other-scope'&&<p role="alert">มีรายการนำเข้าค้างในงานอื่นของบัญชีนี้ · กลับไปเลือกงานเดิมก่อนนำเข้าใหม่</p>}{storageState==='checking'&&<p role="status">กำลังตรวจรายการนำเข้าค้าง</p>}{canSave&&<><label><input type="checkbox" checked={confirmed===signature} onChange={e=>setConfirmed(e.target.checked?signature:'')}/> ยืนยันรายการและคะแนนในตัวอย่างนี้ (Emulator)</label><button type="button" disabled={confirmed!==signature} onClick={()=>void send()}>ยืนยันนำเข้าคะแนน (Emulator)</button></>}
  {preview&&changes.length>50&&<p>เกิน 50 รายการ — ไม่แบ่งบันทึกอัตโนมัติ</p>}
  {preview&&!revisionsValid&&<p>ข้อมูลคะแนนเดิมไม่มีเวลารุ่นที่ตรวจสอบได้</p>}
  {pending&&<button type="button" disabled={inFlight} onClick={()=>void send(true)}>ตรวจผล/ซิงก์ซ้ำด้วยรายการเดิม</button>}

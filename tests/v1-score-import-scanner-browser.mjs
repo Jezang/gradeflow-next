@@ -111,9 +111,9 @@ try{
    assert.equal(unauthorized.status,401,'Enabled local route should require a token');
    const wrongOrigin=await fetch(origin+'/api/score-import',{method:'POST',headers:{'Content-Type':'application/json',Origin:'https://example.invalid'},body:'{}'});
    assert.equal(wrongOrigin.status,503);
-   let first;
+   let first,originalRequest;
    const intercept=origin+'/api/score-import';
-   await page.route(intercept,async r=>{first=await r.fetch();await r.abort();});
+   await page.route(intercept,async r=>{originalRequest=r.request().postDataJSON();first=await r.fetch();await r.abort();});
    await save.click();
    await page.getByText(/ยังยืนยันผลไม่ได้/).waitFor({timeout:60000});
    assert.ok(first,'Expected intercepted API response');
@@ -124,14 +124,29 @@ try{
    const receipts=await work(A).collection('importReceipts').get();assert.equal(receipts.size,1);
    await db.doc('portalConfig/student').set({enabled:true});
    await page.unroute(intercept);
+   const stored=await page.evaluate(uid=>JSON.parse(sessionStorage.getItem('gradeflow-v1-import-qa:'+uid)),uid);
+   assert.deepEqual(stored,{version:1,uid,payload:originalRequest});
+   await page.reload();
+   await option('SYN-English').selectOption('SYN-English',{timeout:60000});
+   await option('SYN-room-B').selectOption('SYN-room-B');
+   await option('SYN-work').selectOption('SYN-work');
+   await summary.click();
+   await page.getByText(/มีรายการนำเข้าค้างในงานอื่นของบัญชีนี้/).waitFor();
+   assert.equal(await page.getByRole('button',{name:'ตรวจผล/ซิงก์ซ้ำด้วยรายการเดิม'}).count(),0);
+   assert.equal(await page.getByRole('button',{name:'ยืนยันนำเข้าคะแนน (Emulator)',exact:true}).count(),0);
+   await option('SYN-room-A').selectOption('SYN-room-A');
+   await option('SYN-work').selectOption('SYN-work');
+   await summary.click();
+   await page.getByText(/พบรายการเดิมที่ยังรอตรวจผล/).waitFor();
    const replayPromise=page.waitForResponse(r=>r.url()===intercept&&r.request().method()==='POST');
    await page.getByRole('button',{name:'ตรวจผล/ซิงก์ซ้ำด้วยรายการเดิม'}).click();
-   const replay=await replayPromise;assert.equal(replay.status(),200);assert.deepEqual(await replay.json(),{committed:2,replayed:true,portalSync:'acknowledged'});
+   const replay=await replayPromise;assert.deepEqual(replay.request().postDataJSON(),originalRequest);assert.equal(replay.status(),200);assert.deepEqual(await replay.json(),{committed:2,replayed:true,portalSync:'acknowledged'});
    await page.getByText(/บันทึกคะแนนแล้ว 2 รายการ · ระบบซิงก์ตอบรับแล้ว/).waitFor();
    assert.equal((await work(A).collection('importReceipts').get()).size,1);
    assert.equal((await old.collection('history').get()).size,1);
    assert.equal((await work(B).collection('submissions').get()).size,0);
-   console.log('PASS actual Scanner XLSX confirm, authenticated atomic save, lost response and identical receipt retry '+viewport.width);
+   assert.equal(await page.evaluate(uid=>sessionStorage.getItem('gradeflow-v1-import-qa:'+uid),uid),null);
+   console.log('PASS actual Scanner XLSX confirm, authenticated atomic save, lost response, reload, scope isolation and identical receipt retry '+viewport.width);
    assert.deepEqual(blocked,[],'Unexpected network origin in browser');
   }catch(e){console.log('Synthetic browser body: '+(await ctx.pages()[0]?.locator('body').innerText().catch(()=>'' )??'').slice(0,3500));throw e;}finally{await ctx.close();}
  }
