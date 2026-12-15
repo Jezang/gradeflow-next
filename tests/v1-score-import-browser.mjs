@@ -36,6 +36,7 @@ try{
  let ready=false;
  for(let i=0;i<90;i++){try{const response=await fetch(origin+'/qa-v1-import-local',{signal:AbortSignal.timeout(20000)});if(response.ok){ready=true;break}}catch{}await new Promise(r=>setTimeout(r,1000));}
  assert.ok(ready,'Next local server not ready');
+ const disabled=await fetch(origin+'/api/score-import',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});assert.equal(disabled.status,503);console.log('PASS default disabled API '+engine);
  browser=await (engine==='webkit'?webkit:chromium).launch({headless:true});
  for(const viewport of [{width:1280,height:900},{width:390,height:844}]){
   const ctx=await browser.newContext({viewport});

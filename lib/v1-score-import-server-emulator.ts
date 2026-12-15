@@ -1,4 +1,4 @@
-// Isolated server-transaction experiment. No route imports this module.
+// Emulator-only server transaction. Production is intentionally not implemented.
 // Never accept an actor from a request body: a future route must verify a revoked-aware ID token.
 import {createHash} from 'node:crypto';
 import type {App} from 'firebase-admin/app';
@@ -19,11 +19,12 @@ function readPrior(data:FirebaseFirestore.DocumentData,max:number):Prior{
  return p;
 }
 function same(a:Prior,b:Prior){return a.submitted===b.submitted&&a.score===b.score&&a.auditId===b.auditId&&a.updatedAt.seconds===b.updatedAt.seconds&&a.updatedAt.nanoseconds===b.updatedAt.nanoseconds;}
-function requireEmulator(app:App){
- if(app.options.projectId!=='demo-gradeflow-import'||!/^(127\.0\.0\.1|localhost):[1-9]\d{0,4}$/.test(process.env.FIRESTORE_EMULATOR_HOST??'')||process.env.VERCEL==='1'||process.env.NODE_ENV==='production')throw Error('isolated loopback emulator only');
+export type ImportEmulatorProject='demo-gradeflow-import'|'demo-gradeflow';
+function requireEmulator(app:App,project:ImportEmulatorProject){
+ if(!['demo-gradeflow-import','demo-gradeflow'].includes(project)||app.options.projectId!==project||!/^(127\.0\.0\.1|localhost):[1-9]\d{0,4}$/.test(process.env.FIRESTORE_EMULATOR_HOST??'')||process.env.VERCEL==='1'||process.env.NODE_ENV==='production')throw Error('isolated loopback emulator only');
 }
-export async function commitServerImportEmulator(app:App,verifiedActor:string,input:ServerImport){
- requireEmulator(app);
+export async function commitServerImportEmulator(app:App,verifiedActor:string,input:ServerImport,project:ImportEmulatorProject='demo-gradeflow-import'){
+ requireEmulator(app,project);
  const {courseId,workId,roomId,subjectId,termId,maxScore,operationId,allowUpdates,rows}=input;
  if(![verifiedActor,courseId,workId,roomId,subjectId,termId,operationId].every(safe)||!Number.isFinite(maxScore)||maxScore<=0||maxScore>1000||typeof allowUpdates!=='boolean'||!Array.isArray(rows)||rows.length<1||rows.length>50||new Set(rows.map(r=>r.id)).size!==rows.length||rows.some(r=>!safe(r.id)||!validScore(r.score,maxScore)||(r.expected!==null&&(!allowUpdates||!validPrior(r.expected,maxScore)))))throw Error('invalid import');
  // Canonical fingerprint binds the receipt to actor, complete scope, consent and scores.

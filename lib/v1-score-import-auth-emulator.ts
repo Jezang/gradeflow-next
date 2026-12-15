@@ -1,14 +1,16 @@
-// Test-only request boundary. No Next.js API route imports this module.
+// Synthetic request boundary, callable only with an isolated loopback emulator.
 import type {App} from 'firebase-admin/app';
 import {getAuth} from 'firebase-admin/auth';
-import {commitServerImportEmulator,type ServerImport} from './v1-score-import-server-emulator.ts';
+import {getFirestore} from 'firebase-admin/firestore';
+import {syncPublishedStudentWork} from './student-auto-sync.ts';
+import {commitServerImportEmulator,type ServerImport,type ImportEmulatorProject} from './v1-score-import-server-emulator.ts';
 
 const limit=64*1024;
 const keys=(v:unknown,expected:string[]):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===expected.length&&expected.every(k=>Object.prototype.hasOwnProperty.call(v,k));
 const id=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,180}$/.test(v)&&!/^__.*__$/.test(v);
 const loopback=(host:string|undefined)=>{const m=/^127\.0\.0\.1:([1-9]\d{0,4})$/.exec(host??'');return !!m&&Number(m[1])<=65535};
-function enabled(app:App){
- return app.options.projectId==='demo-gradeflow-import'&&loopback(process.env.FIRESTORE_EMULATOR_HOST)&&loopback(process.env.FIREBASE_AUTH_EMULATOR_HOST)&&process.env.VERCEL!=='1'&&process.env.NODE_ENV!=='production';
+function enabled(app:App,project:ImportEmulatorProject){
+ return ['demo-gradeflow-import','demo-gradeflow'].includes(project)&&app.options.projectId===project&&loopback(process.env.FIRESTORE_EMULATOR_HOST)&&loopback(process.env.FIREBASE_AUTH_EMULATOR_HOST)&&process.env.VERCEL!=='1'&&process.env.NODE_ENV!=='production';
 }
 async function boundedJson(request:Request):Promise<unknown>{
  if(!request.body)throw Error('body required');
@@ -38,9 +40,9 @@ function parse(input:unknown):ServerImport|null{
  return input as unknown as ServerImport;
 }
 const response=(status:number,value:unknown)=>Response.json(value,{status,headers:{'Cache-Control':'no-store'}});
-export async function handleSyntheticImport(app:App,request:Request):Promise<Response>{
+export async function handleSyntheticImport(app:App,request:Request,project:ImportEmulatorProject='demo-gradeflow-import',sync=false):Promise<Response>{
  // Must be the same isolated project in both emulators; never uses a production credential.
- if(!enabled(app)||new URL(request.url).hostname!=='127.0.0.1')return response(503,{error:'disabled'});
+ if(!enabled(app,project)||new URL(request.url).hostname!=='127.0.0.1')return response(503,{error:'disabled'});
  if(request.method!=='POST')return response(405,{error:'method'});
  if(request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json')return response(415,{error:'content-type'});
  const token=/^Bearer ([^\s,]+)$/.exec(request.headers.get('authorization')??'')?.[1];
@@ -55,8 +57,19 @@ export async function handleSyntheticImport(app:App,request:Request):Promise<Res
  try{input=parse(await boundedJson(request));}catch{return response(400,{error:'invalid input'});}
  if(!input)return response(400,{error:'invalid input'});
  try{
-  const result=await commitServerImportEmulator(app,actor,input);
-  return response(200,{...result,portalSync:'not-attempted'});
+  const result=await commitServerImportEmulator(app,actor,input,project);
+  let portalSync:'not-attempted'|'acknowledged'|'retry-needed'='not-attempted';
+  if(sync){
+   portalSync='acknowledged';
+   try{
+    const db=getFirestore(app);
+    for(let i=0;i<input.rows.length;i+=12){
+     const settled=await Promise.allSettled(input.rows.slice(i,i+12).map(r=>syncPublishedStudentWork(db,actor,input!.courseId,input!.workId,r.id)));
+     if(settled.some(r=>r.status==='rejected'))portalSync='retry-needed';
+    }
+   }catch{portalSync='retry-needed';}
+  }
+  return response(200,{...result,portalSync});
  }catch(e){
   const msg=e instanceof Error?e.message:'';
   if(['forbidden actor','inactive course teacher'].includes(msg))return response(403,{error:'forbidden'});

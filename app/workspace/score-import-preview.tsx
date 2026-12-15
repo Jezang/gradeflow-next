@@ -1,13 +1,23 @@
 'use client';
 import {useRef,useState} from 'react';
 import {MAX_CSV_BYTES,parseScoreCsv,mapScoreRows,previewScoreImport,type ParsedScoreFile,type RosterRow,type SubmissionRow} from '../../lib/v1-score-import-preview';
-type Props={title:string;scope:string;targetMax:number;roster:RosterRow[];submissions:SubmissionRow[];ready:boolean};
+import {firebaseServices} from '../../lib/firebase';
+import type {ServerImport} from '../../lib/v1-score-import-server-emulator';
+type Revision={seconds:number;nanoseconds:number};
+type SaveScope={uid:string;courseId:string;workId:string;roomId:string;subjectId:string;termId:string;setBusy:(v:boolean)=>void};
+type Props={title:string;scope:string;targetMax:number;roster:RosterRow[];submissions:(SubmissionRow&{updatedAt?:Revision})[];ready:boolean;saveScope?:SaveScope};
 const labels:Record<string,string>={'invalid-id':'รหัสไม่ถูกต้อง','duplicate-id':'รหัสซ้ำ','unknown-or-inactive-id':'ไม่มีรายชื่อหรือถูกถอน','blank-score':'ช่องว่าง — ข้าม','invalid-score':'คะแนนไม่ถูกต้อง','unchanged':'คะแนนเท่าเดิม','existing-record-requires-confirmation':'มีคะแนนเดิม — ต้องยืนยัน'};
-export default function ScoreImportPreview({title,scope,targetMax,roster,submissions,ready}:Props){
+export default function ScoreImportPreview({title,scope,targetMax,roster,submissions,ready,saveScope}:Props){
  const [file,setFile]=useState<ParsedScoreFile|null>(null),[idCol,setIdCol]=useState(-1),[scoreCol,setScoreCol]=useState(-1),[sourceMax,setSourceMax]=useState(String(targetMax)),[allowUpdates,setAllowUpdates]=useState(false),[error,setError]=useState('');
  const revision=useRef(0);
+ const [confirmed,setConfirmed]=useState(''),[saveMessage,setSaveMessage]=useState(''),[inFlight,setInFlight]=useState(false),[pending,setPending]=useState<ServerImport|null>(null);
+ const frozen=useRef<ServerImport|null>(null),sending=useRef(false);
+ const saveEnabled=!!saveScope&&process.env.NEXT_PUBLIC_GRADEFLOW_FIREBASE_MODE==='emulator'&&process.env.NEXT_PUBLIC_V1_SCORE_IMPORT_EMULATOR_ENABLED==='true';
+ const locked=pending!==null;
+
  async function read(f:File|undefined){
-  const request=++revision.current;setFile(null);setIdCol(-1);setScoreCol(-1);setError('');setAllowUpdates(false);
+  if(frozen.current)return;
+  const request=++revision.current;setConfirmed('');setSaveMessage('');setFile(null);setIdCol(-1);setScoreCol(-1);setError('');setAllowUpdates(false);
   if(!f)return;
   try{
    if(!/\.(csv|xlsx)$/i.test(f.name)||f.size>MAX_CSV_BYTES)throw Error('รองรับ CSV / XLSX ไม่เกิน 2 MB');
@@ -24,15 +34,53 @@ export default function ScoreImportPreview({title,scope,targetMax,roster,submiss
   try{preview=previewScoreImport({rows:mapScoreRows(file,idCol,scoreCol),roster,submissions,targetMax,sourceMax:Number(sourceMax),allowUpdates})}
   catch{previewError='ตรวจการจับคู่คอลัมน์และคะแนนเต็ม'}
  }
+ const changes=preview?.rows.filter(r=>r.status==='create'||r.status==='update')??[];
+ const revisionsValid=changes.every(r=>r.expected===null||!!submissions.find(s=>s.id===r.id)?.updatedAt);
+ const signature=JSON.stringify({scope,title,targetMax,idCol,scoreCol,sourceMax,allowUpdates,changes,prior:changes.map(r=>submissions.find(s=>s.id===r.id)?.updatedAt??null)});
+ const canSave=saveEnabled&&ready&&!locked&&!!preview&&!preview.errors&&changes.length>0&&changes.length<=50&&revisionsValid;
+ async function send(retry=false){
+  if(!saveEnabled||!saveScope||sending.current)return;
+  let payload=frozen.current;
+  if(!retry){
+   if(!canSave||confirmed!==signature)return;
+   payload={courseId:saveScope.courseId,workId:saveScope.workId,roomId:saveScope.roomId,subjectId:saveScope.subjectId,termId:saveScope.termId,maxScore:targetMax,operationId:crypto.randomUUID(),allowUpdates,rows:changes.map(r=>({id:r.id,score:r.score!,expected:r.expected===null?null:{submitted:r.expected!.submitted,score:r.expected!.score,auditId:r.expected!.auditId??null,updatedAt:submissions.find(s=>s.id===r.id)!.updatedAt!}}))};
+   frozen.current=payload;setPending(payload);
+  }
+  if(!payload)return;
+  sending.current=true;setInFlight(true);saveScope.setBusy(true);setSaveMessage('กำลังตรวจผลการบันทึก');
+  let unlock=false;
+  try{
+   const user=firebaseServices().auth.currentUser;
+   if(!user||user.uid!==saveScope.uid)throw Error('account changed');
+   const token=await user.getIdToken();
+   const response=await fetch('/api/score-import',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(payload),cache:'no-store',signal:AbortSignal.timeout(45000)});
+   if(!response.ok){
+    // A first known 4xx rejection has no commit. After ambiguous outcome retain the exact request.
+    if(!retry&&[400,401,403,409,415].includes(response.status)){unlock=true;setSaveMessage('ไม่บันทึก: ข้อมูลเปลี่ยนหรือสิทธิ์ไม่เพียงพอ กรุณาตรวจตัวอย่างใหม่');setConfirmed('');return;}
+    throw Error('unknown outcome');
+   }
+   const result=await response.json();
+   if(result.committed!==payload.rows.length||typeof result.replayed!=='boolean'||!['acknowledged','retry-needed'].includes(result.portalSync))throw Error('unknown outcome');
+   if(result.portalSync==='retry-needed'){setSaveMessage('บันทึกคะแนนแล้ว '+result.committed+' รายการ · ซิงก์ไม่ครบ กดตรวจผล/ซิงก์ซ้ำด้วยรายการเดิม');return;}
+   setSaveMessage('บันทึกคะแนนแล้ว '+result.committed+' รายการ · ระบบซิงก์ตอบรับแล้ว (ยังไม่ยืนยันการมองเห็นของนักเรียน)');
+   unlock=true;setFile(null);setConfirmed('');setAllowUpdates(false);
+  }catch{setSaveMessage('ยังยืนยันผลไม่ได้ · กดตรวจผล/ซิงก์ซ้ำด้วยรายการเดิม ห้ามเริ่มนำเข้าใหม่');}
+  finally{sending.current=false;setInFlight(false);if(unlock){frozen.current=null;setPending(null);saveScope.setBusy(false);}}
+ }
  return <details className="panel checking-tools"><summary>นำเข้าคะแนน CSV / XLSX · ตรวจตัวอย่างเท่านั้น (V1.1)</summary>
- <p>RELEASE HOLD — ยังไม่บันทึกคะแนนและไม่ซิงก์ Student Portal</p><p>{scope} · {title} · {targetMax} คะแนน</p>
+ <p>{saveEnabled?'SYNTHETIC ONLY — บันทึกได้ใน Emulator เท่านั้น':'RELEASE HOLD — ยังไม่บันทึกคะแนนและไม่ซิงก์ Student Portal'}</p><p>{scope} · {title} · {targetMax} คะแนน</p>
  {!ready&&<p role="status">รอข้อมูลรายชื่อและคะแนนที่ยืนยันจากเซิร์ฟเวอร์</p>}
- <label>เลือกไฟล์ CSV / ZipGrade (UTF-8) หรือ XLSX<input type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={!ready} onChange={e=>{void read(e.target.files?.[0]);e.target.value=''}}/></label>
+ <label>เลือกไฟล์ CSV / ZipGrade (UTF-8) หรือ XLSX<input type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={!ready||locked} onChange={e=>{void read(e.target.files?.[0]);e.target.value=''}}/></label>
  {error&&<p role="alert">{error}</p>}
- {file&&<><div className="filters"><label>คอลัมน์รหัส<select value={idCol} onChange={e=>setIdCol(Number(e.target.value))}><option value={-1}>เลือก</option>{file.header.map((h,i)=><option key={i} value={i}>{h}</option>)}</select></label><label>คอลัมน์คะแนน<select value={scoreCol} onChange={e=>setScoreCol(Number(e.target.value))}><option value={-1}>เลือก</option>{file.header.map((h,i)=><option key={i} value={i}>{h}</option>)}</select></label><label>คะแนนเต็มในไฟล์<input type="number" min="0.01" step="any" value={sourceMax} onChange={e=>setSourceMax(e.target.value)}/></label></div>
- <label><input type="checkbox" checked={allowUpdates} onChange={e=>setAllowUpdates(e.target.checked)}/> แสดงตัวอย่างการเปลี่ยนคะแนนเดิม (ไม่บันทึก)</label>
+ {file&&<><div className="filters"><label>คอลัมน์รหัส<select disabled={locked} value={idCol} onChange={e=>setIdCol(Number(e.target.value))}><option value={-1}>เลือก</option>{file.header.map((h,i)=><option key={i} value={i}>{h}</option>)}</select></label><label>คอลัมน์คะแนน<select disabled={locked} value={scoreCol} onChange={e=>setScoreCol(Number(e.target.value))}><option value={-1}>เลือก</option>{file.header.map((h,i)=><option key={i} value={i}>{h}</option>)}</select></label><label>คะแนนเต็มในไฟล์<input type="number" disabled={locked} min="0.01" step="any" value={sourceMax} onChange={e=>setSourceMax(e.target.value)}/></label></div>
+ <label><input type="checkbox" disabled={locked} checked={allowUpdates} onChange={e=>setAllowUpdates(e.target.checked)}/> แสดงตัวอย่างการเปลี่ยนคะแนนเดิม (ไม่บันทึก)</label>
  {previewError&&<p role="alert">{previewError}</p>}
  {preview&&<><p role="status">รายการที่เสนอ {preview.proposedChanges} · ข้อผิดพลาด {preview.errors} · ยังไม่เขียนฐานข้อมูล</p><div className="score-table-scroll" role="region" aria-label="ตัวอย่างนำเข้าคะแนน" tabIndex={0}><table className="sakura-score-table"><thead><tr><th>รายการ</th><th>รหัส</th><th>คะแนนเดิม</th><th>คะแนนใหม่</th><th>สถานะ</th></tr></thead><tbody>{preview.rows.map((r,i)=><tr key={i}><td>{r.row}</td><td>{r.id}</td><td>{submissions.find(s=>s.id===r.id)?.score??'—'}</td><td>{r.score??'—'}</td><td>{r.reason?labels[r.reason]??r.reason:r.status==='update'?'แก้ไข (ตัวอย่าง)':'เพิ่ม (ตัวอย่าง)'}</td></tr>)}</tbody></table></div></>}
- <button type="button" onClick={()=>{revision.current++;setFile(null);setAllowUpdates(false);setError('')}}>ล้างตัวอย่าง</button></>}
- <small>XLSX: ใช้ชีตแรกและรหัสนักเรียนแบบข้อความ · Atomic Save ยังไม่เปิดใช้</small></details>
+ <button type="button" disabled={locked} onClick={()=>{revision.current++;setFile(null);setAllowUpdates(false);setError('');setConfirmed('');setSaveMessage('')}}>ล้างตัวอย่าง</button></>}
+ {saveEnabled&&<>{canSave&&<><label><input type="checkbox" checked={confirmed===signature} onChange={e=>setConfirmed(e.target.checked?signature:'')}/> ยืนยันรายการและคะแนนในตัวอย่างนี้ (Emulator)</label><button type="button" disabled={confirmed!==signature} onClick={()=>void send()}>ยืนยันนำเข้าคะแนน (Emulator)</button></>}
+ {preview&&changes.length>50&&<p>เกิน 50 รายการ — ไม่แบ่งบันทึกอัตโนมัติ</p>}
+ {preview&&!revisionsValid&&<p>ข้อมูลคะแนนเดิมไม่มีเวลารุ่นที่ตรวจสอบได้</p>}
+ {pending&&<button type="button" disabled={inFlight} onClick={()=>void send(true)}>ตรวจผล/ซิงก์ซ้ำด้วยรายการเดิม</button>}
+ {saveMessage&&<p role="status">{saveMessage}</p>}</>}
+ <small>XLSX: ใช้ชีตแรกและรหัสนักเรียนแบบข้อความ · {saveEnabled?'Atomic Save — Emulator only':'Atomic Save ยังไม่เปิดใช้'}</small></details>
 }

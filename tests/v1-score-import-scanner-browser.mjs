@@ -34,12 +34,17 @@ try{
  const file={name:'synthetic.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:Buffer.from(await workbook.xlsx.writeBuffer())};
  await mkdir(route);created=true;
  await writeFile(route+'/page.tsx',await readFile('tests/fixtures/v1-score-import-scanner-harness.txt','utf8'),{flag:'wx'});
- server=spawn('npm',['run','dev','--','--hostname','127.0.0.1','--port','3100'],{stdio:'inherit',detached:true,env:{...process.env,VERCEL:'0',NEXT_PUBLIC_STUDENT_PORTAL_DEMO_EMULATORS:'true'}});
+ server=spawn('npm',['run','dev','--','--hostname','127.0.0.1','--port','3100'],{stdio:'inherit',detached:true,env:{...process.env,VERCEL:'0',NEXT_PUBLIC_STUDENT_PORTAL_DEMO_EMULATORS:'true',NEXT_PUBLIC_V1_SCORE_IMPORT_EMULATOR_ENABLED:'true',V1_SCORE_IMPORT_EMULATOR_ENABLED:'true'}});
  let ready=false;
  for(let i=0;i<90;i++){try{const r=await fetch(origin+'/qa-v1-import-scanner-local',{signal:AbortSignal.timeout(20000)});if(r.ok){ready=true;break}}catch{}await new Promise(r=>setTimeout(r,1000));}
  assert.ok(ready,'Next dev server not ready');
  browser=await chromium.launch({headless:true});
  for(const viewport of [{width:1280,height:900},{width:390,height:844}]){
+  // Reset only this synthetic fixture between viewport runs.
+  for(const doc of (await work(A).collection('importReceipts').get()).docs)await doc.ref.delete();
+  for(const doc of (await old.collection('history').get()).docs)await doc.ref.delete();
+  await old.set(before);await work(A).collection('submissions').doc('00123').delete();
+  await db.doc('portalConfig/student').set({enabled:false});
   const ctx=await browser.newContext({viewport,permissions:['clipboard-read','clipboard-write']});
   const blocked=[];
   await ctx.route('**/*',r=>{const url=new URL(r.request().url());if(['data:','blob:','about:'].includes(url.protocol)||url.protocol==='http:'&&url.hostname==='127.0.0.1'&&['3100','8080','9099'].includes(url.port))return r.continue();blocked.push(url.origin);return r.abort()});
@@ -91,6 +96,37 @@ try{
    });
    assert.deepEqual(payload,{plain:'0\n20\n',rows:['0','20','']});
    console.log('PASS actual Chromium clipboard HTML/plain including trailing blank '+viewport.width);
+   // Now exercise the real default-disabled API in the explicitly enabled local emulator.
+   await option('SYN-room-A').selectOption('SYN-room-A');
+   await option('SYN-work').selectOption('SYN-work');
+   await summary.click();
+   await page.waitForFunction(()=>Array.from(document.querySelectorAll('input[type=file]')).some(x=>!x.disabled),{},{timeout:30000});
+   await input.setInputFiles(file);await count(0,1);
+   await page.getByRole('checkbox',{name:'แสดงตัวอย่างการเปลี่ยนคะแนนเดิม (ไม่บันทึก)'}).check();await count(2,0);
+   const save=page.getByRole('button',{name:'ยืนยันนำเข้าคะแนน (Emulator)',exact:true});
+   assert.equal(await save.isDisabled(),true);
+   await page.getByRole('checkbox',{name:'ยืนยันรายการและคะแนนในตัวอย่างนี้ (Emulator)'}).check();
+   let first;
+   const intercept=origin+'/api/score-import';
+   await page.route(intercept,async r=>{first=await r.fetch();await r.abort();});
+   await save.click();
+   await page.getByText(/ยังยืนยันผลไม่ได้/).waitFor({timeout:60000});
+   assert.equal(first.status(),200);
+   const firstBody=await first.json();assert.equal(firstBody.committed,2);assert.equal(firstBody.portalSync,'retry-needed');
+   assert.equal((await work(A).collection('submissions').doc('00123').get()).get('score'),0);
+   assert.equal((await old.get()).get('score'),20);
+   assert.equal((await old.collection('history').get()).size,1);
+   const receipts=await work(A).collection('importReceipts').get();assert.equal(receipts.size,1);
+   await db.doc('portalConfig/student').set({enabled:true});
+   await page.unroute(intercept);
+   const replayPromise=page.waitForResponse(r=>r.url()===intercept&&r.request().method()==='POST');
+   await page.getByRole('button',{name:'ตรวจผล/ซิงก์ซ้ำด้วยรายการเดิม'}).click();
+   const replay=await replayPromise;assert.equal(replay.status(),200);assert.deepEqual(await replay.json(),{committed:2,replayed:true,portalSync:'acknowledged'});
+   await page.getByText(/บันทึกคะแนนแล้ว 2 รายการ · ระบบซิงก์ตอบรับแล้ว/).waitFor();
+   assert.equal((await work(A).collection('importReceipts').get()).size,1);
+   assert.equal((await old.collection('history').get()).size,1);
+   assert.equal((await work(B).collection('submissions').get()).size,0);
+   console.log('PASS actual Scanner XLSX confirm, authenticated atomic save, lost response and identical receipt retry '+viewport.width);
    assert.deepEqual(blocked,[],'Unexpected network origin in browser');
   }catch(e){console.log('Synthetic browser body: '+(await ctx.pages()[0]?.locator('body').innerText().catch(()=>'' )??'').slice(0,3500));throw e;}finally{await ctx.close();}
  }
