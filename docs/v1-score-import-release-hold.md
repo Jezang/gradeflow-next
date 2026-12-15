@@ -6,3 +6,6 @@ This commit integrates only the Phase 7 CSV validation/preview into V1 Scanner. 
 
 ## XLSX preview increment
 Browser-only restricted XLSX parser adapted from inspected Phase 7 checkpoint. First worksheet only, no formula evaluation, numeric IDs rejected by mapping validation, no fallback. Added ZIP-invalid/oversize and typed mapping tests; actual browser integration/security fixture tests on this exact commit remain outstanding. This is still preview-only. No changes to Firestore, authorization or sync routes.
+
+## Atomic transaction emulator candidate
+Added a demo-gradeflow-only Firestore Web SDK candidate, not wired to the UI or API. It uses V1 submissions and existing paired history Rules, checks scope/roster and expected update time, performs all reads before writes, and rejects stale retries. Existing Rules are unmodified. The 50-row probe ceiling is not an approved production cap. Added actual emulator probes for 1/2/3/4/5/8/12/20/40/50 creates and edits, with atomic rollback verification and diagnostic logs. Need exact SHA CI, inspect the probe results, mixed/admin cases, durable receipt / unknown outcome handling, and a practical whole-class architecture before any production write path. The probe uses only synthetic fixtures and does not access a real Firebase project.

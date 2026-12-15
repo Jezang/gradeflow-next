@@ -215,3 +215,70 @@ test('group metadata updates are scoped, audited, nondecreasing and preserve sco
  await assertFails(updateDoc(ref(teacher),{...change,maxScore:19}));
  await assertFails(updateDoc(doc(teacher,'teachingAssignments',cid,'work','shared-bulk-id'),change));
 });
+
+ 
+// V1.1 candidate uses the actual V1 Firestore Rules and the same local emulator.
+// No network access to production, no Admin SDK bypass for the tested writes.
+import {commitSyntheticImport,importPrior} from '../lib/v1-score-import-atomic.ts';
+const importFixture=async(tag,n,existing=false)=>{
+ const courseId='SYN-import-'+tag,workId='SYN-work',roomId='SYN-room',subjectId='SYN-English',termId='SYN-term';
+ const ids=Array.from({length:n},(_,i)=>'SYN-'+String(i+1).padStart(3,'0'));
+ await env.withSecurityRulesDisabled(async ctx=>{
+  const d=ctx.firestore(),c=doc(d,'teachingAssignments',courseId),w=doc(c,'work',workId);
+  const batch=writeBatch(d);
+  batch.set(c,{teacherUid:'teacher',active:true,roomId,subjectId,termId});
+  batch.set(w,{active:true,maxScore:20,title:'Synthetic import'});
+  for(const id of ids){
+   batch.set(doc(c,'roster',id),{studentId:id,name:'Synthetic only',active:true});
+   if(existing)batch.set(doc(w,'submissions',id),{studentId:id,submitted:true,score:5,updatedBy:'teacher',updatedAt:Timestamp.fromMillis(1000)});
+  }
+  await batch.commit();
+ });
+ const input={actor:'teacher',courseId,workId,roomId,subjectId,termId,maxScore:20,operationId:'SYN-'+tag,rows:ids.map(id=>({id,score:0,expected:existing?{submitted:true,score:5,auditId:null,updatedAt:{seconds:1,nanoseconds:0}}:null}))};
+ return {input,ids,sub:(d,id)=>doc(d,'teachingAssignments',courseId,'work',workId,'submissions',id),roster:(d,id)=>doc(d,'teachingAssignments',courseId,'roster',id)};
+};
+test('V1.1 emulator: create zero and stale retry without duplicate write',async()=>{
+ const f=await importFixture('create',1),d=db('teacher');
+ assert.deepEqual(await assertSucceeds(commitSyntheticImport(d,f.input)),{committed:1});
+ const prior=await getDoc(f.sub(d,f.ids[0]));assert.equal(prior.data().score,0);
+ await assert.rejects(commitSyntheticImport(d,f.input));
+ const after=await getDoc(f.sub(d,f.ids[0]));assert.deepEqual(importPrior(after.data()),importPrior(prior.data()));
+});
+test('V1.1 emulator: edit retains audit and refuses stale expected revision',async()=>{
+ const f=await importFixture('edit',1,true),d=db('teacher'),ref=f.sub(d,f.ids[0]);
+ await assertSucceeds(commitSyntheticImport(d,f.input));
+ const after=(await getDoc(ref)).data(),audit=(await getDoc(doc(ref,'history','import_'+f.input.operationId))).data();
+ assert.equal(after.score,0);assert.equal(audit.beforeScore,5);assert.equal(audit.afterScore,0);assert.equal(audit.actor,'teacher');
+ await assert.rejects(commitSyntheticImport(d,f.input));
+ assert.equal((await getDocs(collection(ref,'history'))).size,1);
+});
+test('V1.1 emulator: withdrawal, changed scope and unauthorized actor leave all scores unchanged',async()=>{
+ const f=await importFixture('reject',2),d=db('teacher');
+ await env.withSecurityRulesDisabled(c=>updateDoc(f.roster(c.firestore(),f.ids[1]),{active:false}));
+ await assert.rejects(commitSyntheticImport(d,f.input));
+ await assert.rejects(commitSyntheticImport(d,{...f.input,maxScore:19}));
+ await assert.rejects(commitSyntheticImport(db('candidate'),{...f.input,actor:'candidate'}));
+ await assert.rejects(commitSyntheticImport(env.unauthenticatedContext().firestore(),f.input));
+ for(const id of f.ids)assert.equal((await getDoc(f.sub(d,id))).exists(),false);
+});
+test('V1.1 emulator: atomic rollback if second existing submission is stale',async()=>{
+ const f=await importFixture('stale',2,true),d=db('teacher');
+ await env.withSecurityRulesDisabled(c=>updateDoc(f.sub(c.firestore(),f.ids[1]),{updatedAt:Timestamp.fromMillis(2000)}));
+ await assert.rejects(commitSyntheticImport(d,f.input));
+ for(const id of f.ids){const ref=f.sub(d,id);assert.equal((await getDoc(ref)).data().score,5);assert.equal((await getDocs(collection(ref,'history'))).size,0);}
+});
+test('V1.1 emulator: probe actual Rules limits, no partial commits (not a production limit)',async(t)=>{
+ const d=db('teacher');let successes={create:0,edit:0};
+ for(const existing of [false,true]){
+  const kind=existing?'edit':'create';
+  for(const n of [1,2,3,4,5,8,12,20,40,50]){
+   const f=await importFixture('probe-'+kind+'-'+n,n,existing);
+   let committed=false;try{await commitSyntheticImport(d,f.input);committed=true;}catch(e){if(e?.code!=='permission-denied')throw e;}
+   for(const id of f.ids){const ref=f.sub(d,id),s=await getDoc(ref);if(committed){assert.equal(s.data().score,0);if(existing)assert.equal((await getDoc(doc(ref,'history','import_'+f.input.operationId))).exists(),true);}else{assert.equal(s.exists(),existing);if(existing){assert.equal(s.data().score,5);assert.equal((await getDoc(doc(ref,'history','import_'+f.input.operationId))).exists(),false);}}}
+   t.diagnostic('V1_IMPORT_RULES_PROBE '+kind+' '+n+' '+(committed?'COMMITTED':'DENIED_ATOMIC'));
+   if(committed)successes[kind]=Math.max(successes[kind],n);
+  }
+ }
+ assert.ok(successes.create>=1&&successes.edit>=1,'at least one create and edit must succeed');
+ t.diagnostic('V1_IMPORT_RULES_PROBE_MAX_TESTED '+JSON.stringify(successes));
+});
