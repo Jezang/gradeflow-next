@@ -13,3 +13,7 @@ test('V1 scaling and full score',()=>{assert.equal(p([r('00123',1)],{sourceMax:3
 test('V1 unchanged and explicit preview of overwrite',()=>{const e={submissions:[{id:'00123',submitted:true,score:9,auditId:'old'}]};assert.equal(p([r('00123',9)],e).rows[0].reason,'unchanged');assert.equal(p([r('00123',10)],e).errors,1);assert.deepEqual(p([r('00123',10)],{...e,allowUpdates:true}).rows[0].expected,{submitted:true,score:9,auditId:'old'})});
 test('V1 malformed CSV and mapping rejected',()=>{for(const s of ['a,b\n"x,1','a,b\n"x"z,1','a,b\n1','a,a\n1,2','a,b\nfoo\0,1'])assert.throws(()=>parseScoreCsv(s));assert.throws(()=>mapScoreRows(parseScoreCsv('ID,Score\n00123,0'),0,0))});
 test('V1 invalid max and ambiguous snapshot rejected',()=>{assert.throws(()=>p([r('00123',1)],{targetMax:0}));assert.throws(()=>p([r('00123',1)],{roster:[...roster,roster[0]]}))});
+
+import {parseXlsx} from '../lib/v1-score-xlsx-browser.mjs';
+test('V1 XLSX rejects non-ZIP bytes and oversize before XML parsing',async()=>{await assert.rejects(parseXlsx(new ArrayBuffer(22)),/unsupported ZIP/);await assert.rejects(parseXlsx(new ArrayBuffer(2*1024*1024+1)),/file size/)});
+test('V1 XLSX mapping retains numeric ID type and source row',()=>{const rows=mapScoreRows({header:['ID','Score'],body:[[123,0],['00123',0]],rowNumbers:[4,8]},0,1);assert.equal(rows[0].id,123);assert.equal(rows[1].row,8);assert.equal(p(rows).errors,1)});

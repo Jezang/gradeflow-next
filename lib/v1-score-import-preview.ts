@@ -1,6 +1,7 @@
 // V1.1 preview-only adaptation of the synthetic Phase 7 engine.
 // This module does not authorize writes or establish a Firestore transaction limit.
 export type ImportCell = string | number | null;
+export type ParsedScoreFile = {header:string[];body:ImportCell[][];rowNumbers?:number[]};
 export type ImportRow = {row:number;id:ImportCell;score:ImportCell};
 export type RosterRow = {id:string;active:boolean};
 export type SubmissionRow = {id:string;submitted:boolean;score:number|null;auditId?:string|null};
@@ -33,9 +34,9 @@ export function parseScoreCsv(text:string){
  if(body.some(x=>x.length!==header.length))throw Error('inconsistent column count');
  return {header,body};
 }
-export function mapScoreRows(parsed:ReturnType<typeof parseScoreCsv>,idColumn:number,scoreColumn:number):ImportRow[]{
+export function mapScoreRows(parsed:ParsedScoreFile,idColumn:number,scoreColumn:number):ImportRow[]{
  if(!Number.isInteger(idColumn)||!Number.isInteger(scoreColumn)||idColumn===scoreColumn||Math.min(idColumn,scoreColumn)<0||Math.max(idColumn,scoreColumn)>=parsed.header.length)throw Error('invalid mapping');
- return parsed.body.map((row,index)=>({row:index+2,id:row[idColumn],score:row[scoreColumn]}));
+ return parsed.body.map((row,index)=>({row:parsed.rowNumbers?.[index]??index+2,id:row[idColumn],score:row[scoreColumn]}));
 }
 export function previewScoreImport({rows,roster,submissions,targetMax,sourceMax=targetMax,allowUpdates=false}:{rows:ImportRow[];roster:RosterRow[];submissions:SubmissionRow[];targetMax:number;sourceMax?:number;allowUpdates?:boolean}){
  if(rows.length>500||!Number.isFinite(targetMax)||targetMax<=0||targetMax>1000||!Number.isFinite(sourceMax)||sourceMax<=0)throw Error('invalid input');
