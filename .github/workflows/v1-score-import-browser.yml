@@ -37,3 +37,11 @@ jobs:
           npx playwright install --with-deps ${{ matrix.browser }}
       - name: Test actual preview component with local synthetic fixtures
         run: node tests/v1-score-import-browser.mjs ${{ matrix.browser }}
+      - uses: actions/setup-java@v4
+        if: matrix.browser == 'chromium'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Actual Scanner and Clipboard with loopback emulators
+        if: matrix.browser == 'chromium'
+        run: npx --yes firebase-tools@14.27.0 emulators:exec --config firebase.v1-import-qa.json --only auth,firestore --project demo-gradeflow "node tests/v1-score-import-scanner-browser.mjs"

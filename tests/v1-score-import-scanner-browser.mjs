@@ -1,0 +1,102 @@
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {mkdir,writeFile,readFile,rm} from 'node:fs/promises';
+import {initializeApp,deleteApp} from 'firebase-admin/app';
+import {getFirestore} from 'firebase-admin/firestore';
+import {chromium} from 'playwright';
+import ExcelJS from 'exceljs';
+assert.equal(process.env.FIRESTORE_EMULATOR_HOST,'127.0.0.1:8080');
+assert.equal(process.env.FIREBASE_AUTH_EMULATOR_HOST,'127.0.0.1:9099');
+assert.equal(process.env.NEXT_PUBLIC_GRADEFLOW_FIREBASE_MODE,'emulator');
+assert.equal(process.env.STUDENT_PORTAL_SERVER_ENABLED,'false');
+const projectId='demo-gradeflow',origin='http://127.0.0.1:3100';
+const signup=await fetch('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key='+projectId,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:'synthetic-import-scanner@example.test',password:'SyntheticOnly123!',returnSecureToken:true})});
+assert.equal(signup.status,200);const {localId:uid}=await signup.json();assert.ok(uid);
+const app=initializeApp({projectId},'synthetic-scanner-import'),db=getFirestore(app);
+const route='app/qa-v1-import-scanner-local';
+let server,browser,created=false;
+try{
+ const course=room=>db.doc('teachingAssignments/'+uid+'__'+room+'__SYN-English__SYN-term');
+ const A=course('SYN-room-A'),B=course('SYN-room-B');
+ const work=ref=>ref.collection('work').doc('SYN-work');
+ const old=work(A).collection('submissions').doc('SYN-b');
+ const batch=db.batch();
+ batch.set(db.doc('profiles/'+uid),{role:'teacher',active:true,name:'Synthetic teacher',email:'synthetic-import-scanner@example.test'});
+ for(const [ref,room,students] of [[A,'SYN-room-A',['00123','SYN-b']],[B,'SYN-room-B',['SYN-other']]]){
+  batch.set(ref,{teacherUid:uid,roomId:room,subjectId:'SYN-English',termId:'SYN-term',active:true});
+  batch.set(work(ref),{title:'Synthetic work',maxScore:20,active:true});
+  for(const id of students){batch.set(db.doc('students/'+id),{code:id,name:'Synthetic '+id,active:true});batch.set(ref.collection('roster').doc(id),{studentId:id,name:'Synthetic '+id,active:true});}
+ }
+ batch.set(old,{studentId:'SYN-b',submitted:true,score:7,updatedBy:uid,updatedAt:new Date('2026-01-01T00:00:00Z')});
+ await batch.commit();
+ const before=(await old.get()).data();
+ const workbook=new ExcelJS.Workbook(),sheet=workbook.addWorksheet('Synthetic');sheet.addRow(['Student ID','Score']);sheet.addRow(['00123',0]);sheet.addRow(['SYN-b',20]);
+ const file={name:'synthetic.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:Buffer.from(await workbook.xlsx.writeBuffer())};
+ await mkdir(route);created=true;
+ await writeFile(route+'/page.tsx',await readFile('tests/fixtures/v1-score-import-scanner-harness.txt','utf8'),{flag:'wx'});
+ server=spawn('npm',['run','dev','--','--hostname','127.0.0.1','--port','3100'],{stdio:'inherit',detached:true,env:{...process.env,VERCEL:'0',NEXT_PUBLIC_STUDENT_PORTAL_DEMO_EMULATORS:'true'}});
+ let ready=false;
+ for(let i=0;i<90;i++){try{const r=await fetch(origin+'/qa-v1-import-scanner-local',{signal:AbortSignal.timeout(20000)});if(r.ok){ready=true;break}}catch{}await new Promise(r=>setTimeout(r,1000));}
+ assert.ok(ready,'Next dev server not ready');
+ browser=await chromium.launch({headless:true});
+ for(const viewport of [{width:1280,height:900},{width:390,height:844}]){
+  const ctx=await browser.newContext({viewport,permissions:['clipboard-read','clipboard-write']});
+  const blocked=[];
+  await ctx.route('**/*',r=>{const url=new URL(r.request().url());if(['data:','blob:','about:'].includes(url.protocol)||url.protocol==='http:'&&url.hostname==='127.0.0.1'&&['3100','8080','9099'].includes(url.port))return r.continue();blocked.push(url.origin);return r.abort()});
+  try{
+   const page=await ctx.newPage();
+   await page.goto(origin+'/qa-v1-import-scanner-local');
+   const option=value=>page.locator('select').filter({has:page.locator('option[value="'+value+'"]')});
+   const summary=page.getByText('นำเข้าคะแนน CSV / XLSX · ตรวจตัวอย่างเท่านั้น (V1.1)',{exact:true});
+   const table=page.getByRole('region',{name:'ตัวอย่างนำเข้าคะแนน'});
+   const count=(n,e)=>page.getByText('รายการที่เสนอ '+n+' · ข้อผิดพลาด '+e+' · ยังไม่เขียนฐานข้อมูล',{exact:true}).waitFor({timeout:30000});
+   await option('SYN-English').selectOption('SYN-English',{timeout:60000});
+   await option('SYN-room-A').selectOption('SYN-room-A');
+   await option('SYN-work').selectOption('SYN-work');
+   await summary.click();
+   const input=page.locator('input[type=file]');
+   await page.waitForFunction(()=>Array.from(document.querySelectorAll('input[type=file]')).some(x=>!x.disabled),{},{timeout:30000});
+   await input.setInputFiles(file);
+   await count(0,1);
+   await page.getByRole('checkbox',{name:'แสดงตัวอย่างการเปลี่ยนคะแนนเดิม (ไม่บันทึก)'}).check();
+   await count(2,0);
+   assert.deepEqual(await table.getByRole('row').nth(1).getByRole('cell').allTextContents(),['2','00123','—','0','เพิ่ม (ตัวอย่าง)']);
+   assert.deepEqual(await table.getByRole('row').nth(2).getByRole('cell').allTextContents(),['3','SYN-b','7','20','แก้ไข (ตัวอย่าง)']);
+   // A different room must start a new preview and reject the old file's IDs.
+   await option('SYN-room-B').selectOption('SYN-room-B');
+   await table.waitFor({state:'detached'});
+   await option('SYN-work').selectOption('SYN-work');
+   await summary.click();
+   await page.waitForFunction(()=>Array.from(document.querySelectorAll('input[type=file]')).some(x=>!x.disabled),{},{timeout:30000});
+   await input.setInputFiles(file);await count(0,2);
+   assert.equal(await page.getByRole('button',{name:/ยืนยันนำเข้า/}).count(),0);
+   assert.deepEqual((await old.get()).data(),before);
+   assert.equal((await work(A).collection('submissions').doc('00123').get()).exists,false);
+   assert.equal((await work(B).collection('submissions').get()).size,0);
+   assert.equal((await old.collection('history').get()).size,0);
+   console.log('PASS actual Scanner selected-room preview and zero writes '+viewport.width);
+   // Real clipboard API from the existing ScoreSummary, using a separate synthetic fixture.
+   const clipboard=page.getByTestId('clipboard-fixture');
+   const copy=clipboard.getByRole('button',{name:'คัดลอกคอลัมน์คะแนน'});
+   assert.equal(await copy.isDisabled(),true);
+   await clipboard.getByRole('checkbox').check();await page.bringToFront();await copy.click();
+   await clipboard.getByText(/คัดลอก 3 แถวแล้ว/).waitFor();
+   const payload=await page.evaluate(async()=>{
+    const items=await navigator.clipboard.read();
+    const item=items.find(x=>x.types.includes('text/html')&&x.types.includes('text/plain'));
+    if(!item)throw Error('Both clipboard formats required');
+    const html=await(await item.getType('text/html')).text();
+    const plain=await(await item.getType('text/plain')).text();
+    return {plain:plain.replace(/\r\n/g,'\n'),rows:Array.from(new DOMParser().parseFromString(html,'text/html').querySelectorAll('tr')).map(r=>r.textContent)};
+   });
+   assert.deepEqual(payload,{plain:'0\n20\n',rows:['0','20','']});
+   console.log('PASS actual Chromium clipboard HTML/plain including trailing blank '+viewport.width);
+   assert.deepEqual(blocked,[],'Unexpected network origin in browser');
+  }catch(e){console.log('Synthetic browser body: '+(await ctx.pages()[0]?.locator('body').innerText().catch(()=>'' )??'').slice(0,3500));throw e;}finally{await ctx.close();}
+ }
+}finally{
+ await browser?.close();
+ if(server?.pid)try{process.kill(-server.pid,'SIGTERM')}catch{}
+ if(created)await rm(route,{recursive:true,force:true});
+ await db.terminate();await deleteApp(app);
+}
