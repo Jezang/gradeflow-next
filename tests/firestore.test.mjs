@@ -37,7 +37,7 @@ test('portal projections remain inaccessible directly under the current release 
   }
 });
 
-test('advisor scope, deadline and attendance writes are separated from scoring',async()=>{
+test('legacy advisor grants confer no access while course owners retain attendance and scoring',async()=>{
  const owner=db('owner'),teacher=db('teacher'),other=db('candidate'),admin=db('admin');
  const cid='teacher__R1__ENG2__T1',wid='trackingW',student='S1';
  await env.withSecurityRulesDisabled(async c=>{const d=c.firestore();await updateDoc(doc(d,'teachingAssignments',cid),{active:true});await setDoc(doc(d,'rooms','R2'),{code:'R2',name:'R2',active:true});await setDoc(doc(d,'teachingAssignments','outsideTracking'),{teacherUid:'teacher',roomId:'R2',subjectId:'ENG2',termId:'T1',active:true});});
@@ -51,13 +51,14 @@ test('advisor scope, deadline and attendance writes are separated from scoring',
  await assertSucceeds(setDoc(att(teacher),payload));await assertFails(setDoc(att(other),{...payload,updatedBy:'candidate'}));await assertFails(setDoc(att(teacher),{...payload,status:'bad'}));
  await assertFails(getDoc(work(other)));await assertFails(setDoc(grant(other),{roomId:'R1',active:true,updatedBy:'candidate',updatedAt:serverTimestamp()}));
  await assertFails(setDoc(grant(admin),{roomId:'R1',active:true,updatedBy:'admin',updatedAt:serverTimestamp()}));
- await assertSucceeds(setDoc(grant(owner),{roomId:'R1',active:true,updatedBy:'owner',updatedAt:serverTimestamp()}));
- await assertSucceeds(getDoc(work(other)));await assertSucceeds(getDoc(att(other)));await assertSucceeds(getDocs(query(collection(other,'teachingAssignments'),where('roomId','==','R1'),where('active','==',true))));
+ await assertFails(setDoc(grant(owner),{roomId:'R1',active:true,updatedBy:'owner',updatedAt:serverTimestamp()}));
+ await env.withSecurityRulesDisabled(async c=>{await setDoc(grant(c.firestore()),{roomId:'R1',active:true,updatedBy:'owner',updatedAt:serverTimestamp()});});
+ await assertFails(getDoc(work(other)));await assertFails(getDoc(att(other)));await assertFails(getDocs(query(collection(other,'teachingAssignments'),where('roomId','==','R1'),where('active','==',true))));
  await assertFails(getDoc(doc(other,'teachingAssignments','outsideTracking')));await assertFails(setDoc(att(other),{...payload,updatedBy:'candidate'}));
  await assertFails(setDoc(sub(other),{studentId:student,submitted:true,score:10,updatedBy:'candidate',updatedAt:serverTimestamp()}));
  await assertSucceeds(setDoc(sub(teacher),{studentId:student,submitted:true,score:0,updatedBy:'teacher',updatedAt:serverTimestamp()}));
- await assertSucceeds(getDoc(sub(other)));await assertFails(setDoc(att(teacher),payload));
- await assertSucceeds(setDoc(grant(owner),{roomId:'R1',active:false,updatedBy:'owner',updatedAt:serverTimestamp()}));await assertFails(getDoc(work(other)));
+ await assertFails(getDoc(sub(other)));await assertFails(setDoc(att(teacher),payload));
+ await assertFails(getDoc(grant(other)));
 });
 
 test('student identities cannot read or forge bindings, enrollments or another student projection while gated',async()=>{
@@ -82,7 +83,7 @@ test('student identities cannot read or forge bindings, enrollments or another s
  }
 });
 
-test('student projection is default-off, own-only, read-only and revocable',async()=>{
+test('published grades deny direct client reads including old student credentials',async()=>{
  const path=['studentPortalViews','portal-u1','terms','T1','works','W1'];
  const termPath=path.slice(0,4);
  const seed=async(fn)=>env.withSecurityRulesDisabled(c=>fn(c.firestore()));
@@ -102,15 +103,15 @@ test('student projection is default-off, own-only, read-only and revocable',asyn
  await assertFails(getDoc(doc(own,...path)));
  await seed(d=>setDoc(doc(d,'portalConfig','student'),{enabled:true}));
  try{
-  const ownResult=await assertSucceeds(getDoc(doc(own,...path)));
-  if(ownResult.data()?.score!==0)throw Error('Published zero score was lost');
-  await assertSucceeds(getDocs(collection(own,...path.slice(0,3))));
+  await assertFails(getDoc(doc(own,...path)));
+  await assertFails(getDoc(doc(studentSession('portal-u1',{firebase:{sign_in_provider:'google.com'},email:'00001@spw.ac.th',email_verified:true}),...path)));
+  await assertFails(getDocs(collection(own,...path.slice(0,3))));
   await assertFails(getDocs(collection(db('portal-u1'),...path.slice(0,3))));
   await assertFails(getDoc(doc(studentSession('portal-u1',{gradeflowStudentSession:'old-version'}),...path)));
   await assertFails(getDoc(doc(studentSession('portal-u1',{firebase:{sign_in_provider:'password'}}),...path)));
   await assertFails(getDocs(collection(other,...path.slice(0,3))));
   await assertFails(updateDoc(doc(own,...termPath),{label:'changed'}));
-  await assertSucceeds(getDocs(collection(own,...path.slice(0,-1))));
+  await assertFails(getDocs(collection(own,...path.slice(0,-1))));
   await seed(d=>updateDoc(doc(d,'students','portal-s1'),{active:false}));
   await assertFails(getDocs(collection(own,...path.slice(0,3))));
   await assertFails(getDoc(doc(own,...path)));
@@ -133,11 +134,11 @@ test('student projection is default-off, own-only, read-only and revocable',asyn
   const oldSession=studentSession('portal-u1',{auth_time:99});
   const newSession=studentSession('portal-u1',{auth_time:100});
   await assertFails(getDoc(doc(oldSession,...path)));
-  await assertSucceeds(getDoc(doc(newSession,...path)));
+  await assertFails(getDoc(doc(newSession,...path)));
   await seed(d=>setDoc(doc(d,'studentPortalBindings','portal-u1'),{...binding,credentialVersion:'test-version-2',minAuthTime:100}));
   const rotatedSession=studentSession('portal-u1',{auth_time:100,gradeflowStudentSession:'test-version-2'});
   await assertFails(getDoc(doc(newSession,...path)));
-  await assertSucceeds(getDoc(doc(rotatedSession,...path)));
+  await assertFails(getDoc(doc(rotatedSession,...path)));
   await seed(d=>deleteDoc(doc(d,...termPath)));
   await assertFails(getDoc(doc(rotatedSession,...path)));
   await assertFails(getDocs(collection(rotatedSession,...path.slice(0,-1))));

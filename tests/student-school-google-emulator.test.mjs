@@ -6,10 +6,10 @@ import {schoolGoogleEnabled,schoolStudentNumber,verifiedSchoolNumber,readSchoolG
 assert.match(process.env.FIRESTORE_EMULATOR_HOST??'',/^(127\.0\.0\.1|localhost):\d+$/);
 const app=initializeApp({projectId:'demo-gradeflow'},'school-google');const db=getFirestore(app);after(()=>deleteApp(app));
 test('school email and actual verified Google identity required',()=>{
- const t={uid:'uid-a',email:'68000001@spw.ac.th',email_verified:true,firebase:{sign_in_provider:'google.com',identities:{'google.com':['google-a']}}};
- const u={uid:'uid-a',email:'68000001@spw.ac.th',emailVerified:true,disabled:false,providerData:[{providerId:'google.com',uid:'google-a',email:'68000001@spw.ac.th'}]};
+ const t={uid:'uid-a',email:'00001@spw.ac.th',email_verified:true,firebase:{sign_in_provider:'google.com',identities:{'google.com':['google-a']}}};
+ const u={uid:'uid-a',email:'00001@spw.ac.th',emailVerified:true,disabled:false,providerData:[{providerId:'google.com',uid:'google-a',email:'00001@spw.ac.th'}]};
  assert.equal(verifiedSchoolNumber(t,u),'00001');
- assert.equal(schoolStudentNumber('68012345@spw.ac.th'),'12345');
+ assert.equal(schoolStudentNumber('68012345@spw.ac.th'),null);
  assert.equal(schoolStudentNumber('00001@spw.ac.th'),'00001');
  assert.equal(schoolStudentNumber('6800001@spw.ac.th'),null);
  assert.equal(schoolStudentNumber('123456789@spw.ac.th'),null);
@@ -19,34 +19,58 @@ test('school email and actual verified Google identity required',()=>{
  assert.equal(verifiedSchoolNumber({...t,email_verified:false},u),null);
  assert.equal(verifiedSchoolNumber({...t,firebase:{...t.firebase,sign_in_provider:'password'}},u),null);
  assert.equal(verifiedSchoolNumber(t,{...u,disabled:true}),null);
- assert.equal(verifiedSchoolNumber(t,{...u,email:'68000002@spw.ac.th'}),null);
+ assert.equal(verifiedSchoolNumber(t,{...u,email:'00002@spw.ac.th'}),null);
  assert.equal(verifiedSchoolNumber(t,{...u,providerData:[{...u.providerData[0],uid:'other'}]}),null);
  const env={VERCEL:'1',VERCEL_ENV:'production',STUDENT_PORTAL_PROJECT_ID:'gradeflow-next',STUDENT_STAFF_LOOKUP_PRODUCTION_ENABLED:'true',STUDENT_VIEWING_WINDOW_PRODUCTION_ENABLED:'true'};
  assert.equal(schoolGoogleEnabled(env),false);assert.equal(schoolGoogleEnabled({...env,STUDENT_SCHOOL_GOOGLE_PRODUCTION_ENABLED:'true'}),true);
 });
-test('actual Firestore source scores: unique active student, isolated results, window and duplicate denial',async()=>{
- const start=Date.now(),opens=start+1000,closes=start+60000,term='google-term',base='teachingAssignments/google-course';
- const batch=db.batch();for(const [path,data] of Object.entries({'portalConfig/student':{enabled:true},'portalConfig/studentScoreWindow':{opensAt:opens,closesAt:closes},'students/google-a':{code:'00001',active:true},'students/google-b':{code:'00002',active:true},'students/google-disabled':{code:'00003',active:false},['terms/'+term]:{name:'Synthetic term'},'subjects/google-subject':{name:'Synthetic subject'},[base]:{active:true,roomId:'google-room',termId:term,subjectId:'google-subject'},[base+'/roster/google-a']:{active:true,studentId:'google-a'},[base+'/roster/google-b']:{active:true,studentId:'google-b'},[base+'/work/quiz']:{active:true,title:'Quiz',maxScore:20,deadline:new Date(closes)},[base+'/work/quiz/submissions/google-a']:{studentId:'google-a',submitted:true,score:0},[base+'/work/quiz/submissions/google-b']:{studentId:'google-b',submitted:true,score:19},[base+'/work/pending']:{active:true,title:'Pending',maxScore:10},[base+'/work/pending/submissions/google-a']:{studentId:'google-a',submitted:true,score:null},[base+'/work/archived']:{active:false,title:'Archived',maxScore:10}}))batch.set(db.doc(path),data);
- await batch.commit();const at=()=>opens+100;
- assert.equal(await readSchoolGoogleResults(db,'00001',term,false,()=>start),null);
- const a=await readSchoolGoogleResults(db,schoolStudentNumber('68000001@spw.ac.th'),undefined,false,at),b=await readSchoolGoogleResults(db,schoolStudentNumber('68000002@spw.ac.th'),term,false,at);
- assert.equal(a.selectedTerm,term);assert.equal(a.initialResult.works.length,2);assert.equal(a.initialResult.works.find(w=>w.title==='Quiz').score,0);assert.equal(a.initialResult.works.find(w=>w.title==='Pending').score,null);assert.equal(b.works.find(w=>w.title==='Quiz').score,19);assert.doesNotMatch(JSON.stringify(a),/google-b/);
- await Promise.all([db.doc('profiles/preview-admin').set({active:true,role:'admin'}),db.doc('profiles/preview-teacher').set({active:true,role:'teacher'}),db.doc('profiles/preview-disabled').set({active:false,role:'admin'})]);
- assert.deepEqual(await readSchoolGoogleResults(db,'00001',undefined,false,at,false,'preview-admin'),a);
- for(const uid of ['preview-teacher','preview-disabled','preview-missing',''])assert.equal(await readSchoolGoogleResults(db,'00001',term,false,at,false,uid),null);
- assert.equal(await readSchoolGoogleResults(db,'00001',term,false,()=>closes,false,'preview-admin'),null);
- assert.equal(await readSchoolGoogleResults(db,'00001',undefined,true,at,false,'preview-teacher'),null);
- const rank=await readSchoolGoogleResults(db,'00001',term,false,at,true);
- assert.deepEqual(await readSchoolGoogleResults(db,'00001',term,false,at,true,'preview-admin'),rank);
- assert.equal(await readSchoolGoogleResults(db,'00001',term,false,at,true,'preview-teacher'),null);
- assert.equal(rank.hall.room.rank,1);assert.equal(rank.hall.overall.rank,1);
- assert.equal(rank.hall.room.podium[0].own,true);
- assert.equal(rank.hall.room.podium[1].own,false);
- assert.deepEqual(Object.keys(rank.hall.room.podium[0]).sort(),['own','percent','rank']);
- assert.doesNotMatch(JSON.stringify(rank),/google-a|google-b|score|name/);
- assert.equal(await readSchoolGoogleResults(db,'00001',term,false,()=>closes,true),null);
- assert.equal(await readSchoolGoogleResults(db,'00001',undefined,false,at,true),null);
- assert.deepEqual(await readSchoolGoogleResults(db,'00001',undefined,true,at),{expiresAt:closes});
- assert.equal(await readSchoolGoogleResults(db,'00003',term,false,at),null);assert.equal(await readSchoolGoogleResults(db,'00001',term,false,()=>closes),null);
- await db.doc('students/google-duplicate').set({code:'00001',active:true});assert.equal(await readSchoolGoogleResults(db,'00001',term,false,at),null);
+test('verified students see only their own published courses, missing work and exam scores in the window',async()=>{
+ const now=Date.now(),opens=now+1000,closes=now+60_000,at=()=>opens+100;
+ const term='google-term',aTerm='studentPortalViews/pub-a/terms/'+term,bTerm='studentPortalViews/pub-b/terms/'+term;
+ const exam={title:'สอบกลางภาค',course:'english-course',subjectName:'English',maxScore:20,submitted:true,deadline:null,revisionDeadline:null};
+ const batch=db.batch();
+ for(const [path,data] of Object.entries({
+  'portalConfig/student':{enabled:true},
+  'portalConfig/studentScoreWindow':{opensAt:opens,closesAt:closes},
+  'students/google-a':{code:'00001',active:true},
+  'students/google-b':{code:'00002',active:true},
+  'students/google-disabled':{code:'00003',active:false},
+  'studentPortalOwners/google-a':{uid:'pub-a',studentId:'google-a'},
+  'studentPortalOwners/google-b':{uid:'pub-b',studentId:'google-b'},
+  'studentPortalBindings/pub-a':{uid:'pub-a',studentId:'google-a',active:true},
+  'studentPortalBindings/pub-b':{uid:'pub-b',studentId:'google-b',active:true},
+  [aTerm]:{label:'Synthetic term'},[bTerm]:{label:'Synthetic term'},
+  [aTerm+'/works/exam']:{...exam,score:0},
+  [aTerm+'/works/missing']:{...exam,title:'งานยังไม่ส่ง',submitted:false,score:null},
+  [bTerm+'/works/exam']:{...exam,score:19},
+  'studentPortalViews/pub-b/terms/b-only':{label:'Another published term'},
+  'studentPortalViews/pub-a/terms/withdrawn/works/orphan':{...exam,score:17},
+  'teachingAssignments/unpublished-course/work/raw-exam/submissions/google-a':{studentId:'google-a',submitted:true,score:18},
+ }))batch.set(db.doc(path),data);
+ await batch.commit();
+ assert.equal(await readSchoolGoogleResults(db,'00001',term,false,()=>now),null);
+ const a=await readSchoolGoogleResults(db,'00001',undefined,false,at);
+ const b=await readSchoolGoogleResults(db,'00002',term,false,at);
+ assert.deepEqual(a.terms.map(row=>row.id),[term]);
+ assert.equal(a.selectedTerm,term);
+ assert.deepEqual(a.initialResult.works.map(w=>[w.title,w.subject,w.score,w.submitted]),[['สอบกลางภาค','English',0,true],['งานยังไม่ส่ง','English',null,false]]);
+ assert.equal(b.works.find(w=>w.id==='exam').score,19);
+ assert.doesNotMatch(JSON.stringify(a),/google-b|pub-b|unpublished-course|raw-exam|orphan/);
+ assert.equal(await readSchoolGoogleResults(db,'00001','b-only',false,at),null);
+ assert.equal(await readSchoolGoogleResults(db,'00001','withdrawn',false,at),null);
+ assert.deepEqual(await readSchoolGoogleResults(db,'00001',term,true,at),{expiresAt:closes});
+ assert.equal(await readSchoolGoogleResults(db,'00003',term,false,at),null);
+ assert.equal(await readSchoolGoogleResults(db,'00001',term,false,()=>closes),null);
+ await db.doc('portalConfig/student').update({enabled:false});
+ assert.equal(await readSchoolGoogleResults(db,'00001',term,false,at),null);
+ await db.doc('portalConfig/student').update({enabled:true});
+ await db.doc('studentPortalBindings/pub-a').update({active:false});
+ assert.equal(await readSchoolGoogleResults(db,'00001',term,false,at),null);
+ await db.doc('studentPortalBindings/pub-a').update({active:true});
+ const duplicate=db.doc('students/google-duplicate');
+ await duplicate.set({code:'00001',active:true});
+ assert.equal(await readSchoolGoogleResults(db,'00001',term,false,at),null);
+ await duplicate.delete();
+ await db.doc(aTerm).delete();
+ assert.equal(await readSchoolGoogleResults(db,'00001',term,true,at),null);
 });
