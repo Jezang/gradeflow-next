@@ -42,7 +42,12 @@ function parse(input:unknown):ServerImport|null{
 const response=(status:number,value:unknown)=>Response.json(value,{status,headers:{'Cache-Control':'no-store'}});
 export async function handleSyntheticImport(app:App,request:Request,project:ImportEmulatorProject='demo-gradeflow-import',sync=false):Promise<Response>{
  // Must be the same isolated project in both emulators; never uses a production credential.
- if(!enabled(app,project)||new URL(request.url).hostname!=='127.0.0.1')return response(503,{error:'disabled'});
+ const requestUrl=new URL(request.url);
+ const localRoute=project==='demo-gradeflow'&&requestUrl.protocol==='http:'&&requestUrl.hostname==='localhost'&&requestUrl.port==='3100'&&request.headers.get('host')==='127.0.0.1:3100';
+ if(!enabled(app,project)||!(requestUrl.hostname==='127.0.0.1'||localRoute)){
+  if(process.env.NODE_ENV!=='production'&&process.env.VERCEL!=='1'&&process.env.V1_SCORE_IMPORT_EMULATOR_ENABLED==='true')console.warn('V1_IMPORT_QA_GATE handler');
+  return response(503,{error:'disabled'});
+ }
  if(request.method!=='POST')return response(405,{error:'method'});
  if(request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json')return response(415,{error:'content-type'});
  const token=/^Bearer ([^\s,]+)$/.exec(request.headers.get('authorization')??'')?.[1];
@@ -74,6 +79,10 @@ export async function handleSyntheticImport(app:App,request:Request,project:Impo
   const msg=e instanceof Error?e.message:'';
   if(['forbidden actor','inactive course teacher'].includes(msg))return response(403,{error:'forbidden'});
   if(['stale scope','stale record','inactive or unknown student','operation conflict','invalid existing record','invalid existing timestamp'].includes(msg))return response(409,{error:'conflict'});
+  if(process.env.NODE_ENV!=='production'&&process.env.VERCEL!=='1'&&process.env.V1_SCORE_IMPORT_EMULATOR_ENABLED==='true'){
+   const code=typeof e==='object'&&e!==null&&'code' in e?e.code:undefined;
+   console.warn('V1_IMPORT_QA_TRANSACTION',e instanceof Error?e.name:'unknown',typeof code==='number'?code:typeof code==='string'&&/^[a-zA-Z0-9_/-]{1,60}$/.test(code)?code:'unspecified');
+  }
   return response(503,{error:'unavailable; retry with the same operationId'});
  }
 }

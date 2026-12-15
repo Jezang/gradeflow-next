@@ -106,13 +106,18 @@ try{
    const save=page.getByRole('button',{name:'ยืนยันนำเข้าคะแนน (Emulator)',exact:true});
    assert.equal(await save.isDisabled(),true);
    await page.getByRole('checkbox',{name:'ยืนยันรายการและคะแนนในตัวอย่างนี้ (Emulator)'}).check();
+   // Direct probes exercise the live route guard before the browser submit.
+   const unauthorized=await fetch(origin+'/api/score-import',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+   assert.equal(unauthorized.status,401,'Enabled local route should require a token');
+   const wrongOrigin=await fetch(origin+'/api/score-import',{method:'POST',headers:{'Content-Type':'application/json',Origin:'https://example.invalid'},body:'{}'});
+   assert.equal(wrongOrigin.status,503);
    let first;
    const intercept=origin+'/api/score-import';
    await page.route(intercept,async r=>{first=await r.fetch();await r.abort();});
    await save.click();
    await page.getByText(/ยังยืนยันผลไม่ได้/).waitFor({timeout:60000});
-   assert.equal(first.status(),200);
-   const firstBody=await first.json();assert.equal(firstBody.committed,2);assert.equal(firstBody.portalSync,'retry-needed');
+   assert.ok(first,'Expected intercepted API response');
+   const firstBody=await first.json();assert.equal(first.status(),200,'Synthetic API response: '+JSON.stringify(firstBody));assert.equal(firstBody.committed,2);assert.equal(firstBody.portalSync,'retry-needed');
    assert.equal((await work(A).collection('submissions').doc('00123').get()).get('score'),0);
    assert.equal((await old.get()).get('score'),20);
    assert.equal((await old.collection('history').get()).size,1);
