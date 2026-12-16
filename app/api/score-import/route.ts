@@ -1,4 +1,5 @@
 import {getApps,initializeApp} from 'firebase-admin/app';
+import {headers} from 'next/headers';
 import {handleSyntheticImport,handleProductionImport} from '../../../lib/v1-score-import-auth-emulator';
 import {productionImportEnabled,productionImportRequestAllowed,productionImportApp} from '../../../lib/v1-score-import-production';
 export const runtime='nodejs';
@@ -8,7 +9,11 @@ export async function POST(request:Request){
  // The hosted path is disabled unless every independent release gate is set.
  if(process.env.NODE_ENV==='production'||process.env.VERCEL==='1'){
   if(!productionImportEnabled(process.env)||!productionImportRequestAllowed(request))return unavailable();
-  try{return await handleProductionImport(productionImportApp(),request);}catch{return unavailable();}
+  try{return await handleProductionImport(productionImportApp(async()=>{
+   const token=(await headers()).get('x-vercel-oidc-token');
+   if(!token)throw Error('import runtime token unavailable');
+   return token;
+  }),request);}catch{return unavailable();}
  }
  // Local synthetic path remains isolated and unchanged.
  if(process.env.NODE_ENV!=='development'||process.env.VERCEL==='1'||

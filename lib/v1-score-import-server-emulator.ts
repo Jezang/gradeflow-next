@@ -2,7 +2,7 @@
 // Never accept an actor from a request body: the route verifies a revoked-aware ID token.
 import {createHash} from 'node:crypto';
 import type {App} from 'firebase-admin/app';
-import {requireProductionImportApp} from './v1-score-import-production.ts';
+import {requireProductionImportApp,productionImportFirestore} from './v1-score-import-production.ts';
 import {getFirestore,FieldValue,Timestamp} from 'firebase-admin/firestore';
 import {planPublishedStudentWork,applyPublishedStudentWorkPlan} from './student-auto-sync.ts';
 type Prior={submitted:boolean;score:number|null;auditId:string|null;updatedAt:{seconds:number;nanoseconds:number}};
@@ -102,7 +102,7 @@ function sameReconciliation(proof:FirebaseFirestore.DocumentData|undefined,recei
 }
 export async function prepareImportJournal(app:App,actor:string,input:ServerImport,project:ImportProject){
  requireImportRuntime(app,project);
- const {digest}=fingerprint(actor,input),db=getFirestore(app),ref=journalRef(db,project,actor);
+ const {digest}=fingerprint(actor,input),db=importFirestore(app,project),ref=journalRef(db,project,actor);
  return db.runTransaction(async tx=>{
   const {work}=await authorizeScope(db,tx,actor,input,project);
   const [pending,receipt,cancelled,reconciled]=await tx.getAll(ref,work.collection('importReceipts').doc(input.operationId),cancellationRef(db,project,actor,input.operationId),reconciliationRef(db,project,actor,input.operationId));
@@ -115,7 +115,7 @@ export async function prepareImportJournal(app:App,actor:string,input:ServerImpo
 }
 export async function recoverImportJournal(app:App,actor:string,scope:ImportScope,project:ImportProject){
  requireImportRuntime(app,project);
- const db=getFirestore(app);
+ const db=importFirestore(app,project);
  return db.runTransaction(async tx=>{
   const {course,work}=await authorizeScope(db,tx,actor,scope,project);
   const pending=await tx.get(journalRef(db,project,actor));
@@ -143,7 +143,7 @@ export async function recoverImportJournal(app:App,actor:string,scope:ImportScop
 // separate from source writes and never asserts Student Portal visibility.
 export async function markImportJournalSync(app:App,actor:string,input:ServerImport,project:ImportProject){
  requireImportRuntime(app,project);
- const {digest}=fingerprint(actor,input),db=getFirestore(app),ref=journalRef(db,project,actor);
+ const {digest}=fingerprint(actor,input),db=importFirestore(app,project),ref=journalRef(db,project,actor);
  return db.runTransaction(async tx=>{
   const {work}=await authorizeScope(db,tx,actor,input,project);
   const [pending,receipt]=await tx.getAll(ref,work.collection('importReceipts').doc(input.operationId));
@@ -157,7 +157,7 @@ export async function markImportJournalSync(app:App,actor:string,input:ServerImp
 export async function clearImportJournal(app:App,actor:string,scope:ImportScope,operationId:string,action:'cancel'|'finish',project:ImportProject){
  requireImportRuntime(app,project);
  if(!safe(operationId))throw Error('invalid import');
- const db=getFirestore(app),ref=journalRef(db,project,actor);
+ const db=importFirestore(app,project),ref=journalRef(db,project,actor);
  return db.runTransaction(async tx=>{
   const {work}=await authorizeScope(db,tx,actor,scope,project);
   const tombstone=cancellationRef(db,project,actor,operationId);
@@ -188,7 +188,7 @@ export async function clearImportJournal(app:App,actor:string,scope:ImportScope,
 export async function cancelStaleImportJournal(app:App,actor:string,scope:ImportScope,operationId:string,project:ImportProject){
  requireImportRuntime(app,project);
  if(!safe(operationId))throw Error('invalid import');
- const db=getFirestore(app),ref=journalRef(db,project,actor);
+ const db=importFirestore(app,project),ref=journalRef(db,project,actor);
  return db.runTransaction(async tx=>{
   const {work}=await authorizeScope(db,tx,actor,scope,project);
   const tombstone=cancellationRef(db,project,actor,operationId);
@@ -213,7 +213,7 @@ export async function cancelStaleImportJournal(app:App,actor:string,scope:Import
 export async function checkStaleImportOutcome(app:App,actor:string,scope:ImportScope,operationId:string,project:ImportProject){
  requireImportRuntime(app,project);
  if(!safe(operationId))throw Error('invalid import');
- const db=getFirestore(app);
+ const db=importFirestore(app,project);
  return db.runTransaction(async tx=>{
   const {work}=await authorizeScope(db,tx,actor,scope,project);
   const [pending,receipt,cancelled,reconciled]=await tx.getAll(journalRef(db,project,actor),work.collection('importReceipts').doc(operationId),cancellationRef(db,project,actor,operationId),reconciliationRef(db,project,actor,operationId));
@@ -230,7 +230,7 @@ export async function checkStaleImportOutcome(app:App,actor:string,scope:ImportS
 export async function reconcileStaleImportJournal(app:App,actor:string,scope:ImportScope,operationId:string,project:ImportProject){
  requireImportRuntime(app,project);
  if(!safe(operationId))throw Error('invalid import');
- const db=getFirestore(app),ref=journalRef(db,project,actor);
+ const db=importFirestore(app,project),ref=journalRef(db,project,actor);
  return db.runTransaction(async tx=>{
   const {course,work}=await authorizeScope(db,tx,actor,scope,project);
   const completion=reconciliationRef(db,project,actor,operationId);
@@ -261,7 +261,7 @@ export async function commitServerImportEmulator(app:App,verifiedActor:string,in
  if(project==='gradeflow-next'&&!requireJournal)throw Error('production import requires journal');
  const {maxScore,operationId,rows}=input,{canonicalRows,digest}=fingerprint(verifiedActor,input);
  const rowIds=canonicalRows.map(r=>r.id),updatedIds=canonicalRows.filter(r=>r.expected!==null).map(r=>r.id);
- const db=getFirestore(app);
+ const db=importFirestore(app,project);
  return db.runTransaction(async tx=>{
   const {course,work}=await authorizeScope(db,tx,verifiedActor,input,project);
   const receipt=work.collection('importReceipts').doc(operationId),rec=await tx.get(receipt);
@@ -323,9 +323,13 @@ export async function commitServerImportEmulator(app:App,verifiedActor:string,in
 // transaction as each projection write. Existing V1 single-score sync is unchanged.
 export async function syncImportProjection(app:App,actor:string,courseId:string,workId:string,studentId:string,project:ImportProject){
  requireImportRuntime(app,project);
- const db=getFirestore(app);
+ const db=importFirestore(app,project);
  return db.runTransaction(async tx=>{
   await requireImportControl(db,tx,project);
   applyPublishedStudentWorkPlan(tx,await planPublishedStudentWork(db,tx,actor,courseId,workId,studentId));
  });
+}
+
+function importFirestore(app:App,project:ImportProject):FirebaseFirestore.Firestore{
+ return project==='gradeflow-next'?productionImportFirestore(app):getFirestore(app);
 }
