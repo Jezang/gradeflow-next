@@ -65,7 +65,7 @@ test('auth emulator: wrong project and non-loopback URL disabled before write',a
 });
 
 
-// Cross-layer acceptance: real V1 CSV engine, authenticated test handler,
+// Cross-layer acceptance: real V1 CSV engine, authenticated journal-mode handler,
 // Firestore Emulator, existing V1 source reader, projection sync and score export.
 // This is not a browser-to-API test; no app route is exposed.
 import {parseScoreCsv,mapScoreRows,previewScoreImport} from '../lib/v1-score-import-preview.ts';
@@ -108,17 +108,33 @@ test('import integration: CSV to authenticated save, own source scores, gated pr
  const preview=previewScoreImport({rows,roster,submissions,targetMax:20,allowUpdates:true});
  assert.equal(preview.errors,0);assert.equal(preview.proposedChanges,2);
  assert.equal(preview.rows.find(r=>r.id===c).reason,'blank-score');
- // Test harness explicitly attaches the observed timestamp; production UI does not yet do this.
+ // Attach the exact observed revision, as the Scanner does in emulator mode.
  const changes=preview.rows.filter(r=>r.status==='create'||r.status==='update').map(r=>({
   id:r.id,score:r.score,expected:r.expected===null?null:{...r.expected,updatedAt:{seconds:prior.updatedAt.seconds,nanoseconds:prior.updatedAt.nanoseconds}}
  }));
- const input={...f.input,allowUpdates:true,rows:changes};
- const result=await call(f,teacher.token,input);
- assert.equal(result.status,200);assert.deepEqual(await result.json(),{committed:2,replayed:false,portalSync:'not-attempted'});
+ const input={...f.input,operationId:'SYN-integration-commit',allowUpdates:true,rows:changes};
+ const receiptRef=f.work.collection('importReceipts').doc(input.operationId);
+ const journal=db.doc('v1SyntheticImportPending/'+teacher.uid);
+ const {courseId:ci,workId:wi,roomId,subjectId:si,termId:ti,maxScore,operationId}=input;
+ const scope={courseId:ci,workId:wi,roomId,subjectId:si,termId:ti,maxScore};
+ const send=(body,token=teacher.token)=>call(f,token,body,{sync:true});
+ assert.equal((await send(input)).status,409,'Journal-mode commit requires explicit preparation');
+ assert.equal((await send({action:'prepare',payload:input})).status,200);
+ assert.equal((await receiptRef.get()).exists,false);
+ assert.equal((await sub(a).get()).exists,false);
+ assert.equal((await sub(b).get()).get('score'),7);
+ await db.doc('portalConfig/student').set({enabled:false});
+ const result=await send(input);
+ assert.equal(result.status,200);assert.deepEqual(await result.json(),{committed:2,replayed:false,portalSync:'retry-needed'});
+ assert.equal((await journal.get()).get('syncAcknowledged'),false);
+ assert.equal((await send({action:'finish',scope,operationId})).status,409);
+ assert.equal((await projected(uidA).get()).exists,false);
+ await db.doc('portalConfig/student').set({enabled:true});
  assert.equal((await sub(a).get()).get('score'),0);
  assert.equal((await sub(b).get()).get('score'),20);
  assert.equal((await sub(c).get()).exists,false);
- const saved=(await sub(b).get()).data(),receipt=(await f.receipt.get()).data();
+ const saved=(await sub(b).get()).data(),receipt=(await receiptRef.get()).data();
+ assert.ok(receipt);
  const googleNumber=code=>{
   const email=code+'@spw.ac.th',uid='SYN-google-'+code,provider='SYN-provider-'+code;
   return verifiedSchoolNumber({uid,email,email_verified:true,firebase:{sign_in_provider:'google.com',identities:{'google.com':[provider]}}},{uid,email,emailVerified:true,disabled:false,providerData:[{providerId:'google.com',uid:provider,email}]});
@@ -132,16 +148,20 @@ test('import integration: CSV to authenticated save, own source scores, gated pr
  assert.equal(C.works.length,1);assert.equal(C.works[0].score,null);
  assert.ok(!JSON.stringify(A).includes(b));assert.ok(!JSON.stringify(B).includes(a));
  assert.equal(await readSchoolGoogleResults(db,'00001',termId,false,()=>now+60000),null);
- // Inject a denied sync AFTER the grade transaction. Retry only the projection.
- await db.doc('portalConfig/student').set({enabled:false});
- await assert.rejects(syncPublishedStudentWork(db,teacher.uid,courseId,workId,a),StudentSyncForbidden);
- assert.equal((await projected(uidA).get()).exists,false);
- assert.deepEqual((await sub(b).get()).data(),saved);
- await db.doc('portalConfig/student').set({enabled:true});
+ // Retry through the same authenticated handler used by the Scanner, not
+ // a direct sync helper. A different teacher must not recover or replay it.
+ assert.equal((await send({action:'pending',scope},other.token)).status,403);
+ assert.equal((await send(input,other.token)).status,403);
  await assert.rejects(syncPublishedStudentWork(db,other.uid,courseId,workId,a),StudentSyncForbidden);
- await syncPublishedStudentWork(db,teacher.uid,courseId,workId,a);
- await syncPublishedStudentWork(db,teacher.uid,courseId,workId,b);
- await syncPublishedStudentWork(db,teacher.uid,courseId,workId,a);
+ const retry=await send(input);
+ assert.equal(retry.status,200);
+ assert.deepEqual(await retry.json(),{committed:2,replayed:true,portalSync:'acknowledged'});
+ assert.equal((await journal.get()).get('syncAcknowledged'),true);
+ const again=await send(input);
+ assert.equal(again.status,200);
+ assert.deepEqual(await again.json(),{committed:2,replayed:true,portalSync:'acknowledged'});
+ assert.equal((await send({action:'finish',scope,operationId})).status,200);
+ assert.equal((await journal.get()).exists,false);
  assert.equal((await projected(uidA).get()).get('score'),0);
  assert.equal((await term(uidB).get()).exists,false);
  assert.equal((await projected(uidB).get()).exists,false);
@@ -149,7 +169,7 @@ test('import integration: CSV to authenticated save, own source scores, gated pr
  assert.equal(published.terms[0].works[0].score,0);
  assert.equal(await readVerifiedStudentScores(db,{uid:uidA,version:'f'.repeat(32)},clock),null);
  assert.equal((await readVerifiedStudentScores(db,{uid:uidB,version},clock)).terms.length,0);
- assert.deepEqual((await f.receipt.get()).data(),receipt);
+ assert.deepEqual((await receiptRef.get()).data(),receipt);
  assert.deepEqual((await sub(b).get()).data(),saved);
  assert.equal((await sub(b).collection('history').get()).size,1);
  const output=scoreColumn(await Promise.all([c,b,a].map(async id=>{
@@ -160,8 +180,14 @@ test('import integration: CSV to authenticated save, own source scores, gated pr
  assert.throws(()=>scoreColumn([{id:a,name:'Synthetic only',no:2,submitted:true,score:0}]));
  // A retracted publication must never be recreated by a later sync.
  await projected(uidA).delete();await term(uidA).delete();
- await syncPublishedStudentWork(db,teacher.uid,courseId,workId,a);
+ const afterRetraction=await send(input);
+ assert.equal(afterRetraction.status,200);
+ assert.deepEqual(await afterRetraction.json(),{committed:2,replayed:true,portalSync:'acknowledged'});
  assert.equal((await projected(uidA).get()).exists,false);
+ assert.equal((await journal.get()).exists,false);
+ assert.deepEqual((await receiptRef.get()).data(),receipt);
+ assert.deepEqual((await sub(b).get()).data(),saved);
+ assert.equal((await sub(b).collection('history').get()).size,1);
  assert.equal((await sub(a).get()).get('score'),0);
 });
 
