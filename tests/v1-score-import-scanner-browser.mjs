@@ -45,14 +45,15 @@ try{
   for(const doc of (await old.collection('history').get()).docs)await doc.ref.delete();
   await old.set(before);await work(A).collection('submissions').doc('00123').delete();
   await db.doc('portalConfig/student').set({enabled:false});
-  const ctx=await browser.newContext({viewport,permissions:['clipboard-read','clipboard-write']});
+  let ctx=await browser.newContext({viewport,permissions:['clipboard-read','clipboard-write']});
   const blocked=[];
-  await ctx.route('**/*',r=>{const url=new URL(r.request().url());if(['data:','blob:','about:'].includes(url.protocol)||url.protocol==='http:'&&url.hostname==='127.0.0.1'&&['3100','8080','9099'].includes(url.port))return r.continue();blocked.push(url.origin);return r.abort()});
+  const restrict=ctx=>ctx.route('**/*',r=>{const url=new URL(r.request().url());if(['data:','blob:','about:'].includes(url.protocol)||url.protocol==='http:'&&url.hostname==='127.0.0.1'&&['3100','8080','9099'].includes(url.port))return r.continue();blocked.push(url.origin);return r.abort()});
+  await restrict(ctx);
   try{
-   const page=await ctx.newPage();
+   let page=await ctx.newPage();
    await page.goto(origin+'/qa-v1-import-scanner-local');
    const option=value=>page.locator('select').filter({has:page.locator('option[value="'+value+'"]')});
-   const summary=page.getByText('นำเข้าคะแนน CSV / XLSX · ตรวจตัวอย่างเท่านั้น (V1.1)',{exact:true});
+   let summary=page.getByText('นำเข้าคะแนน CSV / XLSX · ตรวจตัวอย่างเท่านั้น (V1.1)',{exact:true});
    const table=page.getByRole('region',{name:'ตัวอย่างนำเข้าคะแนน'});
    const count=(n,e)=>page.getByText('รายการที่เสนอ '+n+' · ข้อผิดพลาด '+e+' · ยังไม่เขียนฐานข้อมูล',{exact:true}).waitFor({timeout:30000});
    await option('SYN-English').selectOption('SYN-English',{timeout:60000});
@@ -113,7 +114,7 @@ try{
    assert.equal(wrongOrigin.status,503);
    let first,originalRequest;
    const intercept=origin+'/api/score-import';
-   await page.route(intercept,async r=>{originalRequest=r.request().postDataJSON();first=await r.fetch();await r.abort();});
+   await page.route(intercept,async r=>{const payload=r.request().postDataJSON();if(payload?.action)return r.continue();originalRequest=payload;first=await r.fetch();await r.abort();});
    await save.click();
    await page.getByText(/ยังยืนยันผลไม่ได้/).waitFor({timeout:60000});
    assert.ok(first,'Expected intercepted API response');
@@ -126,7 +127,15 @@ try{
    await page.unroute(intercept);
    const stored=await page.evaluate(uid=>JSON.parse(sessionStorage.getItem('gradeflow-v1-import-qa:'+uid)),uid);
    assert.deepEqual(stored,{version:1,uid,payload:originalRequest});
-   await page.reload();
+   assert.equal((await db.doc('v1SyntheticImportPending/'+uid).get()).exists,true);
+   if(viewport.width===390){
+    // Close the original context completely; the new device has neither
+    // sessionStorage nor the original Auth session.
+    await ctx.close();ctx=await browser.newContext({viewport,permissions:['clipboard-read','clipboard-write']});
+    await restrict(ctx);page=await ctx.newPage();await page.goto(origin+'/qa-v1-import-scanner-local');
+    assert.equal(await page.evaluate(uid=>sessionStorage.getItem('gradeflow-v1-import-qa:'+uid),uid),null);
+    summary=page.getByText('นำเข้าคะแนน CSV / XLSX · ตรวจตัวอย่างเท่านั้น (V1.1)',{exact:true});
+   }else await page.reload();
    await option('SYN-English').selectOption('SYN-English',{timeout:60000});
    await option('SYN-room-B').selectOption('SYN-room-B');
    await option('SYN-work').selectOption('SYN-work');
@@ -138,7 +147,7 @@ try{
    await option('SYN-work').selectOption('SYN-work');
    await summary.click();
    await page.getByText(/พบรายการเดิมที่ยังรอตรวจผล/).waitFor();
-   const replayPromise=page.waitForResponse(r=>r.url()===intercept&&r.request().method()==='POST');
+   const replayPromise=page.waitForResponse(r=>r.url()===intercept&&r.request().method()==='POST'&&!r.request().postDataJSON()?.action);
    await page.getByRole('button',{name:'ตรวจผล/ซิงก์ซ้ำด้วยรายการเดิม'}).click();
    const replay=await replayPromise;assert.deepEqual(replay.request().postDataJSON(),originalRequest);assert.equal(replay.status(),200);assert.deepEqual(await replay.json(),{committed:2,replayed:true,portalSync:'acknowledged'});
    await page.getByText(/บันทึกคะแนนแล้ว 2 รายการ · ระบบซิงก์ตอบรับแล้ว/).waitFor();
@@ -146,7 +155,48 @@ try{
    assert.equal((await old.collection('history').get()).size,1);
    assert.equal((await work(B).collection('submissions').get()).size,0);
    assert.equal(await page.evaluate(uid=>sessionStorage.getItem('gradeflow-v1-import-qa:'+uid),uid),null);
-   console.log('PASS actual Scanner XLSX confirm, authenticated atomic save, lost response, reload, scope isolation and identical receipt retry '+viewport.width);
+   assert.equal((await db.doc('v1SyntheticImportPending/'+uid).get()).exists,false);
+   console.log('PASS actual Scanner XLSX confirm, authenticated atomic save, lost response, '+(viewport.width===390?'fresh device':'same-tab reload')+', scope isolation and identical receipt retry '+viewport.width);
+   if(viewport.width===390){
+    // Lose the prepare response BEFORE commit; close the whole context, then
+    // find and cancel the staged confirmation on a fresh device without writes.
+    const nextWorkbook=new ExcelJS.Workbook(),nextSheet=nextWorkbook.addWorksheet('Synthetic');
+    nextSheet.addRow(['Student ID','Score']);nextSheet.addRow(['00123',1]);nextSheet.addRow(['SYN-b',19]);
+    await page.locator('input[type=file]').setInputFiles({...file,buffer:Buffer.from(await nextWorkbook.xlsx.writeBuffer())});
+    await page.getByRole('checkbox',{name:'แสดงตัวอย่างการเปลี่ยนคะแนนเดิม (ไม่บันทึก)'}).check();await count(2,0);
+    await page.getByRole('checkbox',{name:'ยืนยันรายการและคะแนนในตัวอย่างนี้ (Emulator)'}).check();
+    let staged;
+    await page.route(intercept,async r=>{
+     const body=r.request().postDataJSON();
+     if(body?.action==='prepare'){staged=await r.fetch();return r.abort();}
+     if(!body?.action)throw Error('No score commit may follow a lost prepare response');
+     return r.continue();
+    });
+    await page.getByRole('button',{name:'ยืนยันนำเข้าคะแนน (Emulator)',exact:true}).click();
+    await page.getByText(/ยังยืนยันผลไม่ได้/).waitFor({timeout:60000});assert.equal(staged.status(),200);
+    const journal=db.doc('v1SyntheticImportPending/'+uid);
+    assert.equal((await journal.get()).exists,true);
+    assert.equal((await work(A).collection('submissions').doc('00123').get()).get('score'),0);
+    assert.equal((await old.get()).get('score'),20);
+    await ctx.close();ctx=await browser.newContext({viewport,permissions:['clipboard-read','clipboard-write']});
+    await restrict(ctx);page=await ctx.newPage();await page.goto(origin+'/qa-v1-import-scanner-local');
+    assert.equal(await page.evaluate(uid=>sessionStorage.getItem('gradeflow-v1-import-qa:'+uid),uid),null);
+    await option('SYN-English').selectOption('SYN-English',{timeout:60000});
+    await option('SYN-room-A').selectOption('SYN-room-A');await option('SYN-work').selectOption('SYN-work');
+    await page.getByText('นำเข้าคะแนน CSV / XLSX · ตรวจตัวอย่างเท่านั้น (V1.1)',{exact:true}).click();
+    await page.getByText(/พบรายการเดิมที่ยังรอตรวจผล/).waitFor();
+    const restored=page.getByRole('region',{name:'รายการคะแนนที่รอตรวจผล'});
+    assert.deepEqual(await restored.getByRole('row').nth(1).getByRole('cell').allTextContents(),['00123','1']);
+    assert.deepEqual(await restored.getByRole('row').nth(2).getByRole('cell').allTextContents(),['SYN-b','19']);
+    await page.getByRole('button',{name:'ยกเลิกเฉพาะรายการที่ยังไม่บันทึก'}).click();
+    await page.getByText('ยกเลิกรายการที่ยังไม่ได้บันทึกแล้ว',{exact:true}).waitFor();
+    assert.equal((await journal.get()).exists,false);
+    assert.equal((await work(A).collection('submissions').doc('00123').get()).get('score'),0);
+    assert.equal((await old.get()).get('score'),20);
+    assert.equal((await work(A).collection('importReceipts').get()).size,1);
+    assert.equal((await old.collection('history').get()).size,1);
+    console.log('PASS fresh device recovered staged but uncommitted confirmation, explicit cancellation and zero additional writes 390');
+   }
    assert.deepEqual(blocked,[],'Unexpected network origin in browser');
   }catch(e){console.log('Synthetic browser body: '+(await ctx.pages()[0]?.locator('body').innerText().catch(()=>'' )??'').slice(0,3500));throw e;}finally{await ctx.close();}
  }

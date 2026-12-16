@@ -23,22 +23,119 @@ export type ImportEmulatorProject='demo-gradeflow-import'|'demo-gradeflow';
 function requireEmulator(app:App,project:ImportEmulatorProject){
  if(!['demo-gradeflow-import','demo-gradeflow'].includes(project)||app.options.projectId!==project||!/^(127\.0\.0\.1|localhost):[1-9]\d{0,4}$/.test(process.env.FIRESTORE_EMULATOR_HOST??'')||process.env.VERCEL==='1'||process.env.NODE_ENV==='production')throw Error('isolated loopback emulator only');
 }
-export async function commitServerImportEmulator(app:App,verifiedActor:string,input:ServerImport,project:ImportEmulatorProject='demo-gradeflow-import'){
- requireEmulator(app,project);
+export type ImportScope=Pick<ServerImport,'courseId'|'workId'|'roomId'|'subjectId'|'termId'|'maxScore'>;
+const sameScope=(a:ImportScope,b:ImportScope)=>a.courseId===b.courseId&&a.workId===b.workId&&a.roomId===b.roomId&&a.subjectId===b.subjectId&&a.termId===b.termId&&a.maxScore===b.maxScore;
+const journalRef=(db:FirebaseFirestore.Firestore,actor:string)=>db.doc('v1SyntheticImportPending/'+actor);
+const cancellationRef=(db:FirebaseFirestore.Firestore,actor:string,operationId:string)=>db.doc('v1SyntheticImportCancelled/'+actor+'/operations/'+operationId);
+const scopeOnly=(s:ImportScope):ImportScope=>({courseId:s.courseId,workId:s.workId,roomId:s.roomId,subjectId:s.subjectId,termId:s.termId,maxScore:s.maxScore});
+function fingerprint(verifiedActor:string,input:ServerImport){
  const {courseId,workId,roomId,subjectId,termId,maxScore,operationId,allowUpdates,rows}=input;
  if(![verifiedActor,courseId,workId,roomId,subjectId,termId,operationId].every(safe)||!Number.isFinite(maxScore)||maxScore<=0||maxScore>1000||typeof allowUpdates!=='boolean'||!Array.isArray(rows)||rows.length<1||rows.length>50||new Set(rows.map(r=>r.id)).size!==rows.length||rows.some(r=>!safe(r.id)||!validScore(r.score,maxScore)||(r.expected!==null&&(!allowUpdates||!validPrior(r.expected,maxScore)))))throw Error('invalid import');
- // Canonical fingerprint binds the receipt to actor, complete scope, consent and scores.
  const canonicalRows=[...rows].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0).map(r=>({id:r.id,score:r.score,expected:r.expected===null?null:{submitted:r.expected.submitted,score:r.expected.score,auditId:r.expected.auditId,updatedAt:{seconds:r.expected.updatedAt.seconds,nanoseconds:r.expected.updatedAt.nanoseconds}}}));
- const rowIds=canonicalRows.map(r=>r.id),updatedIds=canonicalRows.filter(r=>r.expected!==null).map(r=>r.id);
  const digest=createHash('sha256').update(JSON.stringify({verifiedActor,courseId,workId,roomId,subjectId,termId,maxScore,operationId,allowUpdates,rows:canonicalRows})).digest('hex');
- const db=getFirestore(app),course=db.doc('teachingAssignments/'+courseId),work=course.collection('work').doc(workId),receipt=work.collection('importReceipts').doc(operationId);
+ return {canonicalRows,digest};
+}
+async function authorizeScope(db:FirebaseFirestore.Firestore,tx:FirebaseFirestore.Transaction,verifiedActor:string,scope:ImportScope){
+ const {courseId,workId,roomId,subjectId,termId,maxScore}=scope;
+ if(![verifiedActor,courseId,workId,roomId,subjectId,termId].every(safe)||!Number.isFinite(maxScore)||maxScore<=0||maxScore>1000)throw Error('invalid import');
+ const course=db.doc('teachingAssignments/'+courseId),work=course.collection('work').doc(workId);
+ const [actorDoc,c,w]=await tx.getAll(db.doc('profiles/'+verifiedActor),course,work);
+ const actor=actorDoc.data(),C=c.data(),W=w.data();
+ if(actor?.active!==true||!C||!(actor.role==='super_admin'||actor.role==='admin'||(actor.role==='teacher'&&C.teacherUid===verifiedActor)))throw Error('forbidden actor');
+ if(C.active!==true||C.roomId!==roomId||C.subjectId!==subjectId||C.termId!==termId||!safe(C.teacherUid)||W?.active!==true||W.importPending===true||W.maxScore!==maxScore)throw Error('stale scope');
+ const teacher=C.teacherUid===verifiedActor?actor:(await tx.get(db.doc('profiles/'+C.teacherUid))).data();
+ if(teacher?.active!==true||!['teacher','admin','super_admin'].includes(teacher.role))throw Error('inactive course teacher');
+ return {course,work};
+}
+function checkedJournal(actor:string,data:FirebaseFirestore.DocumentData|undefined){
+ if(!data||data.version!==1||data.actor!==actor||typeof data.syncAcknowledged!=='boolean'||!(data.createdAt instanceof Timestamp)||!data.payload||fingerprint(actor,data.payload).digest!==data.digest)throw Error('operation conflict');
+ return data as {version:1;actor:string;payload:ServerImport;digest:string;syncAcknowledged:boolean;createdAt:Timestamp};
+}
+const matchesReceipt=(receipt:FirebaseFirestore.DocumentData|undefined,actor:string,digest:string)=>receipt?.actor===actor&&receipt.digest===digest&&receipt.state==='committed'&&receipt.version===1;
+export async function prepareImportJournal(app:App,actor:string,input:ServerImport,project:ImportEmulatorProject){
+ requireEmulator(app,project);
+ const {digest}=fingerprint(actor,input),db=getFirestore(app),ref=journalRef(db,actor);
  return db.runTransaction(async tx=>{
-  const [actorDoc,c,w,rec]=await tx.getAll(db.doc('profiles/'+verifiedActor),course,work,receipt);
-  const actor=actorDoc.data(),C=c.data(),W=w.data();
-  if(actor?.active!==true||!C||!(actor.role==='super_admin'||actor.role==='admin'||(actor.role==='teacher'&&C.teacherUid===verifiedActor)))throw Error('forbidden actor');
-  if(C.active!==true||C.roomId!==roomId||C.subjectId!==subjectId||C.termId!==termId||!safe(C.teacherUid)||W?.active!==true||W.importPending===true||W.maxScore!==maxScore)throw Error('stale scope');
-  const teacher=C.teacherUid===verifiedActor?actor:(await tx.get(db.doc('profiles/'+C.teacherUid))).data();
-  if(teacher?.active!==true||!['teacher','admin','super_admin'].includes(teacher.role))throw Error('inactive course teacher');
+  const {work}=await authorizeScope(db,tx,actor,input);
+  const [pending,receipt,cancelled]=await tx.getAll(ref,work.collection('importReceipts').doc(input.operationId),cancellationRef(db,actor,input.operationId));
+  if(cancelled.exists)throw Error('operation cancelled');
+  if(receipt.exists&&!matchesReceipt(receipt.data(),actor,digest))throw Error('operation conflict');
+  if(pending.exists){const prior=checkedJournal(actor,pending.data());if(prior.digest!==digest)throw Error('pending operation');return {state:'prepared'};}
+  tx.create(ref,{version:1,actor,digest,payload:input,syncAcknowledged:false,createdAt:FieldValue.serverTimestamp()});
+  return {state:'prepared'};
+ });
+}
+export async function recoverImportJournal(app:App,actor:string,scope:ImportScope,project:ImportEmulatorProject){
+ requireEmulator(app,project);
+ const db=getFirestore(app);
+ return db.runTransaction(async tx=>{
+  const {work}=await authorizeScope(db,tx,actor,scope);
+  const pending=await tx.get(journalRef(db,actor));
+  if(!pending.exists)return {state:'none'};
+  const prior=checkedJournal(actor,pending.data());
+  if(!sameScope(prior.payload,scope))return {state:'other-scope'};
+  const receipt=await tx.get(work.collection('importReceipts').doc(prior.payload.operationId));
+  if(receipt.exists&&!matchesReceipt(receipt.data(),actor,prior.digest))throw Error('operation conflict');
+  return {state:'pending',payload:prior.payload,receiptExists:receipt.exists};
+ },{readOnly:true});
+}
+// Only an acknowledged sync can mark the confirmed request releasable. This is
+// separate from source writes and never asserts Student Portal visibility.
+export async function markImportJournalSync(app:App,actor:string,input:ServerImport,project:ImportEmulatorProject){
+ requireEmulator(app,project);
+ const {digest}=fingerprint(actor,input),db=getFirestore(app),ref=journalRef(db,actor);
+ return db.runTransaction(async tx=>{
+  const {work}=await authorizeScope(db,tx,actor,input);
+  const [pending,receipt]=await tx.getAll(ref,work.collection('importReceipts').doc(input.operationId));
+  if(!matchesReceipt(receipt.data(),actor,digest))throw Error('operation conflict');
+  if(!pending.exists)return; // another device already acknowledged this receipt
+  const prior=checkedJournal(actor,pending.data());
+  if(prior.digest!==digest)throw Error('pending operation');
+  if(!prior.syncAcknowledged)tx.update(ref,{syncAcknowledged:true});
+ });
+}
+export async function clearImportJournal(app:App,actor:string,scope:ImportScope,operationId:string,action:'cancel'|'finish',project:ImportEmulatorProject){
+ requireEmulator(app,project);
+ if(!safe(operationId))throw Error('invalid import');
+ const db=getFirestore(app),ref=journalRef(db,actor);
+ return db.runTransaction(async tx=>{
+  const {work}=await authorizeScope(db,tx,actor,scope);
+  const tombstone=cancellationRef(db,actor,operationId);
+  const [pending,receipt,cancelled]=await tx.getAll(ref,work.collection('importReceipts').doc(operationId),tombstone);
+  if(cancelled.exists&&(!sameScope(cancelled.data()!.scope,scope)||cancelled.data()!.actor!==actor))throw Error('operation conflict');
+  if(!pending.exists){
+   if(action==='finish'&&receipt.data()?.actor===actor&&receipt.data()?.state==='committed')return {state:'cleared'};
+   if(action==='cancel'&&!receipt.exists){
+    if(!cancelled.exists)tx.create(tombstone,{actor,scope:scopeOnly(scope),cancelledAt:FieldValue.serverTimestamp()});
+    return {state:'cleared'};
+   }
+   throw Error('operation conflict');
+  }
+  const prior=checkedJournal(actor,pending.data());
+  if(!sameScope(prior.payload,scope)||prior.payload.operationId!==operationId)throw Error('pending operation');
+  if(action==='cancel'&&receipt.exists)throw Error('operation conflict');
+  if(action==='finish'&&(!prior.syncAcknowledged||!matchesReceipt(receipt.data(),actor,prior.digest)))throw Error('operation conflict');
+  // Prevent delayed prepare/commit from resurrecting an explicitly cancelled operation.
+  // Neither a cancellation nor a finish changes grades.
+  if(action==='cancel'&&!cancelled.exists)tx.create(tombstone,{actor,scope:scopeOnly(scope),cancelledAt:FieldValue.serverTimestamp()});
+  tx.delete(ref);
+  return {state:'cleared'};
+ });
+}
+export async function commitServerImportEmulator(app:App,verifiedActor:string,input:ServerImport,project:ImportEmulatorProject='demo-gradeflow-import',requireJournal=false){
+ requireEmulator(app,project);
+ const {maxScore,operationId,rows}=input,{canonicalRows,digest}=fingerprint(verifiedActor,input);
+ const rowIds=canonicalRows.map(r=>r.id),updatedIds=canonicalRows.filter(r=>r.expected!==null).map(r=>r.id);
+ const db=getFirestore(app);
+ return db.runTransaction(async tx=>{
+  const {course,work}=await authorizeScope(db,tx,verifiedActor,input);
+  const receipt=work.collection('importReceipts').doc(operationId),rec=await tx.get(receipt);
+  if(requireJournal){
+   const [pending,cancelled]=await tx.getAll(journalRef(db,verifiedActor),cancellationRef(db,verifiedActor,operationId));
+   if(cancelled.exists)throw Error('operation cancelled');
+   if(pending.exists){if(checkedJournal(verifiedActor,pending.data()).digest!==digest)throw Error('pending operation');}
+   else if(!rec.exists)throw Error('pending operation');
+  }
   if(rec.exists){
    const r=rec.data();
    if(r?.digest!==digest||r.actor!==verifiedActor||r.count!==rows.length||r.state!=='committed'||r.version!==1||JSON.stringify(r.rowIds)!==JSON.stringify(rowIds)||JSON.stringify(r.updatedIds)!==JSON.stringify(updatedIds)||!(r.committedAt instanceof Timestamp))throw Error('operation conflict');

@@ -27,7 +27,7 @@ async function seed(tag,n=1){
  return {work,receipt,input:{courseId,workId,roomId,subjectId,termId,operationId,maxScore:20,allowUpdates:false,rows}};
 }
 function call(f,token=teacher.token,body=f.input,options={}){
- return handleSyntheticImport(options.app??app,new Request(options.url??'http://127.0.0.1/synthetic-import',{method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:typeof body==='string'?body:JSON.stringify(body)}));
+ return handleSyntheticImport(options.app??app,new Request(options.url??'http://127.0.0.1/synthetic-import',{method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:typeof body==='string'?body:JSON.stringify(body)}),options.project??projectId,options.sync??false);
 }
 async function empty(f){assert.equal((await f.receipt.get()).exists,false);assert.equal((await f.work.collection('submissions').get()).size,0);}
 test('auth emulator: missing invalid and disabled tokens cannot write',async()=>{
@@ -161,4 +161,76 @@ test('import integration: CSV to authenticated save, own source scores, gated pr
  await syncPublishedStudentWork(db,teacher.uid,courseId,workId,a);
  assert.equal((await projected(uidA).get()).exists,false);
  assert.equal((await sub(a).get()).get('score'),0);
+});
+
+// The authenticated HTTP journal mode is the same mode used by the local
+// Scanner route. A second sign-in has no browser storage or original token.
+test('durable import journal: stage, cross-device lookup, cancellation and committed recovery',async()=>{
+ const f=await seed('journal',2),g=await seed('journal-other',1);
+ const scope=({courseId,workId,roomId,subjectId,termId,maxScore})=>({courseId,workId,roomId,subjectId,termId,maxScore});
+ const journal=db.doc('v1SyntheticImportPending/'+teacher.uid);
+ const send=(body,token=teacher.token)=>call(f,token,body,{sync:true});
+ const getState=async (body,token)=>{const r=await send(body,token);assert.equal(r.status,200);return r.json()};
+ const fresh=await fetch('http://'+process.env.FIREBASE_AUTH_EMULATOR_HOST+'/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key='+projectId,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:'synthetic-teacher@example.test',password:'SyntheticOnly123!',returnSecureToken:true})});
+ assert.equal(fresh.status,200);const {idToken:secondToken,localId}=await fresh.json();assert.equal(localId,teacher.uid);
+ const status={action:'pending',scope:scope(f.input)};
+ const pendingAction=(action,input)=>({action,scope:scope(input),operationId:input.operationId});
+ const tombstone=db.doc('v1SyntheticImportCancelled/'+teacher.uid+'/operations/'+f.input.operationId);
+ assert.equal((await send(f.input)).status,409,'Commit without staged journal must fail');
+ await empty(f);
+ assert.deepEqual(await getState({action:'prepare',payload:f.input}),{state:'prepared'});
+ await empty(f);
+ assert.deepEqual(await getState(status,secondToken),{state:'pending',payload:f.input,receiptExists:false});
+ assert.deepEqual(await getState({action:'pending',scope:scope(g.input)},secondToken),{state:'other-scope'});
+ assert.equal((await send(status,other.token)).status,403);
+ await db.doc('profiles/'+other.uid).update({role:'admin'});
+ try{assert.deepEqual(await getState(status,other.token),{state:'none'},'Different authorized actor cannot read this pending payload');}
+ finally{await db.doc('profiles/'+other.uid).update({role:'teacher'});}
+ assert.equal((await send({action:'prepare',payload:g.input},secondToken)).status,409);
+ assert.equal((await send({...f.input,rows:[{...f.input.rows[0],score:1},f.input.rows[1]]},secondToken)).status,409);
+ assert.equal((await send(pendingAction('finish',f.input),secondToken)).status,409);
+ const denial=await fetch('http://'+process.env.FIRESTORE_EMULATOR_HOST+'/v1/projects/'+projectId+'/databases/(default)/documents/v1SyntheticImportPending/'+teacher.uid,{headers:{Authorization:'Bearer '+secondToken}});
+ assert.equal(denial.status,403,'Direct client cannot read even own private journal');
+ assert.deepEqual(await getState(pendingAction('cancel',f.input),secondToken),{state:'cleared'});
+ assert.equal((await journal.get()).exists,false);assert.equal((await tombstone.get()).exists,true);
+ assert.equal((await send({action:'prepare',payload:f.input})).status,409,'Delayed stage cannot resurrect cancelled operation');
+ assert.equal((await send(f.input)).status,409,'Delayed commit cannot resurrect cancelled operation');
+ await empty(f);
+ // New confirmed operation with distinct ID. Lose the first commit response
+ // semantically (do not clear the journal) and resume under fresh sign-in.
+ const input={...f.input,operationId:'SYN-journal-commit'},commitReceipt=f.work.collection('importReceipts').doc(input.operationId);
+ await db.doc('portalConfig/student').set({enabled:false});
+ assert.deepEqual(await getState({action:'prepare',payload:input}),{state:'prepared'});
+ assert.deepEqual(await getState(input),{committed:2,replayed:false,portalSync:'retry-needed'});
+ assert.equal((await commitReceipt.get()).exists,true);
+ assert.deepEqual(await getState(status,secondToken),{state:'pending',payload:input,receiptExists:true});
+ assert.equal((await send(pendingAction('cancel',input),secondToken)).status,409);
+ assert.equal((await send(pendingAction('finish',input),secondToken)).status,409);
+ await db.doc('portalConfig/student').set({enabled:true});
+ assert.deepEqual(await getState(input,secondToken),{committed:2,replayed:true,portalSync:'acknowledged'});
+ assert.deepEqual(await getState(pendingAction('finish',input),secondToken),{state:'cleared'});
+ assert.deepEqual(await getState(status,secondToken),{state:'none'});
+ assert.equal((await f.work.collection('importReceipts').get()).size,1);
+ assert.equal((await f.work.collection('submissions').get()).size,2);
+ assert.equal((await journal.get()).exists,false);
+});
+
+test('durable import journal: concurrent first commit and cancel cannot both succeed',async()=>{
+ const f=await seed('journal-race',1),input={...f.input,operationId:'SYN-journal-race'};
+ const {courseId,workId,roomId,subjectId,termId,maxScore,operationId}=input,scope={courseId,workId,roomId,subjectId,termId,maxScore};
+ const send=body=>call(f,teacher.token,body,{sync:true});
+ assert.equal((await send({action:'prepare',payload:input})).status,200);
+ const [commit,cancel]=await Promise.all([send(input),send({action:'cancel',scope,operationId})]);
+ assert.deepEqual([commit.status,cancel.status].sort(),[200,409]);
+ const receipt=f.work.collection('importReceipts').doc(operationId);
+ if(commit.status===200){
+  assert.equal((await receipt.get()).exists,true);assert.equal((await f.work.collection('submissions').get()).size,1);
+  const retry=await send(input);assert.equal(retry.status,200);
+  assert.equal((await retry.json()).portalSync,'acknowledged');
+  assert.equal((await send({action:'finish',scope,operationId})).status,200);
+ }else{
+  assert.equal((await receipt.get()).exists,false);assert.equal((await f.work.collection('submissions').get()).size,0);
+  assert.equal((await send({action:'prepare',payload:input})).status,409);
+ }
+ assert.equal((await db.doc('v1SyntheticImportPending/'+teacher.uid).get()).exists,false);
 });

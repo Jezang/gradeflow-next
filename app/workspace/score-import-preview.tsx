@@ -2,7 +2,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {MAX_CSV_BYTES,parseScoreCsv,mapScoreRows,previewScoreImport,type ParsedScoreFile,type RosterRow,type SubmissionRow} from '../../lib/v1-score-import-preview';
 import {firebaseServices} from '../../lib/firebase';
-import type {ServerImport} from '../../lib/v1-score-import-server-emulator';
+import type {ImportScope,ServerImport} from '../../lib/v1-score-import-server-emulator';
 type Revision={seconds:number;nanoseconds:number};
 type SaveScope={uid:string;courseId:string;workId:string;roomId:string;subjectId:string;termId:string;setBusy:(v:boolean)=>void};
 type Props={title:string;scope:string;targetMax:number;roster:RosterRow[];submissions:(SubmissionRow&{updatedAt?:Revision})[];ready:boolean;saveScope?:SaveScope};
@@ -13,29 +13,73 @@ export default function ScoreImportPreview({title,scope,targetMax,roster,submiss
  const [confirmed,setConfirmed]=useState(''),[saveMessage,setSaveMessage]=useState(''),[inFlight,setInFlight]=useState(false),[pending,setPending]=useState<ServerImport|null>(null);
  const frozen=useRef<ServerImport|null>(null),sending=useRef(false);
  const saveEnabled=!!saveScope&&process.env.NEXT_PUBLIC_GRADEFLOW_FIREBASE_MODE==='emulator'&&process.env.NEXT_PUBLIC_V1_SCORE_IMPORT_EMULATOR_ENABLED==='true';
+ const [receiptExists,setReceiptExists]=useState(false);
  const [storageState,setStorageState]=useState<'checking'|'ready'|'other-scope'|'blocked'>('checking');
  const storageKey=saveScope?'gradeflow-v1-import-qa:'+saveScope.uid:'';
  const scopeKey=saveScope?JSON.stringify([saveScope.uid,saveScope.courseId,saveScope.workId,saveScope.roomId,saveScope.subjectId,saveScope.termId,targetMax]):'';
  const setParentBusy=saveScope?.setBusy;
  const locked=pending!==null;
- // The confirmed synthetic payload is retained only in this tab, never in
- // Production, localStorage, or a token store. No automatic write on reload.
+ // The confirmed synthetic payload is retained locally before any server
+ // request, then staged in a private emulator-only server journal. No
+ // automatic prepare, commit or sync is performed while recovering.
+ const importScope:ImportScope|undefined=saveScope?{courseId:saveScope.courseId,workId:saveScope.workId,roomId:saveScope.roomId,subjectId:saveScope.subjectId,termId:saveScope.termId,maxScore:targetMax}:undefined;
+ const payloadScope=(p:ServerImport)=>JSON.stringify([saveScope?.uid,p.courseId,p.workId,p.roomId,p.subjectId,p.termId,p.maxScore]);
+ function isolatedUser(){
+  const services=firebaseServices(),user=services.auth.currentUser;
+  if(!saveScope||window.location.origin!=='http://127.0.0.1:3100'||services.db.app.options.projectId!=='demo-gradeflow'||!user||user.uid!==saveScope.uid)throw Error('not isolated');
+  return user;
+ }
+ async function request(body:unknown){
+  const token=await isolatedUser().getIdToken();
+  return fetch('/api/score-import',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(body),cache:'no-store',signal:AbortSignal.timeout(45000)});
+ }
+ function localPayload(raw:string|null):ServerImport|null{
+  if(!raw)return null;
+  if(raw.length>65536)throw Error('invalid pending');
+  const entry=JSON.parse(raw),p=entry?.payload as ServerImport|undefined;
+  if(entry?.version!==1||entry?.uid!==saveScope?.uid||!p||typeof p.operationId!=='string'||!/^[a-f0-9-]{36}$/.test(p.operationId)||!Array.isArray(p.rows)||p.rows.length<1||p.rows.length>50)throw Error('invalid pending');
+  return p;
+ }
+ function remember(p:ServerImport){
+  const serialized=JSON.stringify({version:1,uid:saveScope?.uid,payload:p});
+  if(serialized.length>65536)throw Error('pending too large');
+  sessionStorage.setItem(storageKey,serialized);
+  if(sessionStorage.getItem(storageKey)!==serialized)throw Error('pending not stored');
+ }
  useEffect(()=>{
-  if(!saveEnabled||!storageKey||!saveScope)return;
-  try{
-   if(window.location.origin!=='http://127.0.0.1:3100'||firebaseServices().db.app.options.projectId!=='demo-gradeflow'||firebaseServices().auth.currentUser?.uid!==saveScope?.uid)throw Error('not isolated');
-   const raw=sessionStorage.getItem(storageKey);
-   if(!raw){setStorageState('ready');return;}
-   if(raw.length>65536)throw Error('invalid pending');
-   const entry=JSON.parse(raw);
-   const p=entry?.payload as ServerImport|undefined;
-   if(entry?.version!==1||entry?.uid!==saveScope.uid||!p||typeof p.operationId!=='string'||!/^[a-f0-9-]{36}$/.test(p.operationId)||!Array.isArray(p.rows)||p.rows.length<1||p.rows.length>50)throw Error('invalid pending');
-   const actual=JSON.stringify([entry.uid,p.courseId,p.workId,p.roomId,p.subjectId,p.termId,p.maxScore]);
-   if(actual!==scopeKey){setStorageState('other-scope');return;}
-   frozen.current=p;setPending(p);setStorageState('ready');setParentBusy?.(true);
-   setSaveMessage('พบรายการเดิมที่ยังรอตรวจผล · ตรวจผล/ซิงก์ซ้ำด้วยรายการเดิม');
-  }catch{setStorageState('blocked');setSaveMessage('ตรวจสอบรายการนำเข้าค้างไม่ได้ · ห้ามเริ่มรายการใหม่');}
- // Scope key includes the actor, assignment and score maximum; remount on scope change.
+  if(!saveEnabled||!storageKey||!saveScope||!importScope)return;
+  let stopped=false;
+  setStorageState('checking');
+  (async()=>{
+   try{
+    isolatedUser();
+    const local=localPayload(sessionStorage.getItem(storageKey));
+    if(local&&payloadScope(local)!==scopeKey){if(!stopped)setStorageState('other-scope');return;}
+    const response=await request({action:'pending',scope:importScope});
+    if(!response.ok)throw Error('pending lookup failed');
+    const remote=await response.json();
+    if(stopped)return;
+    if(remote?.state==='other-scope'){
+     if(local)throw Error('different pending operation');
+     setStorageState('other-scope');return;
+    }
+    let p=local;
+    if(remote?.state==='pending'){
+     const remotePayload=localPayload(JSON.stringify({version:1,uid:saveScope.uid,payload:remote.payload}));
+     if(!remotePayload||payloadScope(remotePayload)!==scopeKey||typeof remote.receiptExists!=='boolean'||
+         (local&&local.operationId!==remotePayload.operationId))throw Error('pending mismatch');
+     // The server's already-staged payload is authoritative; never overwrite it.
+     p=remotePayload;remember(p);setReceiptExists(remote.receiptExists);
+    }else if(remote?.state!=='none')throw Error('pending lookup failed');
+    if(p){
+     frozen.current=p;setPending(p);setParentBusy?.(true);
+     setSaveMessage('พบรายการเดิมที่ยังรอตรวจผล · ตรวจผล/ซิงก์ซ้ำด้วยรายการเดิม');
+    }
+    setStorageState('ready');
+   }catch{if(!stopped){setStorageState('blocked');setSaveMessage('ตรวจสอบรายการนำเข้าค้างไม่ได้ · ห้ามเริ่มรายการใหม่');}}
+  })();
+  return()=>{stopped=true};
+ // Scope key includes actor, work and score maximum; remount on a scope change.
  // eslint-disable-next-line react-hooks/exhaustive-deps
  },[saveEnabled,storageKey,scopeKey,setParentBusy]);
 
@@ -62,51 +106,70 @@ export default function ScoreImportPreview({title,scope,targetMax,roster,submiss
  const revisionsValid=changes.every(r=>r.expected===null||!!submissions.find(s=>s.id===r.id)?.updatedAt);
  const signature=JSON.stringify({scope,title,targetMax,idCol,scoreCol,sourceMax,allowUpdates,changes,prior:changes.map(r=>submissions.find(s=>s.id===r.id)?.updatedAt??null)});
  const canSave=saveEnabled&&storageState==='ready'&&ready&&!locked&&!!preview&&!preview.errors&&changes.length>0&&changes.length<=50&&revisionsValid;
+ function unlockLocal(payload:ServerImport){
+  const stored=localPayload(sessionStorage.getItem(storageKey));
+  if(stored?.operationId!==payload.operationId)throw Error('pending changed');
+  sessionStorage.removeItem(storageKey);
+  frozen.current=null;setPending(null);setReceiptExists(false);saveScope?.setBusy(false);
+ }
  async function send(retry=false){
-  if(!saveEnabled||!saveScope||sending.current)return;
+  if(!saveEnabled||!saveScope||!importScope||sending.current)return;
   let payload=frozen.current;
   if(!retry){
    if(!canSave||confirmed!==signature)return;
    payload={courseId:saveScope.courseId,workId:saveScope.workId,roomId:saveScope.roomId,subjectId:saveScope.subjectId,termId:saveScope.termId,maxScore:targetMax,operationId:crypto.randomUUID(),allowUpdates,rows:changes.map(r=>({id:r.id,score:r.score!,expected:r.expected===null?null:{submitted:r.expected!.submitted,score:r.expected!.score,auditId:r.expected!.auditId??null,updatedAt:submissions.find(s=>s.id===r.id)!.updatedAt!}}))};
-   // Persist before issuing any write. If storage is unavailable, fail closed.
    try{
-    if(window.location.origin!=='http://127.0.0.1:3100'||firebaseServices().db.app.options.projectId!=='demo-gradeflow'||firebaseServices().auth.currentUser?.uid!==saveScope.uid||sessionStorage.getItem(storageKey)!==null)throw Error('pending or wrong target');
-    const serialized=JSON.stringify({version:1,uid:saveScope.uid,payload});
-    if(serialized.length>65536)throw Error('pending too large');
-    sessionStorage.setItem(storageKey,serialized);
-    if(sessionStorage.getItem(storageKey)!==serialized)throw Error('pending not stored');
+    isolatedUser();if(sessionStorage.getItem(storageKey)!==null)throw Error('pending');
+    remember(payload);
    }catch{setStorageState('blocked');setSaveMessage('ไม่ส่งข้อมูล: เก็บรายการรอตรวจผลไม่ได้');return;}
    frozen.current=payload;setPending(payload);
   }
-  if(!payload)return;
-  if(storageState!=='ready')return;
+  if(!payload||storageState!=='ready')return;
   sending.current=true;setInFlight(true);saveScope.setBusy(true);setSaveMessage('กำลังตรวจผลการบันทึก');
   let unlock=false;
   try{
-   const user=firebaseServices().auth.currentUser;
-   if(!user||user.uid!==saveScope.uid)throw Error('account changed');
-   const token=await user.getIdToken();
-   const response=await fetch('/api/score-import',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(payload),cache:'no-store',signal:AbortSignal.timeout(45000)});
+   // Stage before every first commit or explicit replay; re-staging the
+   // exact payload is idempotent and never writes a grade.
+   const prepared=await request({action:'prepare',payload});
+   if(!prepared.ok){
+    if(!retry&&[400,401,403,409,415].includes(prepared.status)){
+     unlock=true;setStorageState('blocked');setConfirmed('');setSaveMessage('ยังไม่ส่งคะแนน · กรุณาโหลดหน้าใหม่เพื่อตรวจรายการค้าง');return;
+    }
+    throw Error('unknown prepare outcome');
+   }
+   if((await prepared.json()).state!=='prepared')throw Error('unknown prepare outcome');
+   const response=await request(payload);
    if(!response.ok){
-    // A first known 4xx rejection has no commit. After ambiguous outcome retain the exact request.
-    if(!retry&&[400,401,403,409,415].includes(response.status)){unlock=true;setSaveMessage('ไม่บันทึก: ข้อมูลเปลี่ยนหรือสิทธิ์ไม่เพียงพอ กรุณาตรวจตัวอย่างใหม่');setConfirmed('');return;}
+    if([400,401,403,409,415].includes(response.status)){setSaveMessage('ยังส่งรายการเดิมไม่สำเร็จ · ตรวจผลอีกครั้ง หรือยกเลิกเฉพาะรายการที่ยังไม่บันทึก');return;}
     throw Error('unknown outcome');
    }
    const result=await response.json();
    if(result.committed!==payload.rows.length||typeof result.replayed!=='boolean'||!['acknowledged','retry-needed'].includes(result.portalSync))throw Error('unknown outcome');
+   setReceiptExists(true);
    if(result.portalSync==='retry-needed'){setSaveMessage('บันทึกคะแนนแล้ว '+result.committed+' รายการ · ซิงก์ไม่ครบ กดตรวจผล/ซิงก์ซ้ำด้วยรายการเดิม');return;}
+   const finished=await request({action:'finish',scope:importScope,operationId:payload.operationId});
+   if(!finished.ok||(await finished.json()).state!=='cleared')throw Error('finish uncertain');
    setSaveMessage('บันทึกคะแนนแล้ว '+result.committed+' รายการ · ระบบซิงก์ตอบรับแล้ว (ยังไม่ยืนยันการมองเห็นของนักเรียน)');
    unlock=true;setFile(null);setConfirmed('');setAllowUpdates(false);
   }catch{setSaveMessage('ยังยืนยันผลไม่ได้ · กดตรวจผล/ซิงก์ซ้ำด้วยรายการเดิม ห้ามเริ่มนำเข้าใหม่');}
-  finally{sending.current=false;setInFlight(false);if(unlock){
-    try{
-     const stored=JSON.parse(sessionStorage.getItem(storageKey)??'null');
-     if(stored?.uid!==saveScope.uid||stored?.payload?.operationId!==payload.operationId)throw Error('pending changed');
-     sessionStorage.removeItem(storageKey);
-     frozen.current=null;setPending(null);saveScope.setBusy(false);
-    }catch{setSaveMessage('ยังล้างรายการรอตรวจผลไม่ได้ · ห้ามเริ่มนำเข้าใหม่');}
-   }}
+  finally{
+   sending.current=false;setInFlight(false);
+   if(unlock){try{unlockLocal(payload);}catch{setSaveMessage('ยังล้างรายการรอตรวจผลไม่ได้ · ห้ามเริ่มนำเข้าใหม่');}}
+  }
  }
+ async function cancelPending(){
+  const payload=frozen.current;
+  if(!payload||!importScope||sending.current||receiptExists)return;
+  sending.current=true;setInFlight(true);
+  try{
+   const response=await request({action:'cancel',scope:importScope,operationId:payload.operationId});
+   if(!response.ok||(await response.json()).state!=='cleared')throw Error('cancel not confirmed');
+   unlockLocal(payload);setFile(null);setConfirmed('');setAllowUpdates(false);
+   setSaveMessage('ยกเลิกรายการที่ยังไม่ได้บันทึกแล้ว');
+  }catch{setSaveMessage('ยังยกเลิกไม่ได้ · อาจมีการบันทึกแล้ว กรุณาตรวจผลรายการเดิม');}
+  finally{sending.current=false;setInFlight(false);}
+ }
+
  return <details className="panel checking-tools"><summary>นำเข้าคะแนน CSV / XLSX · ตรวจตัวอย่างเท่านั้น (V1.1)</summary>
  <p>{saveEnabled?'SYNTHETIC ONLY — บันทึกได้ใน Emulator เท่านั้น':'RELEASE HOLD — ยังไม่บันทึกคะแนนและไม่ซิงก์ Student Portal'}</p><p>{scope} · {title} · {targetMax} คะแนน</p>
  {!ready&&<p role="status">รอข้อมูลรายชื่อและคะแนนที่ยืนยันจากเซิร์ฟเวอร์</p>}
@@ -120,7 +183,10 @@ export default function ScoreImportPreview({title,scope,targetMax,roster,submiss
  {saveEnabled&&<>{storageState==='other-scope'&&<p role="alert">มีรายการนำเข้าค้างในงานอื่นของบัญชีนี้ · กลับไปเลือกงานเดิมก่อนนำเข้าใหม่</p>}{storageState==='checking'&&<p role="status">กำลังตรวจรายการนำเข้าค้าง</p>}{canSave&&<><label><input type="checkbox" checked={confirmed===signature} onChange={e=>setConfirmed(e.target.checked?signature:'')}/> ยืนยันรายการและคะแนนในตัวอย่างนี้ (Emulator)</label><button type="button" disabled={confirmed!==signature} onClick={()=>void send()}>ยืนยันนำเข้าคะแนน (Emulator)</button></>}
  {preview&&changes.length>50&&<p>เกิน 50 รายการ — ไม่แบ่งบันทึกอัตโนมัติ</p>}
  {preview&&!revisionsValid&&<p>ข้อมูลคะแนนเดิมไม่มีเวลารุ่นที่ตรวจสอบได้</p>}
- {pending&&<button type="button" disabled={inFlight} onClick={()=>void send(true)}>ตรวจผล/ซิงก์ซ้ำด้วยรายการเดิม</button>}
+ {pending&&<><p role="status">รายการค้างบนบัญชีนี้ {pending.rows.length} รายการ · {receiptExists?'พบ Receipt แล้ว แต่ยังต้องตรวจผลการซิงก์':'ยังไม่ยืนยันผลการบันทึก · ส่งซ้ำด้วยรายการเดิมเท่านั้น'}</p>
+   <div className="score-table-scroll" role="region" aria-label="รายการคะแนนที่รอตรวจผล"><table className="sakura-score-table"><thead><tr><th>รหัส</th><th>คะแนนที่ยืนยัน</th></tr></thead><tbody>{pending.rows.map(row=><tr key={row.id}><td>{row.id}</td><td>{row.score}</td></tr>)}</tbody></table></div>
+   <button type="button" disabled={inFlight} onClick={()=>void send(true)}>ตรวจผล/ซิงก์ซ้ำด้วยรายการเดิม</button>
+   {!receiptExists&&<button type="button" disabled={inFlight} onClick={()=>void cancelPending()}>ยกเลิกเฉพาะรายการที่ยังไม่บันทึก</button>}</>}
  {saveMessage&&<p role="status">{saveMessage}</p>}</>}
  <small>XLSX: ใช้ชีตแรกและรหัสนักเรียนแบบข้อความ · {saveEnabled?'Atomic Save — Emulator only':'Atomic Save ยังไม่เปิดใช้'}</small></details>
 }

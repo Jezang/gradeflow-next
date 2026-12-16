@@ -3,7 +3,7 @@ import type {App} from 'firebase-admin/app';
 import {getAuth} from 'firebase-admin/auth';
 import {getFirestore} from 'firebase-admin/firestore';
 import {syncPublishedStudentWork} from './student-auto-sync.ts';
-import {commitServerImportEmulator,type ServerImport,type ImportEmulatorProject} from './v1-score-import-server-emulator.ts';
+import {commitServerImportEmulator,prepareImportJournal,recoverImportJournal,clearImportJournal,markImportJournalSync,type ImportScope,type ServerImport,type ImportEmulatorProject} from './v1-score-import-server-emulator.ts';
 
 const limit=64*1024;
 const keys=(v:unknown,expected:string[]):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===expected.length&&expected.every(k=>Object.prototype.hasOwnProperty.call(v,k));
@@ -39,6 +39,12 @@ function parse(input:unknown):ServerImport|null{
  if(new Set(input.rows.map(r=>r.id)).size!==input.rows.length)return null;
  return input as unknown as ServerImport;
 }
+function parseScope(input:unknown):ImportScope|null{
+ if(!keys(input,['courseId','workId','roomId','subjectId','termId','maxScore'])||
+    ![input.courseId,input.workId,input.roomId,input.subjectId,input.termId].every(id)||
+    typeof input.maxScore!=='number'||!Number.isFinite(input.maxScore)||input.maxScore<=0||input.maxScore>1000)return null;
+ return input as unknown as ImportScope;
+}
 const response=(status:number,value:unknown)=>Response.json(value,{status,headers:{'Cache-Control':'no-store'}});
 export async function handleSyntheticImport(app:App,request:Request,project:ImportEmulatorProject='demo-gradeflow-import',sync=false):Promise<Response>{
  // Must be the same isolated project in both emulators; never uses a production credential.
@@ -58,11 +64,23 @@ export async function handleSyntheticImport(app:App,request:Request,project:Impo
   if(!id(identity.uid)||identity.aud!==app.options.projectId)return response(401,{error:'unauthorized'});
   actor=identity.uid;
  }catch{return response(401,{error:'unauthorized'});}
- let input:ServerImport|null;
- try{input=parse(await boundedJson(request));}catch{return response(400,{error:'invalid input'});}
- if(!input)return response(400,{error:'invalid input'});
+ let body:unknown;
+ try{body=await boundedJson(request);}catch{return response(400,{error:'invalid input'});}
  try{
-  const result=await commitServerImportEmulator(app,actor,input,project);
+  if(sync&&keys(body,['action','payload'])&&body.action==='prepare'){
+   const prepared=parse(body.payload);if(!prepared)return response(400,{error:'invalid input'});
+   return response(200,await prepareImportJournal(app,actor,prepared,project));
+  }
+  if(sync&&keys(body,['action','scope'])&&body.action==='pending'){
+   const scope=parseScope(body.scope);if(!scope)return response(400,{error:'invalid scope'});
+   return response(200,await recoverImportJournal(app,actor,scope,project));
+  }
+  if(sync&&keys(body,['action','scope','operationId'])&&(body.action==='cancel'||body.action==='finish')){
+   const scope=parseScope(body.scope);if(!scope||!id(body.operationId))return response(400,{error:'invalid scope'});
+   return response(200,await clearImportJournal(app,actor,scope,body.operationId,body.action,project));
+  }
+  const input=parse(body);if(!input)return response(400,{error:'invalid input'});
+  const result=await commitServerImportEmulator(app,actor,input,project,sync);
   let portalSync:'not-attempted'|'acknowledged'|'retry-needed'='not-attempted';
   if(sync){
    portalSync='acknowledged';
@@ -72,13 +90,14 @@ export async function handleSyntheticImport(app:App,request:Request,project:Impo
      const settled=await Promise.allSettled(input.rows.slice(i,i+12).map(r=>syncPublishedStudentWork(db,actor,input!.courseId,input!.workId,r.id)));
      if(settled.some(r=>r.status==='rejected'))portalSync='retry-needed';
     }
+    if(portalSync==='acknowledged')await markImportJournalSync(app,actor,input,project);
    }catch{portalSync='retry-needed';}
   }
   return response(200,{...result,portalSync});
  }catch(e){
   const msg=e instanceof Error?e.message:'';
   if(['forbidden actor','inactive course teacher'].includes(msg))return response(403,{error:'forbidden'});
-  if(['stale scope','stale record','inactive or unknown student','operation conflict','invalid existing record','invalid existing timestamp'].includes(msg))return response(409,{error:'conflict'});
+  if(['stale scope','stale record','inactive or unknown student','operation conflict','invalid existing record','invalid existing timestamp','pending operation','operation cancelled','invalid import'].includes(msg))return response(409,{error:'conflict'});
   if(process.env.NODE_ENV!=='production'&&process.env.VERCEL!=='1'&&process.env.V1_SCORE_IMPORT_EMULATOR_ENABLED==='true'){
    const code=typeof e==='object'&&e!==null&&'code' in e?e.code:undefined;
    console.warn('V1_IMPORT_QA_TRANSACTION',e instanceof Error?e.name:'unknown',typeof code==='number'?code:typeof code==='string'&&/^[a-zA-Z0-9_/-]{1,60}$/.test(code)?code:'unspecified');
