@@ -10,6 +10,21 @@ export const MAX_RECOVERY_BYTES = 3 * 1024 * 1024;
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 const PROJECT = /^[a-z][a-z0-9-]{4,62}$/;
 const DIGEST = /^[a-f0-9]{64}$/;
+// V1.1 receipt recovery is an explicitly bounded synthetic extension.
+const IMPORT_PROJECTS = new Set(['demo-gradeflow','demo-gradeflow-import']);
+const importReceiptPath = path => {
+  const parts = typeof path === 'string' ? path.split('/') : [];
+  return parts.length === 6 && parts[0] === 'teachingAssignments' && parts[2] === 'work' && parts[4] === 'importReceipts';
+};
+function requireImportRecovery(project) {
+  const host = /^127\.0\.0\.1:([1-9]\d{0,4})$/.exec(process.env.FIRESTORE_EMULATOR_HOST ?? '');
+  if (!IMPORT_PROJECTS.has(project) || !host || Number(host[1]) > 65535 ||
+      process.env.VERCEL === '1' || process.env.NODE_ENV === 'production') throw Error('Import receipt recovery requires isolated loopback emulator');
+}
+const workPath = path => {
+  const parts = path.split('/');
+  return parts[0] === 'teachingAssignments' && parts[2] === 'work' && parts.length >= 4 ? parts.slice(0,4).join('/') : null;
+};
 const comparePaths = (a,b) => a < b ? -1 : a > b ? 1 : 0;
 const orderedRows = rows => [...rows].sort((a,b) => comparePaths(a.path,b.path));
 const kind = path => {
@@ -23,6 +38,7 @@ const kind = path => {
   if (root === 'studentPortalMemberships' && nested === 'terms' && parts.length === 6 && leaf === 'courses') return 'academic';
   if (root === 'studentPortalEnrollments' && nested === 'terms' && parts.length === 4) return 'academic';
   if (root === 'teachingAssignments' && nested === 'work' && parts.length === 6 && leaf === 'attendance') return 'academic';
+  if (importReceiptPath(path)) return 'academic';
   if (allowedPath(path) && !['profiles','teacherRequests'].includes(root)) return 'academic';
   return null;
 };
@@ -85,12 +101,87 @@ function verifyRows(rows) {
   }
 }
 
+function timestampCompare(a,b) {
+  const valid = t => t && t.$type === 'timestamp' && Object.keys(t).length === 3 &&
+      Number.isSafeInteger(t.seconds) && Number.isInteger(t.nanoseconds) && t.nanoseconds >= 0 && t.nanoseconds < 1e9;
+  if (!valid(a) || !valid(b)) throw Error('Invalid import receipt timestamp');
+  return a.seconds === b.seconds ? Math.sign(a.nanoseconds-b.nanoseconds) : Math.sign(a.seconds-b.seconds);
+}
+
+function receiptRows(path,data) {
+  const fields = ['version','digest','actor','count','rowIds','updatedIds','state','committedAt'];
+  const validId = id => typeof id === 'string' && ID.test(id) && !/^__.*__$/.test(id);
+  const orderedUniqueIds = ids => Array.isArray(ids) && ids.every((id,i) => validId(id) && (!i || comparePaths(ids[i-1],id)<0));
+  if (Object.keys(data).length !== fields.length || !fields.every(key => Object.hasOwn(data,key)) ||
+      data.version !== 1 || typeof data.digest !== 'string' || !DIGEST.test(data.digest) || !validId(data.actor) || data.state !== 'committed' ||
+      !Number.isInteger(data.count) || data.count < 1 || data.count > 50 ||
+      !orderedUniqueIds(data.rowIds) || data.rowIds.length !== data.count ||
+      !orderedUniqueIds(data.updatedIds) || data.updatedIds.some(id => !data.rowIds.includes(id))) {
+    throw Error('Invalid import receipt');
+  }
+  timestampCompare(data.committedAt,data.committedAt);
+  const work = workPath(path), course = work.split('/').slice(0,2).join('/'), operation = path.split('/')[5];
+  return data.rowIds.map(id => ({
+    student:'students/'+id,roster:course+'/roster/'+id,submission:work+'/submissions/'+id,
+    audit:data.updatedIds.includes(id) ? work+'/submissions/'+id+'/history/import_'+operation : null,
+  }));
+}
+
+function validateReceiptRows(project,rows) {
+  const receipts = rows.filter(row => importReceiptPath(row.path));
+  if (!receipts.length && !IMPORT_PROJECTS.has(project)) return;
+  requireImportRecovery(project);
+  const documents = new Map(rows.map(row => [row.path,row.data]));
+  for (const {path,data} of receipts) {
+    const work = documents.get(workPath(path));
+    if (!work || !Number.isFinite(work.maxScore) || work.maxScore <= 0) throw Error('Missing import receipt work');
+    for (const ref of receiptRows(path,data)) {
+      const studentId = ref.student.split('/')[1];
+      const submission = documents.get(ref.submission), roster = documents.get(ref.roster);
+      if (!documents.has(ref.student) || roster?.studentId !== studentId || submission?.studentId !== studentId)
+        throw Error('Incomplete import receipt score scope');
+      const order = timestampCompare(submission.updatedAt,data.committedAt);
+      if (order < 0 || (order === 0 && (submission.updatedBy !== data.actor || submission.submitted !== true ||
+          typeof submission.score !== 'number' || !Number.isFinite(submission.score) ||
+          submission.score < 0 || submission.score > work.maxScore))) throw Error('Import receipt score mismatch');
+      if (ref.audit) {
+        const audit = documents.get(ref.audit);
+        if (!audit || audit.actor !== data.actor || timestampCompare(audit.at,data.committedAt) !== 0 ||
+            audit.afterSubmitted !== true || typeof audit.afterScore !== 'number' || !Number.isFinite(audit.afterScore) ||
+            audit.afterScore < 0 || audit.afterScore > work.maxScore ||
+            (order === 0 && (submission.auditId !== ref.audit.split('/').at(-1) || submission.score !== audit.afterScore)))
+          throw Error('Import receipt history mismatch');
+      } else if (order === 0 && submission.auditId != null) throw Error('Import receipt create mismatch');
+    }
+  }
+  // Parsed histories cannot silently lose their corresponding receipt.
+  for (const {path,data} of rows) {
+    const parts=path.split('/');
+    if (parts[0] !== 'teachingAssignments' || parts[2] !== 'work' || parts[4] !== 'submissions') continue;
+    const auditId=parts.length===8 ? parts[7] : data.auditId;
+    if (typeof auditId !== 'string' || !auditId.startsWith('import_')) continue;
+    const receipt=documents.get(workPath(path)+'/importReceipts/'+auditId.slice(7));
+    if (!receipt?.updatedIds?.includes(parts[5])) throw Error('Missing matching import receipt');
+  }
+}
+
+async function checkLiveReceiptCoverage(db,tx,paths) {
+  if (!IMPORT_PROJECTS.has(db.projectId) && !paths.some(importReceiptPath)) return;
+  requireImportRecovery(db.projectId);
+  const included=new Set(paths);
+  for (const work of new Set(paths.map(workPath).filter(Boolean))) {
+    const receipts=await tx.get(db.doc(work).collection('importReceipts').limit(MAX_DOCUMENTS+1));
+    if (receipts.docs.some(doc => !included.has(doc.ref.path))) throw Error('Incomplete import receipt export or restore scope');
+  }
+}
+
 function createManifest(project, rows, capturedAt, source) {
   if (typeof capturedAt !== 'string' || !Number.isFinite(Date.parse(capturedAt)) ||
       new Date(capturedAt).toISOString() !== capturedAt || !['firestore','legacy-selection'].includes(source)) {
     throw Error('Invalid capture metadata');
   }
   verifyRows(rows);
+  validateReceiptRows(project,rows);
   const manifest = {format:FORMAT,project,database:'(default)',capturedAt,source,count:rows.length,rows:orderedRows(rows)};
   const checksum = digest(manifest);
   if (Buffer.byteLength(JSON.stringify({...manifest,checksum})) > MAX_RECOVERY_BYTES) throw Error('Manifest exceeds byte limit');
@@ -111,7 +202,9 @@ export async function exportRecovery(db,paths) {
       new Set(paths).size !== paths.length || paths.some(path => typeof path !== 'string' || !kind(path))) {
     throw Error('Invalid export scope');
   }
+  if (paths.some(importReceiptPath)) requireImportRecovery(db.projectId);
   return db.runTransaction(async tx => {
+    await checkLiveReceiptCoverage(db,tx,paths);
     const snapshots = await tx.getAll(...paths.map(path => db.doc(path)));
     const rows = snapshots.map(snap => {
       const path = snap.ref.path;
@@ -136,6 +229,9 @@ export function convertLegacyRecovery(project,legacy) {
 function dependencies(path,data) {
   const [root,id,nested,workId,leaf,studentId] = path.split('/');
   const result = [];
+  if (importReceiptPath(path)) {
+    return [workPath(path),...receiptRows(path,data).flatMap(ref=>[ref.student,ref.roster,ref.submission,...(ref.audit?[ref.audit]:[])])];
+  }
   const requireDocument = (collection, key) => {
     if (typeof key !== 'string' || !ID.test(key)) throw Error('Invalid document reference');
     result.push(collection+'/'+key);
@@ -177,7 +273,7 @@ function validateAcademic(path,data,documents) {
   if (root === 'studentPortalMemberships' && documents.get('teachingAssignments/'+studentId)?.termId !== workId) {
     throw Error('Membership term mismatch');
   }
-  if (root !== 'teachingAssignments' || !leaf) return;
+  if (root !== 'teachingAssignments' || !leaf || importReceiptPath(path)) return;
   const max = documents.get(root+'/'+id+'/work/'+workId)?.maxScore;
   if (!Number.isFinite(max) || max <= 0) throw Error('Invalid assignment score limit');
   const scoreValid = (score,submitted) => typeof submitted === 'boolean' &&
@@ -195,6 +291,7 @@ function validateAcademic(path,data,documents) {
 }
 
 async function analyze(db,tx,manifest) {
+  await checkLiveReceiptCoverage(db,tx,manifest.rows.map(row=>row.path));
   const academic = manifest.rows.filter(row => kind(row.path) === 'academic');
   const refs = new Set(manifest.rows.map(row => row.path));
   for (const {path,data} of academic) {
@@ -269,14 +366,22 @@ export async function rollbackRecovery(db,approval) {
     const paths = record.get('paths');
     if (record.get('status') !== 'applied' || !Array.isArray(paths) || !paths.length ||
         paths.length > MAX_DOCUMENTS || paths.some(path => kind(path) !== 'academic')) throw Error('Invalid recovery journal');
+    // Never roll back recovered scores while an unreversed receipt for their work remains.
+    // This conservative check is only enabled for synthetic import projects.
+    await checkLiveReceiptCoverage(db,tx,paths);
     const docs = await tx.getAll(...paths.map(path => db.doc(path)));
     if (docs.some(snap => !snap.updateTime?.isEqual(record.createTime))) throw Error('Recovered document changed; rollback refused');
     const created = new Set(paths);
+    for (const snap of docs.filter(snap=>importReceiptPath(snap.ref.path))) {
+      const refs=receiptRows(snap.ref.path,wire(snap.data()));
+      if (refs.some(ref=>!created.has(ref.submission) || (ref.audit && !created.has(ref.audit))))
+        throw Error('Import receipt still protects existing scores; rollback refused');
+    }
     for (const snap of docs) {
       const path = snap.ref.path;
       const [root,id,nested,,leaf] = path.split('/');
       const children = root === 'teachingAssignments'
-        ? (!nested ? ['roster','work'] : !leaf && nested === 'work' ? ['attendance','submissions'] :
+        ? (!nested ? ['roster','work'] : !leaf && nested === 'work' ? ['attendance','submissions',...(IMPORT_PROJECTS.has(db.projectId)?['importReceipts']:[])] :
           leaf === 'submissions' && path.split('/').length === 6 ? ['history'] : [])
         : root === 'legacyArchives' && path.split('/').length === 4 ? ['students'] : [];
       for (const collection of children) {
