@@ -234,3 +234,95 @@ test('durable import journal: concurrent first commit and cancel cannot both suc
  }
  assert.equal((await db.doc('v1SyntheticImportPending/'+teacher.uid).get()).exists,false);
 });
+
+
+// Characterization only: RELEASE_HOLD. These passing tests document an
+// unresolved recovery lock, not acceptance of the stale-journal behavior.
+// No Production path, rule, credential, retention or cleanup policy changes.
+test('known limitation: stale uncommitted journal blocks new import but cannot write grades',async()=>{
+ const f=await seed('stale-journal',2),g=await seed('stale-other',1);
+ f.input.operationId='SYN-stale-uncommitted';g.input.operationId='SYN-stale-next';
+ const {courseId,workId,roomId,subjectId,termId,maxScore,operationId}=f.input;
+ const scope={courseId,workId,roomId,subjectId,termId,maxScore};
+ const newScope={...scope,maxScore:25};
+ const journal=db.doc('v1SyntheticImportPending/'+teacher.uid);
+ const tombstone=db.doc('v1SyntheticImportCancelled/'+teacher.uid+'/operations/'+operationId);
+ const send=body=>call(f,teacher.token,body,{sync:true});
+ const cancel={action:'cancel',scope,operationId};
+ assert.equal((await send({action:'prepare',payload:f.input})).status,200);
+ try{
+  // A legitimate change to assignment max after staging must not commit an
+  // outdated score or expose the original payload under the changed scope.
+  await f.work.update({maxScore:25});
+  const stale=await send({action:'pending',scope});assert.equal(stale.status,409);
+  const current=await send({action:'pending',scope:newScope});assert.equal(current.status,200);
+  assert.deepEqual(await current.json(),{state:'other-scope'});
+  assert.equal((await send(cancel)).status,409);
+  assert.equal((await send({...cancel,scope:newScope})).status,409);
+  assert.equal((await send(f.input)).status,409);
+  assert.equal((await send({action:'prepare',payload:g.input})).status,409);
+  assert.equal((await journal.get()).exists,true);
+  assert.equal((await tombstone.get()).exists,false);
+  await empty(f);await empty(g);
+  assert.equal((await f.work.collection('importReceipts').get()).size,0);
+  assert.equal((await g.work.collection('importReceipts').get()).size,0);
+  // Revoking the teacher profile also forbids the original payload or cancel.
+  await f.work.update({maxScore:20});
+  await db.doc('profiles/'+teacher.uid).update({active:false});
+  assert.equal((await send({action:'pending',scope})).status,403);
+  assert.equal((await send(cancel)).status,403);
+  assert.equal((await send(f.input)).status,403);
+  await empty(f);
+ }finally{
+  // Fixture cleanup only: restore scope and actor in the disposable emulator.
+  await db.doc('profiles/'+teacher.uid).update({active:true});
+  await f.work.update({maxScore:20});
+  assert.equal((await send(cancel)).status,200);
+ }
+ assert.equal((await journal.get()).exists,false);
+ assert.equal((await tombstone.get()).exists,true);
+ assert.equal((await send(f.input)).status,409);
+ await empty(f);await empty(g);
+ assert.equal((await f.work.collection('importReceipts').get()).size,0);
+ assert.equal((await g.work.collection('importReceipts').get()).size,0);
+});
+
+test('known limitation: stale committed journal preserves the original receipt and scores',async()=>{
+ const f=await seed('stale-committed',2);
+ f.input.operationId='SYN-stale-committed';
+ const {courseId,workId,roomId,subjectId,termId,maxScore,operationId}=f.input;
+ const scope={courseId,workId,roomId,subjectId,termId,maxScore};
+ const journal=db.doc('v1SyntheticImportPending/'+teacher.uid);
+ const send=body=>call(f,teacher.token,body,{sync:true});
+ const finish={action:'finish',scope,operationId};
+ const cancel={action:'cancel',scope,operationId};
+ await db.doc('portalConfig/student').set({enabled:false});
+ assert.equal((await send({action:'prepare',payload:f.input})).status,200);
+ const first=await send(f.input);assert.equal(first.status,200);
+ assert.deepEqual(await first.json(),{committed:2,replayed:false,portalSync:'retry-needed'});
+ const commitReceipt=f.work.collection('importReceipts').doc(operationId);
+ const receipt=(await commitReceipt.get()).data();assert.ok(receipt);
+ const before=await Promise.all(f.input.rows.map(async row=>(await f.work.collection('submissions').doc(row.id).get()).data()));
+ try{
+  await f.work.update({maxScore:25});
+  assert.equal((await send({action:'pending',scope})).status,409);
+  const current=await send({action:'pending',scope:{...scope,maxScore:25}});
+  assert.equal(current.status,200);assert.deepEqual(await current.json(),{state:'other-scope'});
+  assert.equal((await send(cancel)).status,409);
+  assert.equal((await send(finish)).status,409);
+  assert.equal((await send(f.input)).status,409);
+  assert.equal((await journal.get()).exists,true);
+  assert.deepEqual((await commitReceipt.get()).data(),receipt);
+  assert.deepEqual(await Promise.all(f.input.rows.map(async row=>(await f.work.collection('submissions').doc(row.id).get()).data())),before);
+ }finally{
+  await f.work.update({maxScore:20});
+  await db.doc('portalConfig/student').set({enabled:true});
+ }
+ const retry=await send(f.input);assert.equal(retry.status,200);
+ assert.deepEqual(await retry.json(),{committed:2,replayed:true,portalSync:'acknowledged'});
+ assert.equal((await send(finish)).status,200);
+ assert.equal((await journal.get()).exists,false);
+ assert.equal((await f.work.collection('importReceipts').get()).size,1);
+ assert.deepEqual((await commitReceipt.get()).data(),receipt);
+ assert.deepEqual(await Promise.all(f.input.rows.map(async row=>(await f.work.collection('submissions').doc(row.id).get()).data())),before);
+});
