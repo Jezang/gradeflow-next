@@ -12,6 +12,11 @@ const PROJECT = /^[a-z][a-z0-9-]{4,62}$/;
 const DIGEST = /^[a-f0-9]{64}$/;
 // V1.1 receipt recovery is an explicitly bounded synthetic extension.
 const IMPORT_PROJECTS = new Set(['demo-gradeflow','demo-gradeflow-import']);
+const PRODUCTION_IMPORT_PROJECT = 'gradeflow-next';
+function requireRecoveryWriteTarget(project) {
+  const host=/^(127\.0\.0\.1|localhost):([1-9]\d{0,4})$/.exec(process.env.FIRESTORE_EMULATOR_HOST ?? '');
+  if (!/^demo-[a-z0-9-]+$/.test(project) || !host || Number(host[2])>65535 || process.env.NODE_ENV==='production' || process.env.VERCEL==='1') throw Error('Recovery writes require isolated loopback emulator');
+}
 const importReceiptPath = path => {
   const parts = typeof path === 'string' ? path.split('/') : [];
   return parts.length === 6 && parts[0] === 'teachingAssignments' && parts[2] === 'work' && parts[4] === 'importReceipts';
@@ -129,6 +134,14 @@ function receiptRows(path,data) {
 
 function validateReceiptRows(project,rows) {
   const receipts = rows.filter(row => importReceiptPath(row.path));
+  // Legacy hosted archives cannot establish V1.1 receipt completeness.
+  // An import audit in a selected row is sufficient to fail closed even if
+  // the original receipt has already been lost.
+  if (project === PRODUCTION_IMPORT_PROJECT && rows.some(({path,data}) => {
+    const parts=path.split('/');
+    return parts[0]==='teachingAssignments' && parts[2]==='work' && parts[4]==='submissions' &&
+      (parts.length===8 ? parts[7].startsWith('import_') : typeof data.auditId==='string' && data.auditId.startsWith('import_'));
+  })) throw Error('Production import evidence requires dedicated recovery');
   if (!receipts.length && !IMPORT_PROJECTS.has(project)) return;
   requireImportRecovery(project);
   const documents = new Map(rows.map(row => [row.path,row.data]));
@@ -166,11 +179,13 @@ function validateReceiptRows(project,rows) {
 }
 
 async function checkLiveReceiptCoverage(db,tx,paths) {
-  if (!IMPORT_PROJECTS.has(db.projectId) && !paths.some(importReceiptPath)) return;
-  requireImportRecovery(db.projectId);
+  const hostedImportProject=db.projectId===PRODUCTION_IMPORT_PROJECT;
+  if (!hostedImportProject && !IMPORT_PROJECTS.has(db.projectId) && !paths.some(importReceiptPath)) return;
+  if (!hostedImportProject || paths.some(importReceiptPath)) requireImportRecovery(db.projectId);
   const included=new Set(paths);
   for (const work of new Set(paths.map(workPath).filter(Boolean))) {
     const receipts=await tx.get(db.doc(work).collection('importReceipts').limit(MAX_DOCUMENTS+1));
+    if (hostedImportProject && receipts.docs.length) throw Error('Production import evidence requires dedicated recovery');
     if (receipts.docs.some(doc => !included.has(doc.ref.path))) throw Error('Incomplete import receipt export or restore scope');
   }
 }
@@ -337,6 +352,7 @@ export async function previewRecovery(db,raw) {
 }
 
 export async function applyRecovery(db,raw,approval) {
+  requireRecoveryWriteTarget(db.projectId);
   if (!DIGEST.test(approval ?? '')) throw Error('A preview approval is required');
   const manifest = validateManifest(raw,db.projectId);
   const journal = db.doc('backupRecoveryOperations/'+approval);
@@ -358,6 +374,7 @@ export async function applyRecovery(db,raw,approval) {
 }
 
 export async function rollbackRecovery(db,approval) {
+  requireRecoveryWriteTarget(db.projectId);
   if (!DIGEST.test(approval ?? '')) throw Error('Invalid operation ID');
   const journal = db.doc('backupRecoveryOperations/'+approval);
   return db.runTransaction(async tx => {

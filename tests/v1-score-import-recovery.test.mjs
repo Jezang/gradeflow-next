@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {Timestamp} from 'firebase-admin/firestore';
-import {exportRecovery,validateManifest} from '../scripts/recovery-v2.mjs';
+import {exportRecovery,validateManifest,applyRecovery,rollbackRecovery,previewRecovery,convertLegacyRecovery} from '../scripts/recovery-v2.mjs';
 
 const course='teachingAssignments/SYN-T__SYN-R__SYN-S__SYN-Term',work=course+'/work/SYN-Work';
 const receipt=work+'/importReceipts/SYN-Op',student='SYN-A',submission=work+'/submissions/'+student;
@@ -64,4 +64,34 @@ test('receipt archive rejects non-demo or non-loopback target before calls',()=>
  delete process.env.FIRESTORE_EMULATOR_HOST;
  const mock=source(rows);mock.runTransaction=()=>assert.fail('must not call database');
  await assert.rejects(exportRecovery(mock,paths),/isolated loopback emulator/);
+}));
+
+test('legacy production export refuses live import receipt even for a newly created score without audit',async()=>{
+ const rows=fixture();
+ delete rows.get(submission).auditId;
+ rows.delete(history);
+ const mock=source(rows,'gradeflow-next');
+ await assert.rejects(exportRecovery(mock,[course,work,submission]),/Production import evidence/);
+ // V1.0-only selection remains exportable when no import evidence is present.
+ rows.delete(receipt);
+ const archive=await exportRecovery(mock,[course,work,submission]);
+ assert.equal(archive.count,3);
+ // A receipt created after export makes a later preview unsafe.
+ rows.set(receipt,fixture().get(receipt));
+ await assert.rejects(previewRecovery(mock,archive),/Production import evidence/);
+});
+test('legacy production archive refuses orphaned import audit even with no live receipt',async()=>{
+ const rows=fixture();rows.delete(receipt);
+ await assert.rejects(exportRecovery(source(rows,'gradeflow-next'),[...rows.keys()]),/Production import evidence/);
+ const row={path:submission,data:{...rows.get(submission),updatedAt:{$type:'timestamp',seconds:at.seconds,nanoseconds:at.nanoseconds}}};
+ assert.throws(()=>convertLegacyRecovery('gradeflow-next',{format:'gradeflow-firestore-v1',project:'gradeflow-next',rows:[row]}),/Production import evidence/);
+});
+test('legacy recovery library refuses production writes before reading any database',()=>local(async()=>{
+ const mock={projectId:'gradeflow-next',runTransaction:()=>assert.fail('must not access database'),doc:()=>assert.fail('must not access database')};
+ await assert.rejects(applyRecovery(mock,{},'a'.repeat(64)),/Recovery writes require isolated loopback emulator/);
+ await assert.rejects(rollbackRecovery(mock,'a'.repeat(64)),/Recovery writes require isolated loopback emulator/);
+ delete process.env.FIRESTORE_EMULATOR_HOST;
+ const demo={...mock,projectId:'demo-gradeflow-import'};
+ await assert.rejects(applyRecovery(demo,{},'a'.repeat(64)),/Recovery writes require isolated loopback emulator/);
+ await assert.rejects(rollbackRecovery(demo,'a'.repeat(64)),/Recovery writes require isolated loopback emulator/);
 }));
