@@ -44,7 +44,9 @@ jobs:
           set -eu
           # Adapter may generate local-only configuration in the ephemeral checkout.
           printf '%s\n' 'import { defineCloudflareConfig } from "@opennextjs/cloudflare";' 'export default defineCloudflareConfig();' > open-next.config.ts
-          npx --no-install opennextjs-cloudflare build
+          # Explicit config only in runner temp, never a deployable repo config.
+          node --input-type=module -e 'import fs from "node:fs"; import path from "node:path"; const root=process.cwd(),name="gradeflow-local-compat-only"; fs.writeFileSync(path.join(process.env.RUNNER_TEMP,"gradeflow-local-compat.json"),JSON.stringify({name,main:path.join(root,".open-next/worker.js"),compatibility_date:"2026-11-25",compatibility_flags:["nodejs_compat","global_fetch_strictly_public"],workers_dev:false,preview_urls:false,assets:{directory:path.join(root,".open-next/assets"),binding:"ASSETS"},services:[{binding:"WORKER_SELF_REFERENCE",service:name}]}))'
+          npx --no-install opennextjs-cloudflare build --config "$RUNNER_TEMP/gradeflow-local-compat.json"
           test -s .open-next/worker.js
           test -d .open-next/assets
           du -sh .open-next
@@ -56,5 +58,5 @@ jobs:
           sudo unshare --net -- bash -c '
             set -eu
             ip link set lo up
-            exec runuser -u "$1" -- env -i PATH="$2" HOME="$3" CI=true NEXT_TELEMETRY_DISABLED=1 WRANGLER_SEND_METRICS=false VERCEL=0 STUDENT_PORTAL_SERVER_ENABLED=false STUDENT_PORTAL_PRODUCTION_ENABLED=false V1_SCORE_IMPORT_PRODUCTION_ENABLED=false bash scripts/cloudflare-local-smoke.sh
-          ' _ "$(id -un)" "$PATH" "$HOME"
+            exec runuser -u "$1" -- env -i PATH="$2" HOME="$3" GRADEFLOW_LOCAL_CONFIG="$4" CI=true NEXT_TELEMETRY_DISABLED=1 WRANGLER_SEND_METRICS=false VERCEL=0 STUDENT_PORTAL_SERVER_ENABLED=false STUDENT_PORTAL_PRODUCTION_ENABLED=false V1_SCORE_IMPORT_PRODUCTION_ENABLED=false bash scripts/cloudflare-local-smoke.sh
+          ' _ "$(id -un)" "$PATH" "$HOME" "$RUNNER_TEMP/gradeflow-local-compat.json"

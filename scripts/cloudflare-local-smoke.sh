@@ -8,7 +8,8 @@ trap cleanup EXIT
 # This script is intended only for a network-isolated ephemeral runner.
 test "$(ip -o link show | wc -l)" -eq 1
 test -z "$(ip route show default)"
-./node_modules/.bin/opennextjs-cloudflare preview --ip 127.0.0.1 --port 8787 >"$log" 2>&1 &
+test -f "$GRADEFLOW_LOCAL_CONFIG"
+./node_modules/.bin/opennextjs-cloudflare preview --config "$GRADEFLOW_LOCAL_CONFIG" --ip 127.0.0.1 --port 8787 >"$log" 2>&1 &
 pid=$!
 ready=false
 for i in $(seq 1 60); do
@@ -21,7 +22,9 @@ echo 'PASS local workerd teacher login HTML'
 check(){
   local method=$1 path=$2 expected=$3
   local code
-  code=$(curl --silent --show-error --max-time 15 -o /dev/null -w '%{http_code}' -X "$method" -H 'Content-Type: application/json' -d '{}' "$base$path")
+  local args=()
+  if [ "$method" != GET ]; then args=(-H 'Content-Type: application/json' -d '{}'); fi
+  code=$(curl --silent --show-error --max-time 15 -o /dev/null -w '%{http_code}' -X "$method" "${args[@]}" "$base$path")
   if [ "$code" != "$expected" ]; then echo "FAIL $method $path expected $expected got $code"; cat "$log"; exit 1; fi
   echo "PASS $method $path $code"
 }
