@@ -6,6 +6,8 @@ import {getFirestore} from 'firebase-admin/firestore';
 import {handleSyntheticImport} from '../lib/v1-score-import-auth-emulator.ts';
 assert.match(process.env.FIRESTORE_EMULATOR_HOST??'',/^127\.0\.0\.1:\d+$/);
 assert.match(process.env.FIREBASE_AUTH_EMULATOR_HOST??'',/^127\.0\.0\.1:\d+$/);
+// Redacted error name/code only, for this loopback-only synthetic suite.
+process.env.V1_SCORE_IMPORT_EMULATOR_ENABLED='true';
 const projectId='demo-gradeflow-import',app=initializeApp({projectId},'v1-import-auth-test');
 const db=getFirestore(app),auth=getAuth(app);
 after(async()=>{await db.terminate();await deleteApp(app)});

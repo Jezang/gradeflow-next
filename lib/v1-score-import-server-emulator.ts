@@ -235,8 +235,11 @@ export async function reconcileStaleImportJournal(app:App,actor:string,scope:Imp
   if(reconciled.exists||prior.payload.operationId!==operationId||!sameWorkScope(prior.payload,scope)||sameScope(prior.payload,scope)||!receipt.exists||
     !await exactCommittedEvidence(db,tx,course,work,actor,prior.payload,receipt.data(),scope.maxScore))throw Error('operation conflict');
   const plans=[];
-  for(let i=0;i<prior.payload.rows.length;i+=10){
-   plans.push(...await Promise.all(prior.payload.rows.slice(i,i+10).map(row=>planPublishedStudentWork(db,tx,actor,scope.courseId,scope.workId,row.id))));
+  // Serial reads avoid overlapping transaction reads when a later plan
+  // rejects (for example, an invalid publication). No write starts until
+  // every plan is complete; a failure leaves no dangling read promises.
+  for(const row of prior.payload.rows){
+   plans.push(await planPublishedStudentWork(db,tx,actor,scope.courseId,scope.workId,row.id));
   }
   for(const plan of plans)applyPublishedStudentWorkPlan(tx,plan);
   tx.create(completion,{version:1,actor,scope:scopeOnly(scope),previousScope:scopeOnly(prior.payload),digest:prior.digest,reason:'max-score-changed',committedAt:receipt.data()!.committedAt,reconciledAt:FieldValue.serverTimestamp()});
