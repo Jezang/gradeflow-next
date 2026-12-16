@@ -279,6 +279,7 @@ test('safe recovery: changed maximum requires current scope and exact owner; can
  assert.equal(second.status,200);const {idToken,localId}=await second.json();assert.equal(localId,teacher.uid);
  const removed=await send(recover,idToken);assert.equal(removed.status,200);assert.deepEqual(await removed.json(),{state:'cleared'});
  const retry=await send(recover,idToken);assert.equal(retry.status,200);assert.deepEqual(await retry.json(),{state:'cleared'});
+ const checked=await send({...recover,action:'check-stale'},idToken);assert.equal(checked.status,200);assert.deepEqual(await checked.json(),{state:'stale-cancellable',operationId});
  assert.equal((await journal.get()).exists,false);
  const proof=(await tombstone.get()).data();assert.equal(proof.reason,'max-score-changed');assert.deepEqual(proof.scope,scope);
  await f.work.update({maxScore:20});
@@ -289,45 +290,84 @@ test('safe recovery: changed maximum requires current scope and exact owner; can
  assert.equal((await g.work.collection('importReceipts').get()).size,0);
 });
 
-test('safe recovery: stale committed journal preserves original receipt and scores',async()=>{
+test('safe reconciliation: stale committed receipt syncs current maximum atomically without changing grades',async()=>{
  const f=await seed('stale-committed',2);
- f.input.operationId='SYN-stale-committed';
+ f.input.operationId='SYN-stale-committed';f.input.allowUpdates=true;f.input.rows[1].score=15;
  const {courseId,workId,roomId,subjectId,termId,maxScore,operationId}=f.input;
- const scope={courseId,workId,roomId,subjectId,termId,maxScore};
+ const scope={courseId,workId,roomId,subjectId,termId,maxScore},newScope={...scope,maxScore:25};
+ const [a,b]=f.input.rows.map(r=>r.id),sub=id=>f.work.collection('submissions').doc(id);
+ const at=Timestamp.fromMillis(1000);
+ await sub(b).set({studentId:b,submitted:true,score:7,updatedBy:teacher.uid,updatedAt:at});
+ f.input.rows[1].expected={submitted:true,score:7,auditId:null,updatedAt:{seconds:at.seconds,nanoseconds:at.nanoseconds}};
+ const term=id=>db.doc('studentPortalViews/SYN-stale-owner-'+id+'/terms/'+termId);
+ const projection=id=>term(id).collection('works').doc(projectionWorkId(courseId,workId));
+ for(const id of [a,b]){
+  const uid='SYN-stale-owner-'+id;
+  await db.doc('studentPortalOwners/'+id).set({studentId:id,uid});
+  await db.doc('studentPortalBindings/'+uid).set({studentId:id,uid,active:true,credentialVersion:'0123456789abcdef0123456789abcdef'});
+  await term(id).set({label:'Synthetic published term'});
+ }
  const journal=db.doc('v1SyntheticImportPending/'+teacher.uid);
- const send=body=>call(f,teacher.token,body,{sync:true});
- const finish={action:'finish',scope,operationId};
- const cancel={action:'cancel',scope,operationId};
+ const completion=db.doc('v1SyntheticImportReconciled/'+teacher.uid+'/operations/'+operationId);
+ const send=(body,token=teacher.token)=>call(f,token,body,{sync:true});
+ const cancel={action:'cancel-stale',scope:newScope,operationId},resolve={action:'reconcile-stale',scope:newScope,operationId},status={action:'pending',scope:newScope};
  await db.doc('portalConfig/student').set({enabled:false});
  assert.equal((await send({action:'prepare',payload:f.input})).status,200);
  const first=await send(f.input);assert.equal(first.status,200);
  assert.deepEqual(await first.json(),{committed:2,replayed:false,portalSync:'retry-needed'});
- const commitReceipt=f.work.collection('importReceipts').doc(operationId);
- const receipt=(await commitReceipt.get()).data();assert.ok(receipt);
- const before=await Promise.all(f.input.rows.map(async row=>(await f.work.collection('submissions').doc(row.id).get()).data()));
- try{
-  await f.work.update({maxScore:25});
-  assert.equal((await send({action:'pending',scope})).status,409);
-  const newScope={...scope,maxScore:25},current=await send({action:'pending',scope:newScope});
-  assert.equal(current.status,200);assert.deepEqual(await current.json(),{state:'stale-review'});
-  assert.equal((await send({action:'cancel-stale',scope:newScope,operationId})).status,409);
-  assert.equal((await send(cancel)).status,409);
-  assert.equal((await send(finish)).status,409);
-  assert.equal((await send(f.input)).status,409);
-  assert.equal((await journal.get()).exists,true);
-  assert.deepEqual((await commitReceipt.get()).data(),receipt);
-  assert.deepEqual(await Promise.all(f.input.rows.map(async row=>(await f.work.collection('submissions').doc(row.id).get()).data())),before);
- }finally{
-  await f.work.update({maxScore:20});
-  await db.doc('portalConfig/student').set({enabled:true});
- }
- const retry=await send(f.input);assert.equal(retry.status,200);
- assert.deepEqual(await retry.json(),{committed:2,replayed:true,portalSync:'acknowledged'});
- assert.equal((await send(finish)).status,200);
- assert.equal((await journal.get()).exists,false);
+ const commitReceipt=f.work.collection('importReceipts').doc(operationId),receipt=(await commitReceipt.get()).data();assert.ok(receipt);
+ const before=await Promise.all([a,b].map(async id=>(await sub(id).get()).data()));
+ const audit=sub(b).collection('history').doc('import_'+operationId),auditBefore=(await audit.get()).data();assert.ok(auditBefore);
+ await f.work.update({maxScore:25});
+ assert.equal((await send({action:'pending',scope})).status,409);
+ const current=await send(status);
+ assert.equal(current.status,200);assert.deepEqual(await current.json(),{state:'stale-reconcilable',operationId});
+ assert.equal((await send(cancel)).status,409);
+ assert.equal((await send(f.input)).status,409);
+ assert.equal((await send({...resolve,scope})).status,409);
+ assert.equal((await send({...resolve,operationId:'SYN-wrong'})).status,409);
+ assert.equal((await send(resolve,other.token)).status,403);
+ await db.doc('profiles/'+other.uid).update({role:'admin'});
+ try{assert.equal((await send(resolve,other.token)).status,409);}finally{await db.doc('profiles/'+other.uid).update({role:'teacher'});}
+ assert.equal((await send(resolve)).status,503,'Portal disabled must not close the pending journal');
+ assert.equal((await journal.get()).exists,true);assert.equal((await completion.get()).exists,false);
+ assert.equal((await projection(a).get()).exists,false);assert.equal((await projection(b).get()).exists,false);
+ // Reject out-of-range scores, later source edits, missing audits and withdrawal.
+ await f.work.update({maxScore:10});
+ const low={...scope,maxScore:10};const lowState=await send({action:'pending',scope:low});
+ assert.deepEqual(await lowState.json(),{state:'stale-review'});assert.equal((await send({...resolve,scope:low})).status,409);
+ await f.work.update({maxScore:25});
+ const roster=db.doc('teachingAssignments/'+courseId+'/roster/'+b);
+ const review=async()=>{const r=await send(status);assert.equal(r.status,200);assert.deepEqual(await r.json(),{state:'stale-review'});assert.equal((await send(resolve)).status,409);assert.equal((await journal.get()).exists,true);};
+ await sub(b).update({score:14,updatedAt:Timestamp.now()});await review();await sub(b).set(before[1]);
+ await audit.delete();await review();await audit.set(auditBefore);
+ await roster.update({active:false});await review();await roster.update({active:true});
+ await db.doc('portalConfig/student').set({enabled:true});
+ // Invalid second projection makes the whole projection transaction fail;
+ // neither the first projection nor the journal/proof can be partially written.
+ const mark=f.work.collection('attendance').doc(b);await mark.set({studentId:b,status:'invalid'});
+ assert.equal((await send(resolve)).status,503);
+ assert.equal((await projection(a).get()).exists,false);assert.equal((await projection(b).get()).exists,false);
+ assert.equal((await journal.get()).exists,true);assert.equal((await completion.get()).exists,false);
+ await mark.delete();
+ const result=await send(resolve);assert.equal(result.status,200);assert.deepEqual(await result.json(),{state:'reconciled'});
+ assert.equal((await journal.get()).exists,false);assert.equal((await completion.get()).exists,true);
+ assert.equal((await projection(a).get()).get('maxScore'),25);assert.equal((await projection(a).get()).get('score'),0);
+ assert.equal((await projection(b).get()).get('maxScore'),25);assert.equal((await projection(b).get()).get('score'),15);
+ const projectionRevision=(await projection(a).get()).updateTime;
+ const check=await send({...resolve,action:'check-stale'});assert.equal(check.status,200);assert.deepEqual(await check.json(),{state:'stale-reconcilable',operationId});
+ const retry=await send(resolve);assert.equal(retry.status,200);assert.deepEqual(await retry.json(),{state:'reconciled'});
+ assert.ok((await projection(a).get()).updateTime.isEqual(projectionRevision),'Retry should not write projection twice');
+ const denial=await fetch('http://'+process.env.FIRESTORE_EMULATOR_HOST+'/v1/projects/'+projectId+'/databases/(default)/documents/v1SyntheticImportReconciled/'+teacher.uid+'/operations/'+operationId,{headers:{Authorization:'Bearer '+teacher.token}});assert.equal(denial.status,403);
+ assert.equal((await send(cancel)).status,409);
+ await f.work.update({maxScore:20});
+ assert.equal((await send({action:'prepare',payload:f.input})).status,409);
+ assert.equal((await send(f.input)).status,409);
  assert.equal((await f.work.collection('importReceipts').get()).size,1);
  assert.deepEqual((await commitReceipt.get()).data(),receipt);
- assert.deepEqual(await Promise.all(f.input.rows.map(async row=>(await f.work.collection('submissions').doc(row.id).get()).data())),before);
+ assert.deepEqual(await Promise.all([a,b].map(async id=>(await sub(id).get()).data())),before);
+ assert.deepEqual((await audit.get()).data(),auditBefore);
+ assert.equal((await sub(b).collection('history').get()).size,1);
 });
 
 test('safe recovery: missing receipt with changed source or retained audit requires review',async()=>{

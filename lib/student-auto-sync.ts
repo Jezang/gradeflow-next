@@ -1,4 +1,4 @@
-import type {Firestore, Transaction} from 'firebase-admin/firestore';
+import type {Firestore, Transaction, DocumentReference} from 'firebase-admin/firestore';
 import {mapTeacherWork, projectionWorkId} from './student-source-mapper.ts';
 import {parseStudentMembershipWindows} from './student-membership-windows.ts';
 import {parseStudentProjectionWork, validStudentProjectionId, validStudentProjectionLabel} from './student-projection-document.ts';
@@ -26,9 +26,11 @@ export async function readSyncScope(db:Firestore, tx:Transaction, actor:string, 
   return {base, workRef, course, work, termId:course.termId};
 }
 
-export async function syncPublishedStudentWork(db:Firestore, actor:string, courseId:string, workId:string, studentId:string) {
-  if (![actor, courseId, workId, studentId].every(validStudentProjectionId)) throw new StudentSyncForbidden();
-  return db.runTransaction(async tx => {
+type ProjectionPlan={ref:DocumentReference,data:ReturnType<typeof parseStudentProjectionWork>|null};
+// Read-only planning keeps all transaction reads before writes. The normal
+// V1 sync wrapper applies exactly the same one-row plan as before.
+export async function planPublishedStudentWork(db:Firestore, tx:Transaction, actor:string, courseId:string, workId:string, studentId:string):Promise<ProjectionPlan|undefined> {
+    if (![actor, courseId, workId, studentId].every(validStudentProjectionId)) throw new StudentSyncForbidden();
     const {base, workRef, course, work, termId} = await readSyncScope(db, tx, actor, courseId, workId);
     const [rosterDoc, ownerDoc, student] = await tx.getAll(
       base.collection('roster').doc(studentId), db.doc('studentPortalOwners/'+studentId), db.doc('students/'+studentId),
@@ -63,12 +65,21 @@ export async function syncPublishedStudentWork(db:Firestore, actor:string, cours
       const publishedWorks = await tx.get(term.collection('works').limit(449));
       if (publishedWorks.size >= 449) throw Error('Projection capacity exceeded');
     }
-    if (!row) {
-      tx.delete(projected);
-      return;
-    }
+    if (!row) return {ref:projected,data:null};
     const subject = validStudentProjectionId(course.subjectId) ? await tx.get(db.doc('subjects/'+course.subjectId)) : null;
     const label = subject?.data()?.name;
-    tx.set(projected, parseStudentProjectionWork(row.id, {...row, subjectName:validStudentProjectionLabel(label) ? label : undefined}));
+    return {ref:projected,data:parseStudentProjectionWork(row.id, {...row, subjectName:validStudentProjectionLabel(label) ? label : undefined})};
+}
+
+export function applyPublishedStudentWorkPlan(tx:Transaction, plan:ProjectionPlan|undefined){
+  if(!plan)return;
+  if(plan.data===null)tx.delete(plan.ref);
+  else tx.set(plan.ref,plan.data);
+}
+
+export async function syncPublishedStudentWork(db:Firestore, actor:string, courseId:string, workId:string, studentId:string) {
+  if (![actor, courseId, workId, studentId].every(validStudentProjectionId)) throw new StudentSyncForbidden();
+  return db.runTransaction(async tx => {
+    applyPublishedStudentWorkPlan(tx,await planPublishedStudentWork(db,tx,actor,courseId,workId,studentId));
   });
 }

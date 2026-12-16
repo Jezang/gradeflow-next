@@ -3,7 +3,7 @@ import type {App} from 'firebase-admin/app';
 import {getAuth} from 'firebase-admin/auth';
 import {getFirestore} from 'firebase-admin/firestore';
 import {syncPublishedStudentWork} from './student-auto-sync.ts';
-import {commitServerImportEmulator,prepareImportJournal,recoverImportJournal,clearImportJournal,cancelStaleImportJournal,markImportJournalSync,type ImportScope,type ServerImport,type ImportEmulatorProject} from './v1-score-import-server-emulator.ts';
+import {commitServerImportEmulator,prepareImportJournal,recoverImportJournal,clearImportJournal,cancelStaleImportJournal,checkStaleImportOutcome,reconcileStaleImportJournal,markImportJournalSync,type ImportScope,type ServerImport,type ImportEmulatorProject} from './v1-score-import-server-emulator.ts';
 
 const limit=64*1024;
 const keys=(v:unknown,expected:string[]):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===expected.length&&expected.every(k=>Object.prototype.hasOwnProperty.call(v,k));
@@ -74,6 +74,11 @@ export async function handleSyntheticImport(app:App,request:Request,project:Impo
   if(sync&&keys(body,['action','scope'])&&body.action==='pending'){
    const scope=parseScope(body.scope);if(!scope)return response(400,{error:'invalid scope'});
    return response(200,await recoverImportJournal(app,actor,scope,project));
+  }
+  if(sync&&keys(body,['action','scope','operationId'])&&(body.action==='check-stale'||body.action==='reconcile-stale')){
+   const scope=parseScope(body.scope);if(!scope||!id(body.operationId))return response(400,{error:'invalid scope'});
+   const result=body.action==='check-stale'?await checkStaleImportOutcome(app,actor,scope,body.operationId,project):await reconcileStaleImportJournal(app,actor,scope,body.operationId,project);
+   return response(200,result);
   }
   if(sync&&keys(body,['action','scope','operationId'])&&body.action==='cancel-stale'){
    const scope=parseScope(body.scope);if(!scope||!id(body.operationId))return response(400,{error:'invalid scope'});

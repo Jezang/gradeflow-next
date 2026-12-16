@@ -248,6 +248,64 @@ try{
      assert.equal((await old.collection('history').get()).size,1);
      await work(A).update({maxScore:20});
      console.log('PASS stale maximum metadata-only cancellation, lost response and tombstone verification 390');
+     // Commit once, lose the reply, then change maximum. Recover the
+     // committed operation by its receipt, with zero extra score writes.
+     await page.reload();
+     await option('SYN-English').selectOption('SYN-English',{timeout:60000});
+     await option('SYN-room-A').selectOption('SYN-room-A');await option('SYN-work').selectOption('SYN-work');
+     await page.getByText('นำเข้าคะแนน CSV / XLSX · ตรวจตัวอย่างเท่านั้น (V1.1)',{exact:true}).click();
+     await page.waitForFunction(()=>Array.from(document.querySelectorAll('input[type=file]')).some(x=>!x.disabled),{},{timeout:30000});
+     await page.locator('input[type=file]').setInputFiles({...file,buffer:Buffer.from(await nextWorkbook.xlsx.writeBuffer())});
+     await page.getByRole('checkbox',{name:'แสดงตัวอย่างการเปลี่ยนคะแนนเดิม (ไม่บันทึก)'}).check();await count(2,0);
+     await page.getByRole('checkbox',{name:'ยืนยันรายการและคะแนนในตัวอย่างนี้ (Emulator)'}).check();
+     await db.doc('portalConfig/student').set({enabled:false});
+     let lostCommit;
+     await page.route(intercept,async r=>{
+      const body=r.request().postDataJSON();
+      if(!body?.action){lostCommit=await r.fetch();return r.abort();}
+      return r.continue();
+     });
+     await page.getByRole('button',{name:'ยืนยันนำเข้าคะแนน (Emulator)',exact:true}).click();
+     await page.getByText(/ยังยืนยันผลไม่ได้/).waitFor({timeout:60000});assert.equal(lostCommit.status(),200);
+     assert.equal((await lostCommit.json()).portalSync,'retry-needed');
+     const committedPayload=(await journal.get()).get('payload');assert.ok(committedPayload?.operationId);
+     const receiptRef=work(A).collection('importReceipts').doc(committedPayload.operationId);
+     const committedReceipt=(await receiptRef.get()).data();assert.ok(committedReceipt);
+     const originalGrades=await Promise.all(['00123','SYN-b'].map(async id=>(await work(A).collection('submissions').doc(id).get()).data()));
+     await page.unroute(intercept);await work(A).update({maxScore:25});
+     const openCommitted=async()=>{
+      await page.reload();
+      await option('SYN-English').selectOption('SYN-English',{timeout:60000});
+      await option('SYN-room-A').selectOption('SYN-room-A');await option('SYN-work').selectOption('SYN-work');
+      await page.getByText('นำเข้าคะแนน CSV / XLSX · ตรวจตัวอย่างเท่านั้น (V1.1)',{exact:true}).click();
+      await page.getByText(/พบ Receipt ของรายการคะแนนเต็มเดิม/).waitFor();
+      assert.equal(await page.getByRole('region',{name:'รายการคะแนนที่รอตรวจผล'}).count(),0);
+      assert.equal(await page.getByRole('button',{name:'ยืนยันนำเข้าคะแนน (Emulator)',exact:true}).count(),0);
+     };
+     await openCommitted();
+     await db.doc('portalConfig/student').set({enabled:true});
+     let lostReconcile;
+     await page.route(intercept,async r=>{
+      const body=r.request().postDataJSON();
+      if(body?.action==='reconcile-stale'){lostReconcile=await r.fetch();return r.abort();}
+      if(!body?.action)throw Error('Reconciliation must never replay a score commit');
+      return r.continue();
+     });
+     await page.getByRole('button',{name:'ตรวจสอบ Receipt และซิงก์รายการเดิม'}).click();
+     await page.getByText(/ยังยืนยันการซิงก์รายการเดิมไม่ได้/).waitFor();assert.equal(lostReconcile.status(),200);
+     assert.equal((await journal.get()).exists,false);assert.ok(await page.evaluate(uid=>sessionStorage.getItem('gradeflow-v1-import-qa:'+uid),uid));
+     await page.unroute(intercept);await openCommitted();
+     await page.getByRole('button',{name:'ตรวจสอบ Receipt และซิงก์รายการเดิม'}).click();
+     await page.getByText(/ตรวจสอบ Receipt และซิงก์รายการเดิมแล้ว/).waitFor();
+     assert.equal(await page.evaluate(uid=>sessionStorage.getItem('gradeflow-v1-import-qa:'+uid),uid),null);
+     const completion=await db.doc('v1SyntheticImportReconciled/'+uid+'/operations/'+committedPayload.operationId).get();
+     assert.equal(completion.get('reason'),'max-score-changed');
+     assert.deepEqual((await receiptRef.get()).data(),committedReceipt);
+     assert.deepEqual(await Promise.all(['00123','SYN-b'].map(async id=>(await work(A).collection('submissions').doc(id).get()).data())),originalGrades);
+     assert.equal((await work(A).collection('importReceipts').get()).size,2);
+     assert.equal((await old.collection('history').get()).size,2);
+     await work(A).update({maxScore:20});
+     console.log('PASS stale committed receipt reconciliation with lost response and zero duplicate score writes 390');
    }
    assert.deepEqual(blocked,[],'Unexpected network origin in browser');
   }catch(e){console.log('Synthetic browser body: '+(await ctx.pages()[0]?.locator('body').innerText().catch(()=>'' )??'').slice(0,3500));throw e;}finally{await ctx.close();}
