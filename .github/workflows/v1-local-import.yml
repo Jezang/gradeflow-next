@@ -1,0 +1,22 @@
+name: V1 local import fallback synthetic
+on:
+  push:
+    branches: ['experiment/v1-local-import']
+permissions:
+  contents: read
+jobs:
+  offline-engine:
+    if: github.repository == 'Jezang/gradeflow-next' && github.ref == 'refs/heads/experiment/v1-local-import'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Synthetic engine tests (no npm install or cloud credentials)
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/v1-local-import.test.mjs tests/v1-score-import-preview.test.mjs

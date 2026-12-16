@@ -1,0 +1,14 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {parseScoreCsv} from '../lib/v1-score-import-preview.ts';
+import {parseLocalRoster,localImportPreview} from '../lib/v1-local-import.ts';
+const rosterText='ID,No\nSYN-B,2\n00123,1\nSYN-C,3';
+const run=(csv,extra={})=>localImportPreview({rosterText,parsed:parseScoreCsv(csv),idColumn:0,scoreColumnIndex:1,sourceMax:10,targetMax:20,...extra});
+test('offline roll order, leading zero, real zero, scale, trailing blank',()=>{const p=run('ID,Score\nSYN-B,10\n00123,0');assert.equal(p.column.plain,'0\n20\n');assert.equal(p.column.count,3);assert.equal(p.column.html,'<table><tbody><tr><td>0</td></tr><tr><td>20</td></tr><tr><td></td></tr></tbody></table>');assert.equal(p.rows[2].status,'not-in-file')});
+test('blank score distinct from missing row and zero',()=>{const p=run('ID,Score\n00123,\nSYN-B,0');assert.equal(p.rows[0].status,'blank');assert.equal(p.rows[1].score,0);assert.equal(p.rows[2].status,'not-in-file');assert.equal(p.column.plain,'\n0\n')});
+test('unknown, duplicate, invalid or formula score blocks entire column',()=>{for(const csv of ['ID,Score\nUNKNOWN,1\n00123,2','ID,Score\n00123,1\n00123,2','ID,Score\n00123,11','ID,Score\n00123,=1+1','ID,Score\n00123,-1']){const p=run(csv);assert.ok(p.errors);assert.equal(p.column,null)}});
+test('numeric XLSX ID rejected; no guessed zero padding',()=>{const p=run('ID,Score\n00123,0',{parsed:{header:['ID','Score'],body:[[123,0]],rowNumbers:[7]}});assert.equal(p.column,null);assert.equal(p.issues[0].row,7)});
+test('duplicate IDs, duplicate or missing roll numbers, extra columns rejected',()=>{for(const s of ['ID,No\n00123,1\n00123,2','ID,No\nA,1\nB,1','ID,No\nA,1\nB,3','ID,No,Name\nA,1,Test','ID,No\nA,01'])assert.throws(()=>parseLocalRoster(s))});
+test('no scored rows means no pasteable column',()=>{const p=run('ID,Score\n00123,');assert.equal(p.errors,0);assert.equal(p.column,null)});
+test('invalid mapping and max rejected',()=>{assert.throws(()=>run('ID,Score\n00123,0',{scoreColumnIndex:0}));assert.throws(()=>run('ID,Score\n00123,0',{targetMax:0}))});
+test('roster header order independent',()=>{assert.deepEqual(parseLocalRoster('No,ID\n1,00123'),[{id:'00123',no:1,active:true}])});
