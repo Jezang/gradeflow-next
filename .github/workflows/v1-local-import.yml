@@ -33,11 +33,14 @@ jobs:
           node-version: '22'
       - name: Build single-file offline prototype and install browser
         run: |
-          npm install --prefix "$RUNNER_TEMP/local-tools" --no-audit --no-fund --no-package-lock esbuild@0.25.12 playwright@1.56.1
+          npm install --prefix "$RUNNER_TEMP/local-tools" --no-audit --no-fund --no-package-lock esbuild@0.25.12 playwright@1.56.1 exceljs@4.4.0 jszip@3.10.1
           node local-import/build.mjs "$RUNNER_TEMP/local-tools/node_modules/.bin/esbuild"
-          "$RUNNER_TEMP/local-tools/node_modules/.bin/playwright" install chromium
+          "$RUNNER_TEMP/local-tools/node_modules/.bin/playwright" install --with-deps chromium webkit
       - name: Offline desktop and mobile synthetic browser QA
-        run: node local-import/browser-test.mjs "$RUNNER_TEMP/local-tools/node_modules/playwright/index.mjs"
+        run: |
+          for engine in chromium webkit; do
+            node local-import/browser-test.mjs "$RUNNER_TEMP/local-tools/node_modules/playwright/index.mjs" "$RUNNER_TEMP/local-tools/node_modules/exceljs/excel.js" "$RUNNER_TEMP/local-tools/node_modules/jszip/lib/index.js" "$engine"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: GradeFlow-Local-Import-SYNTHETIC
