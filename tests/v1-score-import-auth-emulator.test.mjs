@@ -476,3 +476,51 @@ test('encrypted operation evidence: pending cannot resurrect; cancelled proof re
  assert.equal((await send(f.input)).status,409);
  await empty(f);
 });
+
+ 
+import {syncImportProjection} from '../lib/v1-score-import-server-emulator.ts';
+test('import maintenance switch: default deny, pause prepared and committed operations, safe resume',async()=>{
+ const f=await seed('maintenance'),control=db.doc('portalConfig/v1SyntheticScoreImport');
+ f.input.operationId='SYN-maintenance';
+ const receipt=f.work.collection('importReceipts').doc(f.input.operationId);
+ const journal=db.doc('v1SyntheticImportPending/'+teacher.uid);
+ const {courseId,workId,roomId,subjectId,termId,maxScore,operationId}=f.input,scope={courseId,workId,roomId,subjectId,termId,maxScore};
+ const send=body=>call(f,teacher.token,body,{sync:true});
+ const enabled={version:1,project:projectId,enabled:true,maintenance:false};
+ process.env.V1_SCORE_IMPORT_EMULATOR_CONTROL_REQUIRED='true';
+ try{
+  await control.delete();
+  assert.equal((await send({action:'prepare',payload:f.input})).status,503);
+  assert.equal((await journal.get()).exists,false);
+  await control.set({...enabled,project:'gradeflow-next'});
+  assert.equal((await send({action:'prepare',payload:f.input})).status,503);
+  await control.set(enabled);
+  assert.equal((await send({action:'prepare',payload:f.input})).status,200);
+  await control.update({maintenance:true});
+  assert.equal((await send(f.input)).status,503);
+  assert.equal((await send({action:'pending',scope})).status,503);
+  assert.equal((await send({action:'cancel',scope,operationId})).status,503);
+  assert.equal((await receipt.get()).exists,false);
+  assert.equal((await f.work.collection('submissions').get()).size,0);
+  assert.equal((await journal.get()).exists,true);
+  await control.set(enabled);
+  await db.doc('portalConfig/student').set({enabled:true});
+  assert.equal((await send(f.input)).status,200);
+  const saved=(await f.work.collection('submissions').doc(f.input.rows[0].id).get()).data();
+  const committed=(await receipt.get()).data();
+  await control.update({enabled:false});
+  assert.equal((await send({action:'finish',scope,operationId})).status,503);
+  assert.equal((await send(f.input)).status,503);
+  await assert.rejects(syncImportProjection(app,teacher.uid,courseId,workId,f.input.rows[0].id,projectId),/import maintenance/);
+  assert.deepEqual((await receipt.get()).data(),committed);
+  await control.set(enabled);
+  const retry=await send(f.input);
+  assert.equal(retry.status,200);assert.equal((await retry.json()).replayed,true);
+  assert.equal((await send({action:'finish',scope,operationId})).status,200);
+  assert.deepEqual((await f.work.collection('submissions').doc(f.input.rows[0].id).get()).data(),saved);
+  assert.deepEqual((await receipt.get()).data(),committed);
+ }finally{
+  delete process.env.V1_SCORE_IMPORT_EMULATOR_CONTROL_REQUIRED;
+  await control.delete();
+ }
+});

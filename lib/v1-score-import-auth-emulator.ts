@@ -2,9 +2,7 @@
 import type {App} from 'firebase-admin/app';
 import {getAuth} from 'firebase-admin/auth';
 import {requireProductionImportApp,productionImportRequestAllowed,productionImportIdentityAllowed} from './v1-score-import-production.ts';
-import {getFirestore} from 'firebase-admin/firestore';
-import {syncPublishedStudentWork} from './student-auto-sync.ts';
-import {commitServerImportEmulator,prepareImportJournal,recoverImportJournal,clearImportJournal,cancelStaleImportJournal,checkStaleImportOutcome,reconcileStaleImportJournal,markImportJournalSync,type ImportScope,type ServerImport,type ImportEmulatorProject,type ImportProject} from './v1-score-import-server-emulator.ts';
+import {commitServerImportEmulator,prepareImportJournal,recoverImportJournal,clearImportJournal,cancelStaleImportJournal,checkStaleImportOutcome,reconcileStaleImportJournal,markImportJournalSync,syncImportProjection,type ImportScope,type ServerImport,type ImportEmulatorProject,type ImportProject} from './v1-score-import-server-emulator.ts';
 
 const limit=64*1024;
 const keys=(v:unknown,expected:string[]):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===expected.length&&expected.every(k=>Object.prototype.hasOwnProperty.call(v,k));
@@ -103,9 +101,8 @@ async function handleVerifiedImport(app:App,request:Request,project:ImportProjec
   if(sync){
    portalSync='acknowledged';
    try{
-    const db=getFirestore(app);
     for(let i=0;i<input.rows.length;i+=12){
-     const settled=await Promise.allSettled(input.rows.slice(i,i+12).map(r=>syncPublishedStudentWork(db,actor,input!.courseId,input!.workId,r.id)));
+     const settled=await Promise.allSettled(input.rows.slice(i,i+12).map(r=>syncImportProjection(app,actor,input!.courseId,input!.workId,r.id,project)));
      if(settled.some(r=>r.status==='rejected'))portalSync='retry-needed';
     }
     if(portalSync==='acknowledged')await markImportJournalSync(app,actor,input,project);
@@ -114,6 +111,7 @@ async function handleVerifiedImport(app:App,request:Request,project:ImportProjec
   return response(200,{...result,portalSync});
  }catch(e){
   const msg=e instanceof Error?e.message:'';
+  if(msg==='import maintenance')return response(503,{error:'import temporarily unavailable'});
   if(['forbidden actor','inactive course teacher'].includes(msg))return response(403,{error:'forbidden'});
   if(['stale scope','stale record','inactive or unknown student','operation conflict','invalid existing record','invalid existing timestamp','pending operation','operation cancelled','invalid import'].includes(msg))return response(409,{error:'conflict'});
   if(process.env.NODE_ENV!=='production'&&process.env.VERCEL!=='1'&&process.env.V1_SCORE_IMPORT_EMULATOR_ENABLED==='true'){

@@ -23,6 +23,7 @@ function readPrior(data:FirebaseFirestore.DocumentData,max:number):Prior{
 function same(a:Prior,b:Prior){return a.submitted===b.submitted&&a.score===b.score&&a.auditId===b.auditId&&a.updatedAt.seconds===b.updatedAt.seconds&&a.updatedAt.nanoseconds===b.updatedAt.nanoseconds;}
 export type ImportEmulatorProject='demo-gradeflow-import'|'demo-gradeflow';
 export type ImportProject=ImportEmulatorProject|'gradeflow-next';
+import {requireImportControl} from './v1-score-import-control.ts';
 function requireImportRuntime(app:App,project:ImportProject){
  if(project==='gradeflow-next'){requireProductionImportApp(app);return;}
  if(!['demo-gradeflow-import','demo-gradeflow'].includes(project)||app.options.projectId!==project||!/^(127\.0\.0\.1|localhost):[1-9]\d{0,4}$/.test(process.env.FIRESTORE_EMULATOR_HOST??'')||process.env.VERCEL==='1'||process.env.NODE_ENV==='production')throw Error('isolated loopback emulator only');
@@ -45,7 +46,8 @@ export function fingerprint(verifiedActor:string,input:ServerImport){
  const digest=createHash('sha256').update(JSON.stringify({verifiedActor,courseId,workId,roomId,subjectId,termId,maxScore,operationId,allowUpdates,rows:canonicalRows})).digest('hex');
  return {canonicalRows,digest};
 }
-async function authorizeScope(db:FirebaseFirestore.Firestore,tx:FirebaseFirestore.Transaction,verifiedActor:string,scope:ImportScope){
+async function authorizeScope(db:FirebaseFirestore.Firestore,tx:FirebaseFirestore.Transaction,verifiedActor:string,scope:ImportScope,project:ImportProject){
+ await requireImportControl(db,tx,project);
  const {courseId,workId,roomId,subjectId,termId,maxScore}=scope;
  if(![verifiedActor,courseId,workId,roomId,subjectId,termId].every(safe)||!Number.isFinite(maxScore)||maxScore<=0||maxScore>1000)throw Error('invalid import');
  const course=db.doc('teachingAssignments/'+courseId),work=course.collection('work').doc(workId);
@@ -102,7 +104,7 @@ export async function prepareImportJournal(app:App,actor:string,input:ServerImpo
  requireImportRuntime(app,project);
  const {digest}=fingerprint(actor,input),db=getFirestore(app),ref=journalRef(db,project,actor);
  return db.runTransaction(async tx=>{
-  const {work}=await authorizeScope(db,tx,actor,input);
+  const {work}=await authorizeScope(db,tx,actor,input,project);
   const [pending,receipt,cancelled,reconciled]=await tx.getAll(ref,work.collection('importReceipts').doc(input.operationId),cancellationRef(db,project,actor,input.operationId),reconciliationRef(db,project,actor,input.operationId));
   if(cancelled.exists||reconciled.exists)throw Error('operation cancelled');
   if(receipt.exists&&!matchesReceipt(receipt.data(),actor,digest))throw Error('operation conflict');
@@ -115,7 +117,7 @@ export async function recoverImportJournal(app:App,actor:string,scope:ImportScop
  requireImportRuntime(app,project);
  const db=getFirestore(app);
  return db.runTransaction(async tx=>{
-  const {course,work}=await authorizeScope(db,tx,actor,scope);
+  const {course,work}=await authorizeScope(db,tx,actor,scope,project);
   const pending=await tx.get(journalRef(db,project,actor));
   if(!pending.exists)return {state:'none'};
   const prior=checkedJournal(actor,pending.data());
@@ -143,7 +145,7 @@ export async function markImportJournalSync(app:App,actor:string,input:ServerImp
  requireImportRuntime(app,project);
  const {digest}=fingerprint(actor,input),db=getFirestore(app),ref=journalRef(db,project,actor);
  return db.runTransaction(async tx=>{
-  const {work}=await authorizeScope(db,tx,actor,input);
+  const {work}=await authorizeScope(db,tx,actor,input,project);
   const [pending,receipt]=await tx.getAll(ref,work.collection('importReceipts').doc(input.operationId));
   if(!matchesReceipt(receipt.data(),actor,digest))throw Error('operation conflict');
   if(!pending.exists)return; // another device already acknowledged this receipt
@@ -157,7 +159,7 @@ export async function clearImportJournal(app:App,actor:string,scope:ImportScope,
  if(!safe(operationId))throw Error('invalid import');
  const db=getFirestore(app),ref=journalRef(db,project,actor);
  return db.runTransaction(async tx=>{
-  const {work}=await authorizeScope(db,tx,actor,scope);
+  const {work}=await authorizeScope(db,tx,actor,scope,project);
   const tombstone=cancellationRef(db,project,actor,operationId);
   const [pending,receipt,cancelled]=await tx.getAll(ref,work.collection('importReceipts').doc(operationId),tombstone);
   if(cancelled.exists&&(!sameScope(cancelled.data()!.scope,scope)||cancelled.data()!.actor!==actor))throw Error('operation conflict');
@@ -188,7 +190,7 @@ export async function cancelStaleImportJournal(app:App,actor:string,scope:Import
  if(!safe(operationId))throw Error('invalid import');
  const db=getFirestore(app),ref=journalRef(db,project,actor);
  return db.runTransaction(async tx=>{
-  const {work}=await authorizeScope(db,tx,actor,scope);
+  const {work}=await authorizeScope(db,tx,actor,scope,project);
   const tombstone=cancellationRef(db,project,actor,operationId);
   const [pending,receipt,cancelled,reconciled]=await tx.getAll(ref,work.collection('importReceipts').doc(operationId),tombstone,reconciliationRef(db,project,actor,operationId));
   if(receipt.exists||reconciled.exists)throw Error('operation conflict');
@@ -213,7 +215,7 @@ export async function checkStaleImportOutcome(app:App,actor:string,scope:ImportS
  if(!safe(operationId))throw Error('invalid import');
  const db=getFirestore(app);
  return db.runTransaction(async tx=>{
-  const {work}=await authorizeScope(db,tx,actor,scope);
+  const {work}=await authorizeScope(db,tx,actor,scope,project);
   const [pending,receipt,cancelled,reconciled]=await tx.getAll(journalRef(db,project,actor),work.collection('importReceipts').doc(operationId),cancellationRef(db,project,actor,operationId),reconciliationRef(db,project,actor,operationId));
   if(pending.exists)return {state:'stale-review'};
   const proof=cancelled.data();
@@ -230,7 +232,7 @@ export async function reconcileStaleImportJournal(app:App,actor:string,scope:Imp
  if(!safe(operationId))throw Error('invalid import');
  const db=getFirestore(app),ref=journalRef(db,project,actor);
  return db.runTransaction(async tx=>{
-  const {course,work}=await authorizeScope(db,tx,actor,scope);
+  const {course,work}=await authorizeScope(db,tx,actor,scope,project);
   const completion=reconciliationRef(db,project,actor,operationId);
   const [pending,receipt,cancelled,reconciled]=await tx.getAll(ref,work.collection('importReceipts').doc(operationId),cancellationRef(db,project,actor,operationId),completion);
   if(cancelled.exists)throw Error('operation conflict');
@@ -261,7 +263,7 @@ export async function commitServerImportEmulator(app:App,verifiedActor:string,in
  const rowIds=canonicalRows.map(r=>r.id),updatedIds=canonicalRows.filter(r=>r.expected!==null).map(r=>r.id);
  const db=getFirestore(app);
  return db.runTransaction(async tx=>{
-  const {course,work}=await authorizeScope(db,tx,verifiedActor,input);
+  const {course,work}=await authorizeScope(db,tx,verifiedActor,input,project);
   const receipt=work.collection('importReceipts').doc(operationId),rec=await tx.get(receipt);
   if(requireJournal){
    const [pending,cancelled,reconciled]=await tx.getAll(journalRef(db,project,verifiedActor),cancellationRef(db,project,verifiedActor,operationId),reconciliationRef(db,project,verifiedActor,operationId));
@@ -314,5 +316,16 @@ export async function commitServerImportEmulator(app:App,verifiedActor:string,in
   }
   tx.create(receipt,{version:1,digest,actor:verifiedActor,count:rows.length,rowIds,updatedIds,state:'committed',committedAt:FieldValue.serverTimestamp()});
   return {committed:rows.length,replayed:false};
+ });
+}
+
+// Import-only projection path: recheck the operational stop switch in the same
+// transaction as each projection write. Existing V1 single-score sync is unchanged.
+export async function syncImportProjection(app:App,actor:string,courseId:string,workId:string,studentId:string,project:ImportProject){
+ requireImportRuntime(app,project);
+ const db=getFirestore(app);
+ return db.runTransaction(async tx=>{
+  await requireImportControl(db,tx,project);
+  applyPublishedStudentWorkPlan(tx,await planPublishedStudentWork(db,tx,actor,courseId,workId,studentId));
  });
 }
