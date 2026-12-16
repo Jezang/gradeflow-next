@@ -1,7 +1,8 @@
-// Emulator-only server transaction. Production is intentionally not implemented.
-// Never accept an actor from a request body: a future route must verify a revoked-aware ID token.
+// Shared import transaction; production requires the dedicated guarded app.
+// Never accept an actor from a request body: the route verifies a revoked-aware ID token.
 import {createHash} from 'node:crypto';
 import type {App} from 'firebase-admin/app';
+import {requireProductionImportApp} from './v1-score-import-production.ts';
 import {getFirestore,FieldValue,Timestamp} from 'firebase-admin/firestore';
 import {planPublishedStudentWork,applyPublishedStudentWorkPlan} from './student-auto-sync.ts';
 type Prior={submitted:boolean;score:number|null;auditId:string|null;updatedAt:{seconds:number;nanoseconds:number}};
@@ -21,15 +22,21 @@ function readPrior(data:FirebaseFirestore.DocumentData,max:number):Prior{
 }
 function same(a:Prior,b:Prior){return a.submitted===b.submitted&&a.score===b.score&&a.auditId===b.auditId&&a.updatedAt.seconds===b.updatedAt.seconds&&a.updatedAt.nanoseconds===b.updatedAt.nanoseconds;}
 export type ImportEmulatorProject='demo-gradeflow-import'|'demo-gradeflow';
-function requireEmulator(app:App,project:ImportEmulatorProject){
+export type ImportProject=ImportEmulatorProject|'gradeflow-next';
+function requireImportRuntime(app:App,project:ImportProject){
+ if(project==='gradeflow-next'){requireProductionImportApp(app);return;}
  if(!['demo-gradeflow-import','demo-gradeflow'].includes(project)||app.options.projectId!==project||!/^(127\.0\.0\.1|localhost):[1-9]\d{0,4}$/.test(process.env.FIRESTORE_EMULATOR_HOST??'')||process.env.VERCEL==='1'||process.env.NODE_ENV==='production')throw Error('isolated loopback emulator only');
 }
 export type ImportScope=Pick<ServerImport,'courseId'|'workId'|'roomId'|'subjectId'|'termId'|'maxScore'>;
 const sameWorkScope=(a:ImportScope,b:ImportScope)=>a.courseId===b.courseId&&a.workId===b.workId&&a.roomId===b.roomId&&a.subjectId===b.subjectId&&a.termId===b.termId;
 const sameScope=(a:ImportScope,b:ImportScope)=>sameWorkScope(a,b)&&a.maxScore===b.maxScore;
-const journalRef=(db:FirebaseFirestore.Firestore,actor:string)=>db.doc('v1SyntheticImportPending/'+actor);
-const cancellationRef=(db:FirebaseFirestore.Firestore,actor:string,operationId:string)=>db.doc('v1SyntheticImportCancelled/'+actor+'/operations/'+operationId);
-const reconciliationRef=(db:FirebaseFirestore.Firestore,actor:string,operationId:string)=>db.doc('v1SyntheticImportReconciled/'+actor+'/operations/'+operationId);
+export function importJournalCollections(project:ImportProject){
+ const prefix=project==='gradeflow-next'?'v1Import':'v1SyntheticImport';
+ return {pending:prefix+'Pending',cancelled:prefix+'Cancelled',reconciled:prefix+'Reconciled'};
+}
+const journalRef=(db:FirebaseFirestore.Firestore,project:ImportProject,actor:string)=>db.doc(importJournalCollections(project).pending+'/'+actor);
+const cancellationRef=(db:FirebaseFirestore.Firestore,project:ImportProject,actor:string,operationId:string)=>db.doc(importJournalCollections(project).cancelled+'/'+actor+'/operations/'+operationId);
+const reconciliationRef=(db:FirebaseFirestore.Firestore,project:ImportProject,actor:string,operationId:string)=>db.doc(importJournalCollections(project).reconciled+'/'+actor+'/operations/'+operationId);
 const scopeOnly=(s:ImportScope):ImportScope=>({courseId:s.courseId,workId:s.workId,roomId:s.roomId,subjectId:s.subjectId,termId:s.termId,maxScore:s.maxScore});
 function fingerprint(verifiedActor:string,input:ServerImport){
  const {courseId,workId,roomId,subjectId,termId,maxScore,operationId,allowUpdates,rows}=input;
@@ -91,12 +98,12 @@ async function exactCommittedEvidence(db:FirebaseFirestore.Firestore,tx:Firebase
 function sameReconciliation(proof:FirebaseFirestore.DocumentData|undefined,receipt:FirebaseFirestore.DocumentData|undefined,actor:string,scope:ImportScope){
  return !!proof&&proof.actor===actor&&proof.version===1&&proof.reason==='max-score-changed'&&proof.scope&&sameScope(proof.scope,scope)&&proof.previousScope&&sameWorkScope(proof.previousScope,scope)&&!sameScope(proof.previousScope,scope)&&typeof proof.digest==='string'&&matchesReceipt(receipt,actor,proof.digest)&&proof.committedAt instanceof Timestamp&&receipt!.committedAt instanceof Timestamp&&proof.committedAt.isEqual(receipt!.committedAt)&&proof.reconciledAt instanceof Timestamp;
 }
-export async function prepareImportJournal(app:App,actor:string,input:ServerImport,project:ImportEmulatorProject){
- requireEmulator(app,project);
- const {digest}=fingerprint(actor,input),db=getFirestore(app),ref=journalRef(db,actor);
+export async function prepareImportJournal(app:App,actor:string,input:ServerImport,project:ImportProject){
+ requireImportRuntime(app,project);
+ const {digest}=fingerprint(actor,input),db=getFirestore(app),ref=journalRef(db,project,actor);
  return db.runTransaction(async tx=>{
   const {work}=await authorizeScope(db,tx,actor,input);
-  const [pending,receipt,cancelled,reconciled]=await tx.getAll(ref,work.collection('importReceipts').doc(input.operationId),cancellationRef(db,actor,input.operationId),reconciliationRef(db,actor,input.operationId));
+  const [pending,receipt,cancelled,reconciled]=await tx.getAll(ref,work.collection('importReceipts').doc(input.operationId),cancellationRef(db,project,actor,input.operationId),reconciliationRef(db,project,actor,input.operationId));
   if(cancelled.exists||reconciled.exists)throw Error('operation cancelled');
   if(receipt.exists&&!matchesReceipt(receipt.data(),actor,digest))throw Error('operation conflict');
   if(pending.exists){const prior=checkedJournal(actor,pending.data());if(prior.digest!==digest)throw Error('pending operation');return {state:'prepared'};}
@@ -104,12 +111,12 @@ export async function prepareImportJournal(app:App,actor:string,input:ServerImpo
   return {state:'prepared'};
  });
 }
-export async function recoverImportJournal(app:App,actor:string,scope:ImportScope,project:ImportEmulatorProject){
- requireEmulator(app,project);
+export async function recoverImportJournal(app:App,actor:string,scope:ImportScope,project:ImportProject){
+ requireImportRuntime(app,project);
  const db=getFirestore(app);
  return db.runTransaction(async tx=>{
   const {course,work}=await authorizeScope(db,tx,actor,scope);
-  const pending=await tx.get(journalRef(db,actor));
+  const pending=await tx.get(journalRef(db,project,actor));
   if(!pending.exists)return {state:'none'};
   const prior=checkedJournal(actor,pending.data());
   if(!sameWorkScope(prior.payload,scope))return {state:'other-scope'};
@@ -118,7 +125,7 @@ export async function recoverImportJournal(app:App,actor:string,scope:ImportScop
   if(!sameScope(prior.payload,scope)){
    // Current authorization is mandatory. Only maxScore may differ; never
    // return outdated student rows, even to the original actor.
-   const [cancelled,reconciled]=await tx.getAll(cancellationRef(db,actor,prior.payload.operationId),reconciliationRef(db,actor,prior.payload.operationId));
+   const [cancelled,reconciled]=await tx.getAll(cancellationRef(db,project,actor,prior.payload.operationId),reconciliationRef(db,project,actor,prior.payload.operationId));
    if(cancelled.exists||reconciled.exists)return {state:'stale-review'};
    if(receipt.exists){
     if(!await exactCommittedEvidence(db,tx,course,work,actor,prior.payload,receipt.data(),scope.maxScore))return {state:'stale-review'};
@@ -132,9 +139,9 @@ export async function recoverImportJournal(app:App,actor:string,scope:ImportScop
 }
 // Only an acknowledged sync can mark the confirmed request releasable. This is
 // separate from source writes and never asserts Student Portal visibility.
-export async function markImportJournalSync(app:App,actor:string,input:ServerImport,project:ImportEmulatorProject){
- requireEmulator(app,project);
- const {digest}=fingerprint(actor,input),db=getFirestore(app),ref=journalRef(db,actor);
+export async function markImportJournalSync(app:App,actor:string,input:ServerImport,project:ImportProject){
+ requireImportRuntime(app,project);
+ const {digest}=fingerprint(actor,input),db=getFirestore(app),ref=journalRef(db,project,actor);
  return db.runTransaction(async tx=>{
   const {work}=await authorizeScope(db,tx,actor,input);
   const [pending,receipt]=await tx.getAll(ref,work.collection('importReceipts').doc(input.operationId));
@@ -145,13 +152,13 @@ export async function markImportJournalSync(app:App,actor:string,input:ServerImp
   if(!prior.syncAcknowledged)tx.update(ref,{syncAcknowledged:true});
  });
 }
-export async function clearImportJournal(app:App,actor:string,scope:ImportScope,operationId:string,action:'cancel'|'finish',project:ImportEmulatorProject){
- requireEmulator(app,project);
+export async function clearImportJournal(app:App,actor:string,scope:ImportScope,operationId:string,action:'cancel'|'finish',project:ImportProject){
+ requireImportRuntime(app,project);
  if(!safe(operationId))throw Error('invalid import');
- const db=getFirestore(app),ref=journalRef(db,actor);
+ const db=getFirestore(app),ref=journalRef(db,project,actor);
  return db.runTransaction(async tx=>{
   const {work}=await authorizeScope(db,tx,actor,scope);
-  const tombstone=cancellationRef(db,actor,operationId);
+  const tombstone=cancellationRef(db,project,actor,operationId);
   const [pending,receipt,cancelled]=await tx.getAll(ref,work.collection('importReceipts').doc(operationId),tombstone);
   if(cancelled.exists&&(!sameScope(cancelled.data()!.scope,scope)||cancelled.data()!.actor!==actor))throw Error('operation conflict');
   if(!pending.exists){
@@ -176,14 +183,14 @@ export async function clearImportJournal(app:App,actor:string,scope:ImportScope,
 // Explicit, metadata-only cancellation after a score-maximum change.
 // The caller supplies their authorized CURRENT scope, not the old payload.
 // All checks, tombstone creation and journal removal share one transaction.
-export async function cancelStaleImportJournal(app:App,actor:string,scope:ImportScope,operationId:string,project:ImportEmulatorProject){
- requireEmulator(app,project);
+export async function cancelStaleImportJournal(app:App,actor:string,scope:ImportScope,operationId:string,project:ImportProject){
+ requireImportRuntime(app,project);
  if(!safe(operationId))throw Error('invalid import');
- const db=getFirestore(app),ref=journalRef(db,actor);
+ const db=getFirestore(app),ref=journalRef(db,project,actor);
  return db.runTransaction(async tx=>{
   const {work}=await authorizeScope(db,tx,actor,scope);
-  const tombstone=cancellationRef(db,actor,operationId);
-  const [pending,receipt,cancelled,reconciled]=await tx.getAll(ref,work.collection('importReceipts').doc(operationId),tombstone,reconciliationRef(db,actor,operationId));
+  const tombstone=cancellationRef(db,project,actor,operationId);
+  const [pending,receipt,cancelled,reconciled]=await tx.getAll(ref,work.collection('importReceipts').doc(operationId),tombstone,reconciliationRef(db,project,actor,operationId));
   if(receipt.exists||reconciled.exists)throw Error('operation conflict');
   if(!pending.exists){
    // Retry after a lost response: accept only our matching cancellation proof.
@@ -201,13 +208,13 @@ export async function cancelStaleImportJournal(app:App,actor:string,scope:Import
 }
 // Read-only lookup for an old client entry after a lost cancel/reconcile
 // response. No local payload should be discarded based on absence alone.
-export async function checkStaleImportOutcome(app:App,actor:string,scope:ImportScope,operationId:string,project:ImportEmulatorProject){
- requireEmulator(app,project);
+export async function checkStaleImportOutcome(app:App,actor:string,scope:ImportScope,operationId:string,project:ImportProject){
+ requireImportRuntime(app,project);
  if(!safe(operationId))throw Error('invalid import');
  const db=getFirestore(app);
  return db.runTransaction(async tx=>{
   const {work}=await authorizeScope(db,tx,actor,scope);
-  const [pending,receipt,cancelled,reconciled]=await tx.getAll(journalRef(db,actor),work.collection('importReceipts').doc(operationId),cancellationRef(db,actor,operationId),reconciliationRef(db,actor,operationId));
+  const [pending,receipt,cancelled,reconciled]=await tx.getAll(journalRef(db,project,actor),work.collection('importReceipts').doc(operationId),cancellationRef(db,project,actor,operationId),reconciliationRef(db,project,actor,operationId));
   if(pending.exists)return {state:'stale-review'};
   const proof=cancelled.data();
   if(!receipt.exists&&!reconciled.exists&&proof?.actor===actor&&proof.reason==='max-score-changed'&&proof.scope&&sameWorkScope(proof.scope,scope))return {state:'stale-cancellable',operationId};
@@ -218,14 +225,14 @@ export async function checkStaleImportOutcome(app:App,actor:string,scope:ImportS
 // For the same work and changed maximum only. Preserve the receipt and all
 // source scores/history. Read all evidence and existing publication plans
 // first, then atomically apply only projection changes and completion proof.
-export async function reconcileStaleImportJournal(app:App,actor:string,scope:ImportScope,operationId:string,project:ImportEmulatorProject){
- requireEmulator(app,project);
+export async function reconcileStaleImportJournal(app:App,actor:string,scope:ImportScope,operationId:string,project:ImportProject){
+ requireImportRuntime(app,project);
  if(!safe(operationId))throw Error('invalid import');
- const db=getFirestore(app),ref=journalRef(db,actor);
+ const db=getFirestore(app),ref=journalRef(db,project,actor);
  return db.runTransaction(async tx=>{
   const {course,work}=await authorizeScope(db,tx,actor,scope);
-  const completion=reconciliationRef(db,actor,operationId);
-  const [pending,receipt,cancelled,reconciled]=await tx.getAll(ref,work.collection('importReceipts').doc(operationId),cancellationRef(db,actor,operationId),completion);
+  const completion=reconciliationRef(db,project,actor,operationId);
+  const [pending,receipt,cancelled,reconciled]=await tx.getAll(ref,work.collection('importReceipts').doc(operationId),cancellationRef(db,project,actor,operationId),completion);
   if(cancelled.exists)throw Error('operation conflict');
   if(!pending.exists){
    if(sameReconciliation(reconciled.data(),receipt.data(),actor,scope))return {state:'reconciled'};
@@ -247,8 +254,9 @@ export async function reconcileStaleImportJournal(app:App,actor:string,scope:Imp
   return {state:'reconciled'};
  });
 }
-export async function commitServerImportEmulator(app:App,verifiedActor:string,input:ServerImport,project:ImportEmulatorProject='demo-gradeflow-import',requireJournal=false){
- requireEmulator(app,project);
+export async function commitServerImportEmulator(app:App,verifiedActor:string,input:ServerImport,project:ImportProject='demo-gradeflow-import',requireJournal=false){
+ requireImportRuntime(app,project);
+ if(project==='gradeflow-next'&&!requireJournal)throw Error('production import requires journal');
  const {maxScore,operationId,rows}=input,{canonicalRows,digest}=fingerprint(verifiedActor,input);
  const rowIds=canonicalRows.map(r=>r.id),updatedIds=canonicalRows.filter(r=>r.expected!==null).map(r=>r.id);
  const db=getFirestore(app);
@@ -256,7 +264,7 @@ export async function commitServerImportEmulator(app:App,verifiedActor:string,in
   const {course,work}=await authorizeScope(db,tx,verifiedActor,input);
   const receipt=work.collection('importReceipts').doc(operationId),rec=await tx.get(receipt);
   if(requireJournal){
-   const [pending,cancelled,reconciled]=await tx.getAll(journalRef(db,verifiedActor),cancellationRef(db,verifiedActor,operationId),reconciliationRef(db,verifiedActor,operationId));
+   const [pending,cancelled,reconciled]=await tx.getAll(journalRef(db,project,verifiedActor),cancellationRef(db,project,verifiedActor,operationId),reconciliationRef(db,project,verifiedActor,operationId));
    if(cancelled.exists||reconciled.exists)throw Error('operation cancelled');
    if(pending.exists){if(checkedJournal(verifiedActor,pending.data()).digest!==digest)throw Error('pending operation');}
    else if(!rec.exists)throw Error('pending operation');

@@ -1,11 +1,16 @@
 import {getApps,initializeApp} from 'firebase-admin/app';
-import {handleSyntheticImport} from '../../../lib/v1-score-import-auth-emulator';
+import {handleSyntheticImport,handleProductionImport} from '../../../lib/v1-score-import-auth-emulator';
+import {productionImportEnabled,productionImportRequestAllowed,productionImportApp} from '../../../lib/v1-score-import-production';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 const unavailable=()=>Response.json({error:'disabled'},{status:503,headers:{'Cache-Control':'no-store'}});
 export async function POST(request:Request){
- // Hard deny all hosted and production runtimes; both flags default to off.
- // A production-capable identity is intentionally not configured pending IAM review.
+ // The hosted path is disabled unless every independent release gate is set.
+ if(process.env.NODE_ENV==='production'||process.env.VERCEL==='1'){
+  if(!productionImportEnabled(process.env)||!productionImportRequestAllowed(request))return unavailable();
+  try{return await handleProductionImport(productionImportApp(),request);}catch{return unavailable();}
+ }
+ // Local synthetic path remains isolated and unchanged.
  if(process.env.NODE_ENV!=='development'||process.env.VERCEL==='1'||
     process.env.NEXT_PUBLIC_GRADEFLOW_FIREBASE_MODE!=='emulator'||
     process.env.NEXT_PUBLIC_V1_SCORE_IMPORT_EMULATOR_ENABLED!=='true'||

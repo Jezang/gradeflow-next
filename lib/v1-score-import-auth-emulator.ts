@@ -1,9 +1,10 @@
-// Synthetic request boundary, callable only with an isolated loopback emulator.
+// Authenticated import boundary. Production uses a separate guarded app and exact origin.
 import type {App} from 'firebase-admin/app';
 import {getAuth} from 'firebase-admin/auth';
+import {requireProductionImportApp,productionImportRequestAllowed,productionImportIdentityAllowed} from './v1-score-import-production.ts';
 import {getFirestore} from 'firebase-admin/firestore';
 import {syncPublishedStudentWork} from './student-auto-sync.ts';
-import {commitServerImportEmulator,prepareImportJournal,recoverImportJournal,clearImportJournal,cancelStaleImportJournal,checkStaleImportOutcome,reconcileStaleImportJournal,markImportJournalSync,type ImportScope,type ServerImport,type ImportEmulatorProject} from './v1-score-import-server-emulator.ts';
+import {commitServerImportEmulator,prepareImportJournal,recoverImportJournal,clearImportJournal,cancelStaleImportJournal,checkStaleImportOutcome,reconcileStaleImportJournal,markImportJournalSync,type ImportScope,type ServerImport,type ImportEmulatorProject,type ImportProject} from './v1-score-import-server-emulator.ts';
 
 const limit=64*1024;
 const keys=(v:unknown,expected:string[]):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===expected.length&&expected.every(k=>Object.prototype.hasOwnProperty.call(v,k));
@@ -54,6 +55,14 @@ export async function handleSyntheticImport(app:App,request:Request,project:Impo
   if(process.env.NODE_ENV!=='production'&&process.env.VERCEL!=='1'&&process.env.V1_SCORE_IMPORT_EMULATOR_ENABLED==='true')console.warn('V1_IMPORT_QA_GATE handler');
   return response(503,{error:'disabled'});
  }
+ return handleVerifiedImport(app,request,project,sync);
+}
+export async function handleProductionImport(app:App,request:Request):Promise<Response>{
+ try{requireProductionImportApp(app);}catch{return response(503,{error:'disabled'});}
+ if(!productionImportRequestAllowed(request))return response(503,{error:'disabled'});
+ return handleVerifiedImport(app,request,'gradeflow-next',true);
+}
+async function handleVerifiedImport(app:App,request:Request,project:ImportProject,sync:boolean):Promise<Response>{
  if(request.method!=='POST')return response(405,{error:'method'});
  if(request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json')return response(415,{error:'content-type'});
  const token=/^Bearer ([^\s,]+)$/.exec(request.headers.get('authorization')??'')?.[1];
@@ -61,7 +70,7 @@ export async function handleSyntheticImport(app:App,request:Request,project:Impo
  let actor:string;
  try{
   const identity=await getAuth(app).verifyIdToken(token,true);
-  if(!id(identity.uid)||identity.aud!==app.options.projectId)return response(401,{error:'unauthorized'});
+  if(!id(identity.uid)||identity.aud!==app.options.projectId||(project==='gradeflow-next'&&!productionImportIdentityAllowed(identity)))return response(401,{error:'unauthorized'});
   actor=identity.uid;
  }catch{return response(401,{error:'unauthorized'});}
  let body:unknown;
