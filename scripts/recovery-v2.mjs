@@ -48,7 +48,7 @@ const kind = path => {
   return null;
 };
 
-function wire(value, decode = false, depth = 0) {
+export function wire(value, decode = false, depth = 0) {
   if (depth > 20) throw Error('Data exceeds nesting limit');
   if (value === null || typeof value === 'string' || typeof value === 'boolean' ||
       typeof value === 'number' && Number.isFinite(value)) return value;
@@ -113,7 +113,7 @@ function timestampCompare(a,b) {
   return a.seconds === b.seconds ? Math.sign(a.nanoseconds-b.nanoseconds) : Math.sign(a.seconds-b.seconds);
 }
 
-function receiptRows(path,data) {
+export function receiptRows(path,data) {
   const fields = ['version','digest','actor','count','rowIds','updatedIds','state','committedAt'];
   const validId = id => typeof id === 'string' && ID.test(id) && !/^__.*__$/.test(id);
   const orderedUniqueIds = ids => Array.isArray(ids) && ids.every((id,i) => validId(id) && (!i || comparePaths(ids[i-1],id)<0));
@@ -132,7 +132,7 @@ function receiptRows(path,data) {
   }));
 }
 
-function validateReceiptRows(project,rows) {
+export function validateReceiptRows(project,rows) {
   const receipts = rows.filter(row => importReceiptPath(row.path));
   // Legacy hosted archives cannot establish V1.1 receipt completeness.
   // An import audit in a selected row is sufficient to fail closed even if

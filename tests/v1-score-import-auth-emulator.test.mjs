@@ -524,3 +524,54 @@ test('import maintenance switch: default deny, pause prepared and committed oper
   await control.delete();
  }
 });
+
+ 
+import {captureImportInventory,restoreImportInventory} from '../scripts/v1-score-import-inventory.mjs';
+import {commitServerImportEmulator,prepareImportJournal,clearImportJournal} from '../lib/v1-score-import-server-emulator.ts';
+test('paused full import evidence inventory repairs completed receipt without original payload, preserves pending and cancellation',async()=>{
+ const project='demo-gradeflow',isolated=initializeApp({projectId:project},'SYN-inventory-test'),store=getFirestore(isolated);
+ const actor='SYN-inventory-teacher',courseId='SYN-inventory-course',workId='SYN-work',roomId='SYN-room',subjectId='SYN-eng',termId='SYN-term',id='SYN-inventory-student';
+ const scope={courseId,workId,roomId,subjectId,termId,maxScore:20},work=store.doc('teachingAssignments/'+courseId+'/work/'+workId),sub=work.collection('submissions').doc(id);
+ const input={...scope,operationId:'SYN-completed',allowUpdates:false,rows:[{id,score:0,expected:null}]};
+ const receipt=work.collection('importReceipts').doc(input.operationId),pending=store.doc('v1SyntheticImportPending/'+actor),cancelled=store.doc('v1SyntheticImportCancelled/'+actor+'/operations/SYN-cancelled'),control=store.doc('portalConfig/v1SyntheticScoreImport');
+ const key=randomBytes(32);
+ try{
+  await store.doc('profiles/'+actor).set({active:true,role:'teacher'});
+  await store.doc('teachingAssignments/'+courseId).set({active:true,teacherUid:actor,roomId,subjectId,termId});
+  await work.set({active:true,maxScore:20});
+  await store.doc('students/'+id).set({active:true});
+  await store.doc('teachingAssignments/'+courseId+'/roster/'+id).set({active:true,studentId:id});
+  assert.deepEqual(await commitServerImportEmulator(isolated,actor,input,project),{committed:1,replayed:false});
+  await clearImportJournal(isolated,actor,scope,'SYN-cancelled','cancel',project);
+  const original=(await sub.get()).data(),r=(await receipt.get()).data(),proof=(await cancelled.get()).data();
+  await prepareImportJournal(isolated,actor,{...input,operationId:'SYN-pending',allowUpdates:true,rows:[{id,score:1,expected:{submitted:true,score:0,auditId:null,updatedAt:{seconds:original.updatedAt.seconds,nanoseconds:original.updatedAt.nanoseconds}}}]},project);
+  const staged=(await pending.get()).data();
+  process.env.V1_SCORE_IMPORT_EMULATOR_CONTROL_REQUIRED='true';
+  await assert.rejects(captureImportInventory(store,key),/explicit import pause/);
+  await control.set({version:1,project,enabled:false,maintenance:true});
+  const sealed=await captureImportInventory(store,key),decoded=openImportEvidence(sealed,key);
+  assert.equal(decoded.evidence.length,3);
+  assert.equal(decoded.evidence.filter(x=>x.path.includes('/importReceipts/')).length,1);
+  assert.ok(!JSON.stringify(sealed).includes(id));
+  await receipt.delete();await cancelled.delete();
+  await pending.delete();
+  await assert.rejects(restoreImportInventory(store,sealed,key),/pending confirmation missing/);
+  assert.equal((await receipt.get()).exists,false);
+  await pending.set(staged);
+  await sub.update({score:2});
+  await assert.rejects(restoreImportInventory(store,sealed,key),/academic source changed/);
+  await sub.set(original);
+  assert.deepEqual(await restoreImportInventory(store,sealed,key),{created:2,replayed:false,pending:1});
+  assert.deepEqual(await restoreImportInventory(store,sealed,key),{created:0,replayed:true,pending:1});
+  assert.deepEqual((await receipt.get()).data(),r);assert.deepEqual((await cancelled.get()).data(),proof);
+  assert.deepEqual((await pending.get()).data(),staged);assert.deepEqual((await sub.get()).data(),original);
+  await control.set({version:1,project,enabled:true,maintenance:false});
+  await assert.rejects(restoreImportInventory(store,sealed,key),/explicit import pause/);
+  await clearImportJournal(isolated,actor,scope,'SYN-pending','cancel',project);
+  assert.deepEqual(await commitServerImportEmulator(isolated,actor,input,project),{committed:1,replayed:true});
+  await assert.rejects(prepareImportJournal(isolated,actor,{...input,operationId:'SYN-cancelled'},project),/operation cancelled/);
+ }finally{
+  delete process.env.V1_SCORE_IMPORT_EMULATOR_CONTROL_REQUIRED;key.fill(0);
+  await store.terminate();await deleteApp(isolated);
+ }
+});
