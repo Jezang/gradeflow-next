@@ -1,0 +1,60 @@
+name: Cloudflare V1.1 isolated compatibility
+on:
+  push:
+    branches: ['experiment/v1-cloudflare']
+permissions:
+  contents: read
+concurrency:
+  group: gradeflow-cloudflare-local-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  local-workers:
+    if: github.repository == 'Jezang/gradeflow-next' && github.ref == 'refs/heads/experiment/v1-cloudflare'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CI: 'true'
+      NEXT_TELEMETRY_DISABLED: '1'
+      WRANGLER_SEND_METRICS: 'false'
+      VERCEL: '0'
+      STUDENT_PORTAL_SERVER_ENABLED: 'false'
+      STUDENT_PORTAL_PRODUCTION_ENABLED: 'false'
+      NEXT_PUBLIC_V1_SCORE_IMPORT_PRODUCTION_ENABLED: 'false'
+      V1_SCORE_IMPORT_PRODUCTION_ENABLED: 'false'
+      V1_SCORE_IMPORT_PRODUCTION_RELEASE_APPROVED: 'false'
+      V1_SCORE_IMPORT_PRODUCTION_BACKUP_READY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify isolation and install pinned adapter for this runner only
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test ! -e .env.local && test ! -e .env.production.local && test ! -e .dev.vars
+          test -z "${CLOUDFLARE_API_TOKEN:-}${CLOUDFLARE_API_KEY:-}${GOOGLE_APPLICATION_CREDENTIALS:-}${PRODUCTION_FIREBASE_ADMIN_CREDENTIALS_JSON:-}${STAGING_FIREBASE_ADMIN_CREDENTIALS_JSON:-}${V1_SCORE_IMPORT_SERVICE_ACCOUNT_JSON:-}"
+          npm install --no-save --no-package-lock --no-audit --no-fund @opennextjs/cloudflare@1.21.1
+          npm ls --depth=0 next @opennextjs/cloudflare
+          npm run typecheck
+      - name: Build existing Next.js application for Workers (no deployment)
+        run: |
+          set -eu
+          # Adapter may generate local-only configuration in the ephemeral checkout.
+          printf '%s\n' 'import { defineCloudflareConfig } from "@opennextjs/cloudflare";' 'export default defineCloudflareConfig();' > open-next.config.ts
+          npx --no-install opennextjs-cloudflare build
+          test -s .open-next/worker.js
+          test -d .open-next/assets
+          du -sh .open-next
+      - name: Local workerd smoke test in network namespace
+        run: |
+          set -eu
+          # No external network interface or route exists in this namespace.
+          # Run the preview as the unprivileged runner with an empty environment.
+          sudo unshare --net -- bash -c '
+            set -eu
+            ip link set lo up
+            exec runuser -u "$1" -- env -i PATH="$2" HOME="$3" CI=true NEXT_TELEMETRY_DISABLED=1 WRANGLER_SEND_METRICS=false VERCEL=0 STUDENT_PORTAL_SERVER_ENABLED=false STUDENT_PORTAL_PRODUCTION_ENABLED=false V1_SCORE_IMPORT_PRODUCTION_ENABLED=false bash scripts/cloudflare-local-smoke.sh
+          ' _ "$(id -un)" "$PATH" "$HOME"
