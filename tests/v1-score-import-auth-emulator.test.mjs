@@ -236,58 +236,60 @@ test('durable import journal: concurrent first commit and cancel cannot both suc
 });
 
 
-// Characterization only: RELEASE_HOLD. These passing tests document an
-// unresolved recovery lock, not acceptance of the stale-journal behavior.
-// No Production path, rule, credential, retention or cleanup policy changes.
-test('known limitation: stale uncommitted journal blocks new import but cannot write grades',async()=>{
+// Safe stale-journal recovery: still emulator-only, never exposes old scores.
+test('safe recovery: changed maximum requires current scope and exact owner; cancel is idempotent',async()=>{
  const f=await seed('stale-journal',2),g=await seed('stale-other',1);
  f.input.operationId='SYN-stale-uncommitted';g.input.operationId='SYN-stale-next';
  const {courseId,workId,roomId,subjectId,termId,maxScore,operationId}=f.input;
- const scope={courseId,workId,roomId,subjectId,termId,maxScore};
- const newScope={...scope,maxScore:25};
+ const scope={courseId,workId,roomId,subjectId,termId,maxScore},newScope={...scope,maxScore:25};
  const journal=db.doc('v1SyntheticImportPending/'+teacher.uid);
  const tombstone=db.doc('v1SyntheticImportCancelled/'+teacher.uid+'/operations/'+operationId);
- const send=body=>call(f,teacher.token,body,{sync:true});
+ const send=(body,token=teacher.token)=>call(f,token,body,{sync:true});
  const cancel={action:'cancel',scope,operationId};
+ const recover={action:'cancel-stale',scope:newScope,operationId};
  assert.equal((await send({action:'prepare',payload:f.input})).status,200);
+ await f.work.update({maxScore:25});
+ const stale=await send({action:'pending',scope});assert.equal(stale.status,409);
+ const current=await send({action:'pending',scope:newScope});assert.equal(current.status,200);
+ assert.deepEqual(await current.json(),{state:'stale-cancellable',operationId},'Metadata only, no old grade payload');
+ assert.equal((await send(cancel)).status,409);
+ assert.equal((await send({...cancel,scope:newScope})).status,409);
+ assert.equal((await send(f.input)).status,409);
+ assert.equal((await send({action:'prepare',payload:g.input})).status,409);
+ assert.equal((await send({...recover,operationId:'SYN-wrong'})).status,409);
+ assert.equal((await send({...recover,scope})).status,409);
+ assert.equal((await send({...recover,scope:(({courseId,workId,roomId,subjectId,termId,maxScore})=>({courseId,workId,roomId,subjectId,termId,maxScore}))(g.input)})).status,409);
+ assert.equal((await send(recover,other.token)).status,403);
+ await db.doc('profiles/'+other.uid).update({role:'admin'});
  try{
-  // A legitimate change to assignment max after staging must not commit an
-  // outdated score or expose the original payload under the changed scope.
-  await f.work.update({maxScore:25});
-  const stale=await send({action:'pending',scope});assert.equal(stale.status,409);
-  const current=await send({action:'pending',scope:newScope});assert.equal(current.status,200);
-  assert.deepEqual(await current.json(),{state:'other-scope'});
-  assert.equal((await send(cancel)).status,409);
-  assert.equal((await send({...cancel,scope:newScope})).status,409);
-  assert.equal((await send(f.input)).status,409);
-  assert.equal((await send({action:'prepare',payload:g.input})).status,409);
-  assert.equal((await journal.get()).exists,true);
-  assert.equal((await tombstone.get()).exists,false);
-  await empty(f);await empty(g);
-  assert.equal((await f.work.collection('importReceipts').get()).size,0);
-  assert.equal((await g.work.collection('importReceipts').get()).size,0);
-  // Revoking the teacher profile also forbids the original payload or cancel.
-  await f.work.update({maxScore:20});
-  await db.doc('profiles/'+teacher.uid).update({active:false});
-  assert.equal((await send({action:'pending',scope})).status,403);
-  assert.equal((await send(cancel)).status,403);
-  assert.equal((await send(f.input)).status,403);
-  await empty(f);
- }finally{
-  // Fixture cleanup only: restore scope and actor in the disposable emulator.
-  await db.doc('profiles/'+teacher.uid).update({active:true});
-  await f.work.update({maxScore:20});
-  assert.equal((await send(cancel)).status,200);
- }
+  const otherLookup=await send({action:'pending',scope:newScope},other.token);
+  assert.equal(otherLookup.status,200);assert.deepEqual(await otherLookup.json(),{state:'none'});
+  assert.equal((await send(recover,other.token)).status,409);
+ }finally{await db.doc('profiles/'+other.uid).update({role:'teacher'});}
+ await db.doc('profiles/'+teacher.uid).update({active:false});
+ try{
+  assert.equal((await send({action:'pending',scope:newScope})).status,403);
+  assert.equal((await send(recover)).status,403);
+ }finally{await db.doc('profiles/'+teacher.uid).update({active:true});}
+ assert.equal((await journal.get()).exists,true);
+ assert.equal((await tombstone.get()).exists,false);
+ await empty(f);await empty(g);
+ assert.equal((await f.work.collection('importReceipts').get()).size,0);
+ const second=await fetch('http://'+process.env.FIREBASE_AUTH_EMULATOR_HOST+'/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key='+projectId,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:'synthetic-teacher@example.test',password:'SyntheticOnly123!',returnSecureToken:true})});
+ assert.equal(second.status,200);const {idToken,localId}=await second.json();assert.equal(localId,teacher.uid);
+ const removed=await send(recover,idToken);assert.equal(removed.status,200);assert.deepEqual(await removed.json(),{state:'cleared'});
+ const retry=await send(recover,idToken);assert.equal(retry.status,200);assert.deepEqual(await retry.json(),{state:'cleared'});
  assert.equal((await journal.get()).exists,false);
- assert.equal((await tombstone.get()).exists,true);
+ const proof=(await tombstone.get()).data();assert.equal(proof.reason,'max-score-changed');assert.deepEqual(proof.scope,scope);
+ await f.work.update({maxScore:20});
+ assert.equal((await send({action:'prepare',payload:f.input})).status,409);
  assert.equal((await send(f.input)).status,409);
  await empty(f);await empty(g);
  assert.equal((await f.work.collection('importReceipts').get()).size,0);
  assert.equal((await g.work.collection('importReceipts').get()).size,0);
 });
 
-test('known limitation: stale committed journal preserves the original receipt and scores',async()=>{
+test('safe recovery: stale committed journal preserves original receipt and scores',async()=>{
  const f=await seed('stale-committed',2);
  f.input.operationId='SYN-stale-committed';
  const {courseId,workId,roomId,subjectId,termId,maxScore,operationId}=f.input;
@@ -306,8 +308,9 @@ test('known limitation: stale committed journal preserves the original receipt a
  try{
   await f.work.update({maxScore:25});
   assert.equal((await send({action:'pending',scope})).status,409);
-  const current=await send({action:'pending',scope:{...scope,maxScore:25}});
-  assert.equal(current.status,200);assert.deepEqual(await current.json(),{state:'other-scope'});
+  const newScope={...scope,maxScore:25},current=await send({action:'pending',scope:newScope});
+  assert.equal(current.status,200);assert.deepEqual(await current.json(),{state:'stale-review'});
+  assert.equal((await send({action:'cancel-stale',scope:newScope,operationId})).status,409);
   assert.equal((await send(cancel)).status,409);
   assert.equal((await send(finish)).status,409);
   assert.equal((await send(f.input)).status,409);
@@ -325,4 +328,31 @@ test('known limitation: stale committed journal preserves the original receipt a
  assert.equal((await f.work.collection('importReceipts').get()).size,1);
  assert.deepEqual((await commitReceipt.get()).data(),receipt);
  assert.deepEqual(await Promise.all(f.input.rows.map(async row=>(await f.work.collection('submissions').doc(row.id).get()).data())),before);
+});
+
+test('safe recovery: missing receipt with changed source or retained audit requires review',async()=>{
+ const f=await seed('stale-source',1);
+ f.input.operationId='SYN-stale-source';
+ const {courseId,workId,roomId,subjectId,termId,maxScore,operationId}=f.input;
+ const scope={courseId,workId,roomId,subjectId,termId,maxScore},newScope={...scope,maxScore:25};
+ const journal=db.doc('v1SyntheticImportPending/'+teacher.uid);
+ const row=f.work.collection('submissions').doc(f.input.rows[0].id);
+ const audit=row.collection('history').doc('import_'+operationId);
+ const send=body=>call(f,teacher.token,body,{sync:true});
+ const recover={action:'cancel-stale',scope:newScope,operationId};
+ assert.equal((await send({action:'prepare',payload:f.input})).status,200);
+ await f.work.update({maxScore:25});
+ for(const ref of [row,audit]){
+  await ref.set({synthetic:true});
+  const status=await send({action:'pending',scope:newScope});
+  assert.equal(status.status,200);assert.deepEqual(await status.json(),{state:'stale-review'});
+  assert.equal((await send(recover)).status,409);
+  assert.equal((await journal.get()).exists,true);
+  assert.deepEqual((await ref.get()).data(),{synthetic:true});
+  await ref.delete(); // disposable fixture only
+ }
+ assert.equal((await send(recover)).status,200);
+ assert.equal((await journal.get()).exists,false);
+ assert.equal((await f.work.collection('importReceipts').get()).size,0);
+ await empty(f);
 });

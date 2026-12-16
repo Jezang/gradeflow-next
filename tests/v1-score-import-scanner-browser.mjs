@@ -196,6 +196,58 @@ try{
     assert.equal((await work(A).collection('importReceipts').get()).size,1);
     assert.equal((await old.collection('history').get()).size,1);
     console.log('PASS fresh device recovered staged but uncommitted confirmation, explicit cancellation and zero additional writes 390');
+     // Same-tab stale recovery: change only maxScore after staging, then lose
+     // the cancellation acknowledgement. No old payload is rendered and the
+     // second attempt verifies the server tombstone, without a grade write.
+     await page.locator('input[type=file]').setInputFiles({...file,buffer:Buffer.from(await nextWorkbook.xlsx.writeBuffer())});
+     await page.getByRole('checkbox',{name:'แสดงตัวอย่างการเปลี่ยนคะแนนเดิม (ไม่บันทึก)'}).check();await count(2,0);
+     await page.getByRole('checkbox',{name:'ยืนยันรายการและคะแนนในตัวอย่างนี้ (Emulator)'}).check();
+     let staleStage;
+     await page.route(intercept,async r=>{
+      const body=r.request().postDataJSON();
+      if(body?.action==='prepare'){staleStage=await r.fetch();return r.abort();}
+      if(!body?.action)throw Error('No score commit may follow a lost prepare response');
+      return r.continue();
+     });
+     await page.getByRole('button',{name:'ยืนยันนำเข้าคะแนน (Emulator)',exact:true}).click();
+     await page.getByText(/ยังยืนยันผลไม่ได้/).waitFor({timeout:60000});assert.equal(staleStage.status(),200);
+     const stalePayload=(await journal.get()).get('payload');assert.ok(stalePayload?.operationId);
+     await page.unroute(intercept);
+     const oldSnapshot=(await old.get()).data(),newSnapshot=(await work(A).collection('submissions').doc('00123').get()).data();
+     await work(A).update({maxScore:25});
+     const openCurrent=async()=>{
+      await page.reload();
+      await option('SYN-English').selectOption('SYN-English',{timeout:60000});
+      await option('SYN-room-A').selectOption('SYN-room-A');await option('SYN-work').selectOption('SYN-work');
+      await page.getByText('นำเข้าคะแนน CSV / XLSX · ตรวจตัวอย่างเท่านั้น (V1.1)',{exact:true}).click();
+      await page.getByText(/พบรายการค้างจากคะแนนเต็มเดิม/).waitFor();
+      assert.equal(await page.getByRole('region',{name:'รายการคะแนนที่รอตรวจผล'}).count(),0);
+      assert.equal(await page.getByRole('button',{name:'ยืนยันนำเข้าคะแนน (Emulator)',exact:true}).count(),0);
+     };
+     await openCurrent();
+     let lostCancel;
+     await page.route(intercept,async r=>{
+      const body=r.request().postDataJSON();
+      if(body?.action==='cancel-stale'){lostCancel=await r.fetch();return r.abort();}
+      if(!body?.action)throw Error('Stale cancellation must not write grades');
+      return r.continue();
+     });
+     await page.getByRole('button',{name:'ตรวจสอบและยกเลิกรายการคะแนนเต็มเดิม'}).click();
+     await page.getByText(/ยังยืนยันการยกเลิกไม่ได้/).waitFor();assert.equal(lostCancel.status(),200);
+     assert.equal((await journal.get()).exists,false);
+     assert.ok(await page.evaluate(uid=>sessionStorage.getItem('gradeflow-v1-import-qa:'+uid),uid));
+     await page.unroute(intercept);await openCurrent();
+     await page.getByRole('button',{name:'ตรวจสอบและยกเลิกรายการคะแนนเต็มเดิม'}).click();
+     await page.getByText(/ยกเลิกรายการคะแนนเต็มเดิมแล้ว/).waitFor();
+     assert.equal(await page.evaluate(uid=>sessionStorage.getItem('gradeflow-v1-import-qa:'+uid),uid),null);
+     const proof=await db.doc('v1SyntheticImportCancelled/'+uid+'/operations/'+stalePayload.operationId).get();
+     assert.equal(proof.get('reason'),'max-score-changed');
+     assert.deepEqual((await old.get()).data(),oldSnapshot);
+     assert.deepEqual((await work(A).collection('submissions').doc('00123').get()).data(),newSnapshot);
+     assert.equal((await work(A).collection('importReceipts').get()).size,1);
+     assert.equal((await old.collection('history').get()).size,1);
+     await work(A).update({maxScore:20});
+     console.log('PASS stale maximum metadata-only cancellation, lost response and tombstone verification 390');
    }
    assert.deepEqual(blocked,[],'Unexpected network origin in browser');
   }catch(e){console.log('Synthetic browser body: '+(await ctx.pages()[0]?.locator('body').innerText().catch(()=>'' )??'').slice(0,3500));throw e;}finally{await ctx.close();}

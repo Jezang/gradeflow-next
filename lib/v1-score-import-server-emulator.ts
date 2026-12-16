@@ -24,7 +24,8 @@ function requireEmulator(app:App,project:ImportEmulatorProject){
  if(!['demo-gradeflow-import','demo-gradeflow'].includes(project)||app.options.projectId!==project||!/^(127\.0\.0\.1|localhost):[1-9]\d{0,4}$/.test(process.env.FIRESTORE_EMULATOR_HOST??'')||process.env.VERCEL==='1'||process.env.NODE_ENV==='production')throw Error('isolated loopback emulator only');
 }
 export type ImportScope=Pick<ServerImport,'courseId'|'workId'|'roomId'|'subjectId'|'termId'|'maxScore'>;
-const sameScope=(a:ImportScope,b:ImportScope)=>a.courseId===b.courseId&&a.workId===b.workId&&a.roomId===b.roomId&&a.subjectId===b.subjectId&&a.termId===b.termId&&a.maxScore===b.maxScore;
+const sameWorkScope=(a:ImportScope,b:ImportScope)=>a.courseId===b.courseId&&a.workId===b.workId&&a.roomId===b.roomId&&a.subjectId===b.subjectId&&a.termId===b.termId;
+const sameScope=(a:ImportScope,b:ImportScope)=>sameWorkScope(a,b)&&a.maxScore===b.maxScore;
 const journalRef=(db:FirebaseFirestore.Firestore,actor:string)=>db.doc('v1SyntheticImportPending/'+actor);
 const cancellationRef=(db:FirebaseFirestore.Firestore,actor:string,operationId:string)=>db.doc('v1SyntheticImportCancelled/'+actor+'/operations/'+operationId);
 const scopeOnly=(s:ImportScope):ImportScope=>({courseId:s.courseId,workId:s.workId,roomId:s.roomId,subjectId:s.subjectId,termId:s.termId,maxScore:s.maxScore});
@@ -52,6 +53,20 @@ function checkedJournal(actor:string,data:FirebaseFirestore.DocumentData|undefin
  return data as {version:1;actor:string;payload:ServerImport;digest:string;syncAcknowledged:boolean;createdAt:Timestamp};
 }
 const matchesReceipt=(receipt:FirebaseFirestore.DocumentData|undefined,actor:string,digest:string)=>receipt?.actor===actor&&receipt.digest===digest&&receipt.state==='committed'&&receipt.version===1;
+// Conservative recovery: absence of a receipt alone is not sufficient if
+// source data changed or an import history survived an inconsistent restore.
+async function unchangedPriorRows(tx:FirebaseFirestore.Transaction,work:FirebaseFirestore.DocumentReference,input:ServerImport){
+ const refs=input.rows.map(row=>({row,sub:work.collection('submissions').doc(row.id)}));
+ const records=await tx.getAll(...refs.map(x=>x.sub));
+ const audits=await tx.getAll(...refs.map(x=>x.sub.collection('history').doc('import_'+input.operationId)));
+ return refs.every(({row},i)=>{
+  if(audits[i].exists)return false;
+  const data=records[i].data();
+  if(row.expected===null)return !records[i].exists;
+  if(!data||data.studentId!==row.id)return false;
+  try{return same(readPrior(data,input.maxScore),row.expected);}catch{return false;}
+ });
+}
 export async function prepareImportJournal(app:App,actor:string,input:ServerImport,project:ImportEmulatorProject){
  requireEmulator(app,project);
  const {digest}=fingerprint(actor,input),db=getFirestore(app),ref=journalRef(db,actor);
@@ -73,9 +88,17 @@ export async function recoverImportJournal(app:App,actor:string,scope:ImportScop
   const pending=await tx.get(journalRef(db,actor));
   if(!pending.exists)return {state:'none'};
   const prior=checkedJournal(actor,pending.data());
-  if(!sameScope(prior.payload,scope))return {state:'other-scope'};
+  if(!sameWorkScope(prior.payload,scope))return {state:'other-scope'};
   const receipt=await tx.get(work.collection('importReceipts').doc(prior.payload.operationId));
   if(receipt.exists&&!matchesReceipt(receipt.data(),actor,prior.digest))throw Error('operation conflict');
+  if(!sameScope(prior.payload,scope)){
+   // Current authorization is mandatory. Only maxScore may differ; never
+   // return outdated student rows, even to the original actor.
+   if(receipt.exists||prior.syncAcknowledged)return {state:'stale-review'};
+   const cancelled=await tx.get(cancellationRef(db,actor,prior.payload.operationId));
+   if(cancelled.exists||!await unchangedPriorRows(tx,work,prior.payload))return {state:'stale-review'};
+   return {state:'stale-cancellable',operationId:prior.payload.operationId};
+  }
   return {state:'pending',payload:prior.payload,receiptExists:receipt.exists};
  },{readOnly:true});
 }
@@ -118,6 +141,32 @@ export async function clearImportJournal(app:App,actor:string,scope:ImportScope,
   // Prevent delayed prepare/commit from resurrecting an explicitly cancelled operation.
   // Neither a cancellation nor a finish changes grades.
   if(action==='cancel'&&!cancelled.exists)tx.create(tombstone,{actor,scope:scopeOnly(scope),cancelledAt:FieldValue.serverTimestamp()});
+  tx.delete(ref);
+  return {state:'cleared'};
+ });
+}
+// Explicit, metadata-only cancellation after a score-maximum change.
+// The caller supplies their authorized CURRENT scope, not the old payload.
+// All checks, tombstone creation and journal removal share one transaction.
+export async function cancelStaleImportJournal(app:App,actor:string,scope:ImportScope,operationId:string,project:ImportEmulatorProject){
+ requireEmulator(app,project);
+ if(!safe(operationId))throw Error('invalid import');
+ const db=getFirestore(app),ref=journalRef(db,actor);
+ return db.runTransaction(async tx=>{
+  const {work}=await authorizeScope(db,tx,actor,scope);
+  const tombstone=cancellationRef(db,actor,operationId);
+  const [pending,receipt,cancelled]=await tx.getAll(ref,work.collection('importReceipts').doc(operationId),tombstone);
+  if(receipt.exists)throw Error('operation conflict');
+  if(!pending.exists){
+   // Retry after a lost response: accept only our matching cancellation proof.
+   const proof=cancelled.data();
+   if(proof?.actor===actor&&proof.reason==='max-score-changed'&&proof.scope&&sameWorkScope(proof.scope,scope))return {state:'cleared'};
+   throw Error('operation conflict');
+  }
+  const prior=checkedJournal(actor,pending.data());
+  if(cancelled.exists||prior.payload.operationId!==operationId||!sameWorkScope(prior.payload,scope)||sameScope(prior.payload,scope)||prior.syncAcknowledged)throw Error('operation conflict');
+  if(!await unchangedPriorRows(tx,work,prior.payload))throw Error('operation conflict');
+  tx.create(tombstone,{actor,scope:scopeOnly(prior.payload),reason:'max-score-changed',cancelledAt:FieldValue.serverTimestamp()});
   tx.delete(ref);
   return {state:'cleared'};
  });
