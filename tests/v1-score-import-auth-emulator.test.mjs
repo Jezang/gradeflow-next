@@ -526,7 +526,7 @@ test('import maintenance switch: default deny, pause prepared and committed oper
 });
 
  
-import {captureImportInventory,restoreImportInventory} from '../scripts/v1-score-import-inventory.mjs';
+import {captureImportInventory,restoreImportInventory,captureSegmentedImportInventory,repairSegmentedImportInventory} from '../scripts/v1-score-import-inventory.mjs';
 import {commitServerImportEmulator,prepareImportJournal,clearImportJournal} from '../lib/v1-score-import-server-emulator.ts';
 test('paused full import evidence inventory repairs completed receipt without original payload, preserves pending and cancellation',async()=>{
  const project='demo-gradeflow',isolated=initializeApp({projectId:project},'SYN-inventory-test'),store=getFirestore(isolated);
@@ -565,6 +565,25 @@ test('paused full import evidence inventory repairs completed receipt without or
   assert.deepEqual(await restoreImportInventory(store,sealed,key),{created:0,replayed:true,pending:1});
   assert.deepEqual((await receipt.get()).data(),r);assert.deepEqual((await cancelled.get()).data(),proof);
   assert.deepEqual((await pending.get()).data(),staged);assert.deepEqual((await sub.get()).data(),original);
+  // More than the previous 400-document cap, with actual paginated queries.
+  const extra=Array.from({length:450},(_,i)=>store.doc('v1SyntheticImportCancelled/'+actor+'/operations/SYN-extra-'+String(i).padStart(4,'0')));
+  const batch=store.batch();for(const ref of extra)batch.set(ref,proof);await batch.commit();
+  await assert.rejects(captureImportInventory(store,key),/exceeds limit/);
+  const segmented=await captureSegmentedImportInventory(store,key);
+  assert.ok(segmented.chunks.length>=5);
+  const manifest=openImportEvidence(segmented.manifest,key);
+  assert.equal(manifest.evidenceCount,453);
+  assert.ok(!JSON.stringify(segmented).includes(id));
+  await assert.rejects(repairSegmentedImportInventory(store,{...segmented,chunks:segmented.chunks.slice(1)},key),/manifest/);
+  await assert.rejects(repairSegmentedImportInventory(store,{...segmented,chunks:[segmented.chunks[1],segmented.chunks[0],...segmented.chunks.slice(2)]},key),/chunk mismatch/);
+  await receipt.delete();await extra[0].delete();
+  assert.deepEqual(await repairSegmentedImportInventory(store,segmented,key),{created:2,replayed:false,pending:1});
+  assert.deepEqual(await repairSegmentedImportInventory(store,segmented,key),{created:0,replayed:true,pending:1});
+  assert.deepEqual((await receipt.get()).data(),r);assert.deepEqual((await extra[0].get()).data(),proof);
+  const remove=store.batch();for(const ref of extra.slice(0,401))remove.delete(ref);await remove.commit();
+  await assert.rejects(repairSegmentedImportInventory(store,segmented,key),/atomic repair exceeds limit/);
+  assert.equal((await extra[0].get()).exists,false);
+  const reset=store.batch();for(const ref of extra.slice(0,401))reset.set(ref,proof);await reset.commit();
   await control.set({version:1,project,enabled:true,maintenance:false});
   await assert.rejects(restoreImportInventory(store,sealed,key),/explicit import pause/);
   await clearImportJournal(isolated,actor,scope,'SYN-pending','cancel',project);
