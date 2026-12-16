@@ -126,7 +126,10 @@ try{
    await db.doc('portalConfig/student').set({enabled:true});
    await page.unroute(intercept);
    const stored=await page.evaluate(uid=>JSON.parse(sessionStorage.getItem('gradeflow-v1-import-qa:'+uid)),uid);
-   assert.deepEqual(stored,{version:1,uid,payload:originalRequest});
+   const {rows,allowUpdates,...marker}=originalRequest;
+   assert.deepEqual(stored,{version:2,uid,marker});
+   assert.equal(JSON.stringify(stored).includes('00123'),false);
+   assert.equal(JSON.stringify(stored).includes('SYN-b'),false);
    assert.equal((await db.doc('v1SyntheticImportPending/'+uid).get()).exists,true);
    if(viewport.width===390){
     // Close the original context completely; the new device has neither
@@ -196,6 +199,30 @@ try{
     assert.equal((await work(A).collection('importReceipts').get()).size,1);
     assert.equal((await old.collection('history').get()).size,1);
     console.log('PASS fresh device recovered staged but uncommitted confirmation, explicit cancellation and zero additional writes 390');
+    // Drop prepare BEFORE it reaches the server. Reload with marker only;
+    // explicit cancellation creates a tombstone and prevents delayed prepare.
+    await page.locator('input[type=file]').setInputFiles({...file,buffer:Buffer.from(await nextWorkbook.xlsx.writeBuffer())});
+    await page.getByRole('checkbox',{name:'แสดงตัวอย่างการเปลี่ยนคะแนนเดิม (ไม่บันทึก)'}).check();await count(2,0);
+    await page.getByRole('checkbox',{name:'ยืนยันรายการและคะแนนในตัวอย่างนี้ (Emulator)'}).check();
+    let dropped;
+    await page.route(intercept,async r=>{const body=r.request().postDataJSON();if(body?.action==='prepare'){dropped=body.payload;return r.abort();}if(!body?.action)throw Error('Unexpected commit');return r.continue();});
+    await page.getByRole('button',{name:'ยืนยันนำเข้าคะแนน (Emulator)',exact:true}).click();
+    await page.getByText(/ยังยืนยันผลไม่ได้/).waitFor({timeout:60000});assert.ok(dropped);
+    assert.equal((await journal.get()).exists,false);
+    await page.unroute(intercept);await page.reload();
+    await option('SYN-English').selectOption('SYN-English',{timeout:60000});
+    await option('SYN-room-A').selectOption('SYN-room-A');await option('SYN-work').selectOption('SYN-work');
+    await page.getByText('นำเข้าคะแนน CSV / XLSX · ตรวจตัวอย่างเท่านั้น (V1.1)',{exact:true}).click();
+    await page.getByText(/พบรหัสรายการเดิม แต่ไม่มี Journal/).waitFor();
+    assert.equal(await page.getByRole('region',{name:'รายการคะแนนที่รอตรวจผล'}).count(),0);
+    assert.equal(await page.getByRole('button',{name:'ยืนยันนำเข้าคะแนน (Emulator)',exact:true}).count(),0);
+    await page.getByRole('button',{name:'ยืนยันยกเลิกรายการที่ยังไม่บันทึก',exact:true}).click();
+    await page.getByText('ยืนยันยกเลิกรายการที่ยังไม่บันทึกแล้ว',{exact:true}).waitFor();
+    assert.equal((await db.doc('v1SyntheticImportCancelled/'+uid+'/operations/'+dropped.operationId).get()).exists,true);
+    assert.equal(await page.evaluate(uid=>sessionStorage.getItem('gradeflow-v1-import-qa:'+uid),uid),null);
+    assert.equal((await work(A).collection('importReceipts').get()).size,1);
+    assert.equal((await old.collection('history').get()).size,1);
+    console.log('PASS marker-only recovery after dropped prepare, no persisted score rows and zero additional writes 390');
      // Same-tab stale recovery: change only maxScore after staging, then lose
      // the cancellation acknowledgement. No old payload is rendered and the
      // second attempt verifies the server tombstone, without a grade write.

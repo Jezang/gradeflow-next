@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {serializeImportMarker,parseImportMarker,importBrowserMode} from '../lib/v1-score-import-marker.ts';
 import {productionImportEnabled,productionImportRequestAllowed,readDedicatedImportCredential,productionImportIdentityAllowed,requireProductionImportApp,productionImportPrincipal} from '../lib/v1-score-import-production.ts';
 import {importJournalCollections,commitServerImportEmulator} from '../lib/v1-score-import-server-emulator.ts';
 import {handleProductionImport} from '../lib/v1-score-import-auth-emulator.ts';
-const enabled={NODE_ENV:'production',VERCEL:'1',VERCEL_ENV:'production',NEXT_PUBLIC_GRADEFLOW_FIREBASE_MODE:'production',V1_SCORE_IMPORT_PRODUCTION_ENABLED:'true',V1_SCORE_IMPORT_PRODUCTION_RELEASE_APPROVED:'true',V1_SCORE_IMPORT_PRODUCTION_BACKUP_READY:'true',V1_SCORE_IMPORT_PROJECT_ID:'gradeflow-next',V1_SCORE_IMPORT_SERVICE_ACCOUNT:productionImportPrincipal};
+const enabled={NODE_ENV:'production',VERCEL:'1',VERCEL_ENV:'production',NEXT_PUBLIC_GRADEFLOW_FIREBASE_MODE:'production',NEXT_PUBLIC_V1_SCORE_IMPORT_PRODUCTION_ENABLED:'true',V1_SCORE_IMPORT_PRODUCTION_ENABLED:'true',V1_SCORE_IMPORT_PRODUCTION_RELEASE_APPROVED:'true',V1_SCORE_IMPORT_PRODUCTION_BACKUP_READY:'true',V1_SCORE_IMPORT_PROJECT_ID:'gradeflow-next',V1_SCORE_IMPORT_SERVICE_ACCOUNT:productionImportPrincipal};
 const origin='https://gradeflow-next.vercel.app';
 const request=(url=origin+'/api/score-import',headers={host:'gradeflow-next.vercel.app',origin},method='POST')=>new Request(url,{method,headers});
 test('production gate defaults off; every flag, identity and hosted target is mandatory',()=>{
@@ -38,4 +39,22 @@ test('production and synthetic journal namespaces never overlap',()=>{
  assert.deepEqual(prod,{pending:'v1ImportPending',cancelled:'v1ImportCancelled',reconciled:'v1ImportReconciled'});
  assert.deepEqual(demo,{pending:'v1SyntheticImportPending',cancelled:'v1SyntheticImportCancelled',reconciled:'v1SyntheticImportReconciled'});
  assert.deepEqual(importJournalCollections('demo-gradeflow-import'),demo);
+});
+
+test('browser stores only exact scope marker, not scores, student IDs or prior revisions',()=>{
+ const p={courseId:'SYN-course',workId:'SYN-work',roomId:'SYN-room',subjectId:'SYN-subject',termId:'SYN-term',maxScore:20,operationId:'12345678-1234-1234-1234-123456789abc',rows:[{id:'SYN-PRIVATE-STUDENT',score:17,expected:{score:12}}],allowUpdates:true};
+ const raw=serializeImportMarker('SYN-actor',p),entry=JSON.parse(raw);
+ assert.equal(raw.includes('SYN-PRIVATE-STUDENT'),false);assert.equal(raw.includes('rows'),false);assert.equal(raw.includes('expected'),false);
+ assert.deepEqual(parseImportMarker(raw,'SYN-actor'),entry.marker);
+ assert.throws(()=>parseImportMarker(raw,'SYN-other'),/invalid marker/);
+ assert.throws(()=>parseImportMarker(JSON.stringify({...entry,marker:{...entry.marker,rows:p.rows}}),'SYN-actor'),/invalid marker/);
+ assert.throws(()=>parseImportMarker(JSON.stringify({version:1,uid:'SYN-actor',payload:p}),'SYN-actor'),/invalid marker/);
+ assert.equal(parseImportMarker(null,'SYN-actor'),null);
+});
+test('browser production flag defaults off and cannot enable emulator or preview',()=>{
+ assert.equal(importBrowserMode('production',undefined,undefined),null);
+ assert.equal(importBrowserMode('production','true',undefined),null);
+ assert.equal(importBrowserMode('preview','true','true'),null);
+ assert.equal(importBrowserMode('emulator','true',undefined),'emulator');
+ assert.equal(importBrowserMode('production',undefined,'true'),'production');
 });

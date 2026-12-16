@@ -10,6 +10,7 @@ type Env=Record<string,string|undefined>;
 export function productionImportEnabled(env:Env){
  return env.NODE_ENV==='production'&&env.VERCEL==='1'&&env.VERCEL_ENV==='production'&&
   env.NEXT_PUBLIC_GRADEFLOW_FIREBASE_MODE==='production'&&
+  env.NEXT_PUBLIC_V1_SCORE_IMPORT_PRODUCTION_ENABLED==='true'&&
   env.V1_SCORE_IMPORT_PRODUCTION_ENABLED==='true'&&
   env.V1_SCORE_IMPORT_PRODUCTION_RELEASE_APPROVED==='true'&&
   env.V1_SCORE_IMPORT_PRODUCTION_BACKUP_READY==='true'&&

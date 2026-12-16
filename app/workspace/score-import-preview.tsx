@@ -3,6 +3,7 @@ import {useEffect,useRef,useState} from 'react';
 import {MAX_CSV_BYTES,parseScoreCsv,mapScoreRows,previewScoreImport,type ParsedScoreFile,type RosterRow,type SubmissionRow} from '../../lib/v1-score-import-preview';
 import {firebaseServices} from '../../lib/firebase';
 import type {ImportScope,ServerImport} from '../../lib/v1-score-import-server-emulator';
+import {importBrowserMode,parseImportMarker,serializeImportMarker,readRecoveredImport,type ImportMarker} from '../../lib/v1-score-import-marker';
 type Revision={seconds:number;nanoseconds:number};
 type SaveScope={uid:string;courseId:string;workId:string;roomId:string;subjectId:string;termId:string;setBusy:(v:boolean)=>void};
 type Props={title:string;scope:string;targetMax:number;roster:RosterRow[];submissions:(SubmissionRow&{updatedAt?:Revision})[];ready:boolean;saveScope?:SaveScope};
@@ -12,50 +13,48 @@ export default function ScoreImportPreview({title,scope,targetMax,roster,submiss
  const revision=useRef(0);
  const [confirmed,setConfirmed]=useState(''),[saveMessage,setSaveMessage]=useState(''),[inFlight,setInFlight]=useState(false),[pending,setPending]=useState<ServerImport|null>(null);
  const frozen=useRef<ServerImport|null>(null),sending=useRef(false);
- const saveEnabled=!!saveScope&&process.env.NEXT_PUBLIC_GRADEFLOW_FIREBASE_MODE==='emulator'&&process.env.NEXT_PUBLIC_V1_SCORE_IMPORT_EMULATOR_ENABLED==='true';
+ const mode=importBrowserMode(process.env.NEXT_PUBLIC_GRADEFLOW_FIREBASE_MODE,process.env.NEXT_PUBLIC_V1_SCORE_IMPORT_EMULATOR_ENABLED,process.env.NEXT_PUBLIC_V1_SCORE_IMPORT_PRODUCTION_ENABLED);
+ const saveEnabled=!!saveScope&&mode!==null;
+ const production=mode==='production';
  const [receiptExists,setReceiptExists]=useState(false);
- const [storageState,setStorageState]=useState<'checking'|'ready'|'other-scope'|'blocked'|'stale-cancellable'|'stale-reconcilable'|'stale-review'>('checking');
+ const [storageState,setStorageState]=useState<'checking'|'ready'|'other-scope'|'blocked'|'stale-cancellable'|'stale-reconcilable'|'stale-review'|'marker-only'>('checking');
  const [staleOperationId,setStaleOperationId]=useState<string|null>(null);
- const storageKey=saveScope?'gradeflow-v1-import-qa:'+saveScope.uid:'';
+ const [orphanMarker,setOrphanMarker]=useState<ImportMarker|null>(null);
+ const storageKey=saveScope?(production?'gradeflow-v1-import:':'gradeflow-v1-import-qa:')+saveScope.uid:'';
  const scopeKey=saveScope?JSON.stringify([saveScope.uid,saveScope.courseId,saveScope.workId,saveScope.roomId,saveScope.subjectId,saveScope.termId,targetMax]):'';
  const setParentBusy=saveScope?.setBusy;
  const locked=pending!==null;
- // The confirmed synthetic payload is retained locally before any server
- // request, then staged in a private emulator-only server journal. No
- // automatic prepare, commit or sync is performed while recovering.
+ // Persist only a scope/operation marker; confirmed rows live in memory
+ // and the private server journal. Recovery never automatically commits.
  const importScope:ImportScope|undefined=saveScope?{courseId:saveScope.courseId,workId:saveScope.workId,roomId:saveScope.roomId,subjectId:saveScope.subjectId,termId:saveScope.termId,maxScore:targetMax}:undefined;
- const payloadScope=(p:ServerImport)=>JSON.stringify([saveScope?.uid,p.courseId,p.workId,p.roomId,p.subjectId,p.termId,p.maxScore]);
- const sameWork=(p:ServerImport)=>!!importScope&&p.courseId===importScope.courseId&&p.workId===importScope.workId&&p.roomId===importScope.roomId&&p.subjectId===importScope.subjectId&&p.termId===importScope.termId;
+ const payloadScope=(p:ImportMarker)=>JSON.stringify([saveScope?.uid,p.courseId,p.workId,p.roomId,p.subjectId,p.termId,p.maxScore]);
+ const sameWork=(p:ImportMarker)=>!!importScope&&p.courseId===importScope.courseId&&p.workId===importScope.workId&&p.roomId===importScope.roomId&&p.subjectId===importScope.subjectId&&p.termId===importScope.termId;
  function isolatedUser(){
   const services=firebaseServices(),user=services.auth.currentUser;
-  if(!saveScope||window.location.origin!=='http://127.0.0.1:3100'||services.db.app.options.projectId!=='demo-gradeflow'||!user||user.uid!==saveScope.uid)throw Error('not isolated');
+  const origin=production?'https://gradeflow-next.vercel.app':'http://127.0.0.1:3100';
+  const project=production?'gradeflow-next':'demo-gradeflow';
+  if(!saveEnabled||!saveScope||window.location.origin!==origin||services.db.app.options.projectId!==project||!user||user.uid!==saveScope.uid)throw Error('not isolated');
   return user;
  }
  async function request(body:unknown){
-  const token=await isolatedUser().getIdToken();
+  const user=isolatedUser(),token=await user.getIdToken();
+  if(isolatedUser().uid!==user.uid)throw Error('actor changed');
   return fetch('/api/score-import',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(body),cache:'no-store',signal:AbortSignal.timeout(45000)});
  }
- function localPayload(raw:string|null):ServerImport|null{
-  if(!raw)return null;
-  if(raw.length>65536)throw Error('invalid pending');
-  const entry=JSON.parse(raw),p=entry?.payload as ServerImport|undefined;
-  if(entry?.version!==1||entry?.uid!==saveScope?.uid||!p||typeof p.operationId!=='string'||!/^[a-f0-9-]{36}$/.test(p.operationId)||!Array.isArray(p.rows)||p.rows.length<1||p.rows.length>50)throw Error('invalid pending');
-  return p;
- }
- function remember(p:ServerImport){
-  const serialized=JSON.stringify({version:1,uid:saveScope?.uid,payload:p});
-  if(serialized.length>65536)throw Error('pending too large');
+ function localMarker(raw:string|null){return parseImportMarker(raw,saveScope?.uid??'');}
+ function remember(p:ImportMarker){
+  const serialized=serializeImportMarker(saveScope?.uid??'',p);
   sessionStorage.setItem(storageKey,serialized);
   if(sessionStorage.getItem(storageKey)!==serialized)throw Error('pending not stored');
  }
  useEffect(()=>{
   if(!saveEnabled||!storageKey||!saveScope||!importScope)return;
   let stopped=false;
-  setStorageState('checking');setStaleOperationId(null);
+  setStorageState('checking');setStaleOperationId(null);setOrphanMarker(null);
   (async()=>{
    try{
     isolatedUser();
-    const local=localPayload(sessionStorage.getItem(storageKey));
+    const local=localMarker(sessionStorage.getItem(storageKey));
     const localStale=!!local&&payloadScope(local)!==scopeKey;
     // Only a different maximum on the same work can enter safe recovery.
     // Never show the old payload under a changed scope.
@@ -83,14 +82,15 @@ export default function ScoreImportPreview({title,scope,targetMax,roster,submiss
      if(local)throw Error('different pending operation');
      setStorageState('other-scope');return;
     }
-    let p=local;
+    let p:ServerImport|null=null;
     if(remote?.state==='pending'){
-     const remotePayload=localPayload(JSON.stringify({version:1,uid:saveScope.uid,payload:remote.payload}));
+     const remotePayload=readRecoveredImport(remote.payload);
      if(!remotePayload||payloadScope(remotePayload)!==scopeKey||typeof remote.receiptExists!=='boolean'||
          (local&&local.operationId!==remotePayload.operationId))throw Error('pending mismatch');
      // The server's already-staged payload is authoritative; never overwrite it.
      p=remotePayload;remember(p);setReceiptExists(remote.receiptExists);
     }else if(remote?.state!=='none')throw Error('pending lookup failed');
+    else if(local){setOrphanMarker(local);setStorageState('marker-only');return;}
     if(p){
      frozen.current=p;setPending(p);setParentBusy?.(true);
      setSaveMessage('พบรายการเดิมที่ยังรอตรวจผล · ตรวจผล/ซิงก์ซ้ำด้วยรายการเดิม');
@@ -126,9 +126,9 @@ export default function ScoreImportPreview({title,scope,targetMax,roster,submiss
  const revisionsValid=changes.every(r=>r.expected===null||!!submissions.find(s=>s.id===r.id)?.updatedAt);
  const signature=JSON.stringify({scope,title,targetMax,idCol,scoreCol,sourceMax,allowUpdates,changes,prior:changes.map(r=>submissions.find(s=>s.id===r.id)?.updatedAt??null)});
  const canSave=saveEnabled&&storageState==='ready'&&ready&&!locked&&!!preview&&!preview.errors&&changes.length>0&&changes.length<=50&&revisionsValid;
- function unlockLocal(payload:ServerImport){
-  const stored=localPayload(sessionStorage.getItem(storageKey));
-  if(stored?.operationId!==payload.operationId)throw Error('pending changed');
+ function unlockLocal(payload:ImportMarker){
+  const stored=localMarker(sessionStorage.getItem(storageKey));
+  if(stored?.operationId!==payload.operationId||payloadScope(stored)!==payloadScope(payload))throw Error('pending changed');
   sessionStorage.removeItem(storageKey);
   frozen.current=null;setPending(null);setReceiptExists(false);saveScope?.setBusy(false);
  }
@@ -190,6 +190,21 @@ export default function ScoreImportPreview({title,scope,targetMax,roster,submiss
   finally{sending.current=false;setInFlight(false);}
  }
 
+ // A lost prepare/finish response can leave a marker but no server journal.
+ // Never reconstruct rows from storage or resend. Explicit server-checked
+ // cancel/finish only; a conflicting or changed operation stays blocked.
+ async function resolveMarker(action:'cancel'|'finish'){
+  if(!saveEnabled||!importScope||!orphanMarker||storageState!=='marker-only'||sending.current)return;
+  sending.current=true;setInFlight(true);
+  try{
+   const response=await request({action,scope:importScope,operationId:orphanMarker.operationId});
+   if(!response.ok||(await response.json()).state!=='cleared')throw Error('marker outcome unknown');
+   isolatedUser();unlockLocal(orphanMarker);setOrphanMarker(null);setStorageState('ready');
+   setFile(null);setConfirmed('');setAllowUpdates(false);
+   setSaveMessage(action==='cancel'?'ยืนยันยกเลิกรายการที่ยังไม่บันทึกแล้ว':'ยืนยันปิดรายการเดิมแล้ว · กรุณาตรวจคะแนนที่บันทึกและ Student Portal');
+  }catch{setSaveMessage('ยังปิดรายการเดิมไม่ได้ · กรุณาตรวจผลอีกครั้งหรือให้ผู้ดูแลตรวจสอบ');}
+  finally{sending.current=false;setInFlight(false);}
+ }
  async function resolveStale(reconcile=false){
   if(!saveEnabled||!saveScope||!importScope||storageState!==(reconcile?'stale-reconcilable':'stale-cancellable')||!staleOperationId||sending.current)return;
   const id=staleOperationId;
@@ -198,7 +213,7 @@ export default function ScoreImportPreview({title,scope,targetMax,roster,submiss
    const response=await request({action:reconcile?'reconcile-stale':'cancel-stale',scope:importScope,operationId:id});
    if(!response.ok||(await response.json()).state!==(reconcile?'reconciled':'cleared'))throw Error('stale recovery not confirmed');
    isolatedUser();
-   const stored=localPayload(sessionStorage.getItem(storageKey));
+   const stored=localMarker(sessionStorage.getItem(storageKey));
    if(stored&&(stored.operationId!==id||!sameWork(stored)||payloadScope(stored)===scopeKey))throw Error('pending changed');
    if(stored)sessionStorage.removeItem(storageKey);
    frozen.current=null;setPending(null);setReceiptExists(false);setStaleOperationId(null);
@@ -208,17 +223,17 @@ export default function ScoreImportPreview({title,scope,targetMax,roster,submiss
   finally{sending.current=false;setInFlight(false);}
  }
 
- return <details className="panel checking-tools"><summary>นำเข้าคะแนน CSV / XLSX · ตรวจตัวอย่างเท่านั้น (V1.1)</summary>
- <p>{saveEnabled?'SYNTHETIC ONLY — บันทึกได้ใน Emulator เท่านั้น':'RELEASE HOLD — ยังไม่บันทึกคะแนนและไม่ซิงก์ Student Portal'}</p><p>{scope} · {title} · {targetMax} คะแนน</p>
+ return <details className="panel checking-tools"><summary>{production&&saveEnabled?'นำเข้าคะแนน CSV / XLSX (V1.1)':'นำเข้าคะแนน CSV / XLSX · ตรวจตัวอย่างเท่านั้น (V1.1)'}</summary>
+ <p>{saveEnabled?(production?'ตรวจตัวอย่างและยืนยันก่อนบันทึก · สูงสุด 50 รายการ':'SYNTHETIC ONLY — บันทึกได้ใน Emulator เท่านั้น'):'RELEASE HOLD — ยังไม่บันทึกคะแนนและไม่ซิงก์ Student Portal'}</p><p>{scope} · {title} · {targetMax} คะแนน</p>
  {!ready&&<p role="status">รอข้อมูลรายชื่อและคะแนนที่ยืนยันจากเซิร์ฟเวอร์</p>}
- <label>เลือกไฟล์ CSV / ZipGrade (UTF-8) หรือ XLSX<input type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={!ready||locked||storageState==='stale-cancellable'||storageState==='stale-reconcilable'||storageState==='stale-review'} onChange={e=>{void read(e.target.files?.[0]);e.target.value=''}}/></label>
+ <label>เลือกไฟล์ CSV / ZipGrade (UTF-8) หรือ XLSX<input type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={!ready||locked||storageState==='marker-only'||storageState==='stale-cancellable'||storageState==='stale-reconcilable'||storageState==='stale-review'} onChange={e=>{void read(e.target.files?.[0]);e.target.value=''}}/></label>
  {error&&<p role="alert">{error}</p>}
  {file&&<><div className="filters"><label>คอลัมน์รหัส<select disabled={locked} value={idCol} onChange={e=>setIdCol(Number(e.target.value))}><option value={-1}>เลือก</option>{file.header.map((h,i)=><option key={i} value={i}>{h}</option>)}</select></label><label>คอลัมน์คะแนน<select disabled={locked} value={scoreCol} onChange={e=>setScoreCol(Number(e.target.value))}><option value={-1}>เลือก</option>{file.header.map((h,i)=><option key={i} value={i}>{h}</option>)}</select></label><label>คะแนนเต็มในไฟล์<input type="number" disabled={locked} min="0.01" step="any" value={sourceMax} onChange={e=>setSourceMax(e.target.value)}/></label></div>
  <label><input type="checkbox" disabled={locked} checked={allowUpdates} onChange={e=>setAllowUpdates(e.target.checked)}/> แสดงตัวอย่างการเปลี่ยนคะแนนเดิม (ไม่บันทึก)</label>
  {previewError&&<p role="alert">{previewError}</p>}
  {preview&&<><p role="status">รายการที่เสนอ {preview.proposedChanges} · ข้อผิดพลาด {preview.errors} · ยังไม่เขียนฐานข้อมูล</p><div className="score-table-scroll" role="region" aria-label="ตัวอย่างนำเข้าคะแนน" tabIndex={0}><table className="sakura-score-table"><thead><tr><th>รายการ</th><th>รหัส</th><th>คะแนนเดิม</th><th>คะแนนใหม่</th><th>สถานะ</th></tr></thead><tbody>{preview.rows.map((r,i)=><tr key={i}><td>{r.row}</td><td>{r.id}</td><td>{submissions.find(s=>s.id===r.id)?.score??'—'}</td><td>{r.score??'—'}</td><td>{r.reason?labels[r.reason]??r.reason:r.status==='update'?'แก้ไข (ตัวอย่าง)':'เพิ่ม (ตัวอย่าง)'}</td></tr>)}</tbody></table></div></>}
  <button type="button" disabled={locked} onClick={()=>{revision.current++;setFile(null);setAllowUpdates(false);setError('');setConfirmed('');setSaveMessage('')}}>ล้างตัวอย่าง</button></>}
- {saveEnabled&&<>{storageState==='other-scope'&&<p role="alert">มีรายการนำเข้าค้างในงานอื่นของบัญชีนี้ · กลับไปเลือกงานเดิมก่อนนำเข้าใหม่</p>}{storageState==='checking'&&<p role="status">กำลังตรวจรายการนำเข้าค้าง</p>}{storageState==='stale-cancellable'&&<><p role="alert">พบรายการค้างจากคะแนนเต็มเดิม · ต้องยืนยันการยกเลิกก่อนนำเข้าใหม่ (ไม่เปลี่ยนคะแนนนักเรียน)</p><button type="button" disabled={inFlight} onClick={()=>void resolveStale()}>ตรวจสอบและยกเลิกรายการคะแนนเต็มเดิม</button></>}{storageState==='stale-reconcilable'&&<><p role="alert">พบ Receipt ของรายการคะแนนเต็มเดิม · ตรวจสอบและซิงก์ผลจากคะแนนที่บันทึกแล้วเท่านั้น</p><button type="button" disabled={inFlight} onClick={()=>void resolveStale(true)}>ตรวจสอบ Receipt และซิงก์รายการเดิม</button></>}{storageState==='stale-review'&&<p role="alert">รายการคะแนนเต็มเดิมต้องให้ผู้ดูแลตรวจสอบ · ไม่แสดงคะแนนเดิมและไม่นำเข้าซ้ำ</p>}{canSave&&<><label><input type="checkbox" checked={confirmed===signature} onChange={e=>setConfirmed(e.target.checked?signature:'')}/> ยืนยันรายการและคะแนนในตัวอย่างนี้ (Emulator)</label><button type="button" disabled={confirmed!==signature} onClick={()=>void send()}>ยืนยันนำเข้าคะแนน (Emulator)</button></>}
+ {saveEnabled&&<>{storageState==='marker-only'&&<><p role="alert">พบรหัสรายการเดิม แต่ไม่มี Journal ที่กู้คืนได้ · ห้ามเริ่มรายการใหม่</p><button type="button" disabled={inFlight} onClick={()=>void resolveMarker('cancel')}>ยืนยันยกเลิกรายการที่ยังไม่บันทึก</button><button type="button" disabled={inFlight} onClick={()=>void resolveMarker('finish')}>ตรวจรายการที่ปิดแล้ว</button></>}{storageState==='other-scope'&&<p role="alert">มีรายการนำเข้าค้างในงานอื่นของบัญชีนี้ · กลับไปเลือกงานเดิมก่อนนำเข้าใหม่</p>}{storageState==='checking'&&<p role="status">กำลังตรวจรายการนำเข้าค้าง</p>}{storageState==='stale-cancellable'&&<><p role="alert">พบรายการค้างจากคะแนนเต็มเดิม · ต้องยืนยันการยกเลิกก่อนนำเข้าใหม่ (ไม่เปลี่ยนคะแนนนักเรียน)</p><button type="button" disabled={inFlight} onClick={()=>void resolveStale()}>ตรวจสอบและยกเลิกรายการคะแนนเต็มเดิม</button></>}{storageState==='stale-reconcilable'&&<><p role="alert">พบ Receipt ของรายการคะแนนเต็มเดิม · ตรวจสอบและซิงก์ผลจากคะแนนที่บันทึกแล้วเท่านั้น</p><button type="button" disabled={inFlight} onClick={()=>void resolveStale(true)}>ตรวจสอบ Receipt และซิงก์รายการเดิม</button></>}{storageState==='stale-review'&&<p role="alert">รายการคะแนนเต็มเดิมต้องให้ผู้ดูแลตรวจสอบ · ไม่แสดงคะแนนเดิมและไม่นำเข้าซ้ำ</p>}{canSave&&<><label><input type="checkbox" checked={confirmed===signature} onChange={e=>setConfirmed(e.target.checked?signature:'')}/> {production?'ยืนยันรายการและคะแนนในตัวอย่างนี้':'ยืนยันรายการและคะแนนในตัวอย่างนี้ (Emulator)'}</label><button type="button" disabled={confirmed!==signature} onClick={()=>void send()}>{production?'ยืนยันนำเข้าคะแนน':'ยืนยันนำเข้าคะแนน (Emulator)'}</button></>}
  {preview&&changes.length>50&&<p>เกิน 50 รายการ — ไม่แบ่งบันทึกอัตโนมัติ</p>}
  {preview&&!revisionsValid&&<p>ข้อมูลคะแนนเดิมไม่มีเวลารุ่นที่ตรวจสอบได้</p>}
  {pending&&<><p role="status">รายการค้างบนบัญชีนี้ {pending.rows.length} รายการ · {receiptExists?'พบ Receipt แล้ว แต่ยังต้องตรวจผลการซิงก์':'ยังไม่ยืนยันผลการบันทึก · ส่งซ้ำด้วยรายการเดิมเท่านั้น'}</p>
@@ -226,5 +241,5 @@ export default function ScoreImportPreview({title,scope,targetMax,roster,submiss
    <button type="button" disabled={inFlight} onClick={()=>void send(true)}>ตรวจผล/ซิงก์ซ้ำด้วยรายการเดิม</button>
    {!receiptExists&&<button type="button" disabled={inFlight} onClick={()=>void cancelPending()}>ยกเลิกเฉพาะรายการที่ยังไม่บันทึก</button>}</>}
  {saveMessage&&<p role="status">{saveMessage}</p>}</>}
- <small>XLSX: ใช้ชีตแรกและรหัสนักเรียนแบบข้อความ · {saveEnabled?'Atomic Save — Emulator only':'Atomic Save ยังไม่เปิดใช้'}</small></details>
+ <small>XLSX: ใช้ชีตแรกและรหัสนักเรียนแบบข้อความ · {saveEnabled?(production?'Atomic Save — Production':'Atomic Save — Emulator only'):'Atomic Save ยังไม่เปิดใช้'}</small></details>
 }
