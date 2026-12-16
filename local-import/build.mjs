@@ -1,0 +1,12 @@
+import {readFile,writeFile,mkdir} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
+const [esbuild]=process.argv.slice(2);
+if(!esbuild)throw Error('explicit esbuild binary required');
+await mkdir('dist-local',{recursive:true});
+const r=spawnSync(esbuild,['local-import/ui.ts','--bundle','--platform=browser','--format=iife','--target=es2022','--outfile=dist-local/ui.js'],{stdio:'inherit'});
+if(r.status!==0)throw Error('bundle failed');
+const js=(await readFile('dist-local/ui.js','utf8')).replace(/<\/script/gi,'<\\/script');
+const hash=createHash('sha256').update(js).digest('base64');
+const html=(await readFile('local-import/index.html','utf8')).replace('__SCRIPT_HASH__',hash).replace('__SCRIPT__',()=>js);
+await writeFile('dist-local/GradeFlow-Local-Import.html',html);
