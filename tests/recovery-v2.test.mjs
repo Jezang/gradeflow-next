@@ -163,3 +163,75 @@ test('atomic synthetic recovery preserves scores and timestamps, refuses conflic
     await deleteApp(app);
   }
 });
+
+test('V1.1 synthetic import receipt, zero score and audit recover together; replay is idempotent',async()=>{
+  const endpoint=/^127\.0\.0\.1:([1-9]\d{0,4})$/.exec(process.env.FIRESTORE_EMULATOR_HOST??'');
+  assert.ok(endpoint&&Number(endpoint[1])<=65535,'Isolated loopback Firestore emulator required');
+  const {commitServerImportEmulator}=await import('../lib/v1-score-import-server-emulator.ts');
+  const app=initializeApp({projectId:'demo-gradeflow-import'},'receipt-recovery-'+randomUUID());
+  const db=getFirestore(app), prefix='SYN-RC-'+randomUUID().slice(0,8);
+  const [teacher,room,subject,term,workId,a,b,operationId]=['teacher','room','eng','term','work','a','b','op'].map(s=>prefix+'-'+s);
+  const courseId=[teacher,room,subject,term].join('__'),course='teachingAssignments/'+courseId,work=course+'/work/'+workId;
+  const submission=id=>work+'/submissions/'+id,history=submission(b)+'/history/import_'+operationId,receipt=work+'/importReceipts/'+operationId;
+  const input={courseId,workId,roomId:room,subjectId:subject,termId:term,maxScore:20,operationId,allowUpdates:true,rows:[
+    {id:a,score:0,expected:null},
+    {id:b,score:20,expected:{submitted:true,score:5,auditId:null,updatedAt:{seconds:time.seconds,nanoseconds:time.nanoseconds}}},
+  ]};
+  const seed={
+    ['profiles/'+teacher]:{role:'teacher',active:true},
+    ['rooms/'+room]:{active:true},['subjects/'+subject]:{active:true},['terms/'+term]:{active:true},
+    [course]:{teacherUid:teacher,roomId:room,subjectId:subject,termId:term,active:true},
+    [work]:{title:'Synthetic receipt recovery',maxScore:20,active:true},
+    ['students/'+a]:{active:true},['students/'+b]:{active:true},
+    [course+'/roster/'+a]:{studentId:a,active:true},[course+'/roster/'+b]:{studentId:b,active:true},
+    [submission(b)]:{studentId:b,score:5,submitted:true,updatedBy:teacher,updatedAt:time},
+  };
+  const paths=[...Object.keys(seed).filter(path=>!path.startsWith('profiles/')),submission(a),history,receipt];
+  const journalRefs=new Set(), read=async path=>(await db.doc(path).get()).data();
+  const commit=()=>commitServerImportEmulator(app,teacher,input);
+  try{
+    const batch=db.batch();for(const [path,data] of Object.entries(seed))batch.create(db.doc(path),data);await batch.commit();
+    assert.deepEqual(await commit(),{committed:2,replayed:false});
+    const saved=await read(receipt),aSaved=await read(submission(a)),bSaved=await read(submission(b)),historySaved=await read(history);
+    assert.deepEqual(saved.rowIds,[a,b]);assert.deepEqual(saved.updatedIds,[b]);assert.equal(saved.count,2);
+    const key=randomBytes(32);let manifest;
+    try{
+      const original=await exportRecovery(db,paths);
+      manifest=openRecoveryArchive(sealRecoveryArchive(original,db.projectId,key),db.projectId,key);
+    }finally{key.fill(0)}
+    await assert.rejects(exportRecovery(db,paths.filter(p=>p!==receipt)),/Incomplete import receipt/);
+    await assert.rejects(exportRecovery(db,paths.filter(p=>p!==history)),/history mismatch/);
+    // Restore all imported state atomically, then resend the original operation.
+    const erase=db.batch();for(const path of [receipt,submission(a),submission(b),history])erase.delete(db.doc(path));await erase.commit();
+    const preview=await previewRecovery(db,manifest);
+    assert.deepEqual(new Set(preview.report.create),new Set([receipt,submission(a),submission(b),history]));
+    assert.equal(preview.report.conflict.length,0);
+    journalRefs.add('backupRecoveryOperations/'+preview.approval);
+    assert.deepEqual(await applyRecovery(db,manifest,preview.approval),{created:4,replayed:false});
+    assert.deepEqual(await read(receipt),saved);assert.deepEqual(await read(submission(a)),aSaved);
+    assert.deepEqual(await read(submission(b)),bSaved);assert.deepEqual(await read(history),historySaved);
+    assert.deepEqual(await commit(),{committed:2,replayed:true});
+    assert.equal((await db.doc(work).collection('importReceipts').get()).size,1);
+    assert.equal((await db.doc(submission(b)).collection('history').get()).size,1);
+    assert.deepEqual(await read(submission(a)),aSaved);assert.deepEqual(await read(submission(b)),bSaved);
+    assert.deepEqual(await rollbackRecovery(db,preview.approval),{removed:4,replayed:false});
+    for(const path of [receipt,submission(a),submission(b),history])assert.equal(await read(path),undefined);
+    // If only the receipt is missing while scores remain, restoring it is safe,
+    // but deleting it on rollback would erase the protection on existing scores.
+    const reinsert=db.batch();for(const [path,data] of [[submission(a),aSaved],[submission(b),bSaved],[history,historySaved]])reinsert.create(db.doc(path),data);await reinsert.commit();
+    const receiptOnly=await previewRecovery(db,manifest);
+    assert.deepEqual(receiptOnly.report.create,[receipt]);
+    journalRefs.add('backupRecoveryOperations/'+receiptOnly.approval);
+    assert.deepEqual(await applyRecovery(db,manifest,receiptOnly.approval),{created:1,replayed:false});
+    await assert.rejects(rollbackRecovery(db,receiptOnly.approval),/rollback refused/);
+    assert.deepEqual(await commit(),{committed:2,replayed:true});
+    // Reusing a receipt for altered scores must fail even after restoration.
+    await assert.rejects(commitServerImportEmulator(app,teacher,{...input,rows:[{...input.rows[0],score:1},input.rows[1]]}),/operation conflict/);
+    await db.doc(submission(a)).delete();
+    await assert.rejects(commit(),/operation conflict/);
+    assert.equal(await read(submission(a)),undefined);assert.deepEqual(await read(receipt),saved);
+  }finally{
+    const cleanup=db.batch();for(const path of new Set([...Object.keys(seed),...paths,...journalRefs]))cleanup.delete(db.doc(path));
+    await cleanup.commit();await db.terminate();await deleteApp(app);
+  }
+});

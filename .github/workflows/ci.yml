@@ -29,7 +29,7 @@ jobs:
           npm run test:backup
           npm run test:line
           npm run test:portal
-          node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/gradebook-previews.test.mjs tests/score-export-xlsx.test.mjs tests/school-import-export.test.mjs tests/work-tracking.test.mjs
+          node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/gradebook-previews.test.mjs tests/score-export-xlsx.test.mjs tests/school-import-export.test.mjs tests/work-tracking.test.mjs tests/v1-score-import-recovery.test.mjs tests/v1-score-import-production.test.mjs
   firestore:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -45,3 +45,6 @@ jobs:
       - run: npm install --no-audit --no-fund
       - name: Test rules with local emulator only
         run: npx --yes firebase-tools@14 emulators:exec --only firestore --project demo-gradeflow "npm run test:rules && npm run test:recovery"
+      - name: V1.1 import authentication in isolated Auth and Firestore emulators
+        if: github.event_name == 'pull_request' && github.head_ref == 'feat/v1-score-import' && github.event.pull_request.head.repo.full_name == github.repository
+        run: npx --yes firebase-tools@14.27.0 emulators:exec --config firebase.v1-import-qa.json --only auth,firestore --project demo-gradeflow-import "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/v1-score-import-auth-emulator.test.mjs"

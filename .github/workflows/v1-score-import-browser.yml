@@ -1,0 +1,47 @@
+name: V1.1 score import browser QA
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  browser:
+    if: github.repository == 'Jezang/gradeflow-next' && github.head_ref == 'feat/v1-score-import' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+    env:
+      CI: 'true'
+      NEXT_TELEMETRY_DISABLED: '1'
+      NEXT_PUBLIC_GRADEFLOW_FIREBASE_MODE: 'emulator'
+      NEXT_PUBLIC_STUDENT_PORTAL_ENABLED: 'false'
+      STUDENT_PORTAL_SERVER_ENABLED: 'false'
+      STUDENT_PORTAL_PRODUCTION_ENABLED: 'false'
+      VERCEL: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '${{ github.event.pull_request.head.sha }}'
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install test dependencies
+        run: |
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
+          npm install --no-audit --no-fund
+          npm install --no-save --no-package-lock --no-audit --no-fund playwright@1.57.0
+          npx playwright install --with-deps ${{ matrix.browser }}
+      - name: Test actual preview component with local synthetic fixtures
+        run: node tests/v1-score-import-browser.mjs ${{ matrix.browser }}
+      - uses: actions/setup-java@v4
+        if: matrix.browser == 'chromium'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Actual Scanner and Clipboard with loopback emulators
+        if: matrix.browser == 'chromium'
+        run: npx --yes firebase-tools@14.27.0 emulators:exec --config firebase.v1-import-qa.json --only auth,firestore --project demo-gradeflow "node tests/v1-score-import-scanner-browser.mjs"

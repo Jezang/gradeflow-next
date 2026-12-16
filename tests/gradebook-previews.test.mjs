@@ -93,3 +93,6 @@ test('score table filters distinguish zero, pending and absent scores and search
  assert.equal(matchesScoreFilter(student, {submitted: true, score: NaN}, '', 'ungraded'), true);
  assert.equal(matchesScoreFilter(student, pending, 'missing', 'all'), false);
 });
+
+// Include V1.1 preview-only regression in existing CI entrypoint.
+import './v1-score-import-preview.test.mjs';

@@ -1,0 +1,19 @@
+// Test fixture only; copied into a temporary local Next route by the CI script.
+'use client';
+import {useEffect,useState} from 'react';
+import {signInWithEmailAndPassword} from 'firebase/auth';
+import {firebaseServices} from '../../lib/firebase';
+import Scanner from '../workspace/scanner';
+import ScoreSummary from '../workspace/score-summary';
+import '../workspace/garden.css';
+export default function ImportScannerQA(){
+ const [uid,setUid]=useState(''),[error,setError]=useState('');
+ useEffect(()=>{
+  if(location.hostname!=='127.0.0.1'||process.env.NEXT_PUBLIC_GRADEFLOW_FIREBASE_MODE!=='emulator'){setError('Emulator only');return;}
+  signInWithEmailAndPassword(firebaseServices().auth,'synthetic-import-scanner@example.test','SyntheticOnly123!').then(c=>setUid(c.user.uid)).catch(e=>setError(String(e)));
+ },[]);
+ return error?<p role="alert">{error}</p>:uid?<main>
+  <Scanner uid={uid} role="teacher"/>
+  <div data-testid="clipboard-fixture"><ScoreSummary title="Synthetic clipboard" maxScore={20} allowExport rows={[{id:'SYN-c',name:'Synthetic C',no:3,submitted:false,score:null},{id:'SYN-b',name:'Synthetic B',no:2,submitted:true,score:20},{id:'00123',name:'Synthetic A',no:1,submitted:true,score:0}]}/></div>
+ </main>:<p>Preparing synthetic fixture</p>;
+}

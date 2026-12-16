@@ -1,0 +1,9 @@
+// Temporary loopback-only route, created by CI, never committed under app.
+'use client';
+import {useState} from 'react';
+import ScoreImportPreview from '../workspace/score-import-preview';
+export default function SyntheticImportQA(){
+ const [work,setWork]=useState('SYN-work'),[ready,setReady]=useState(true);
+ return <main><h1>Synthetic import QA</h1><button onClick={()=>setWork('SYN-other-work')}>Switch synthetic work</button><button onClick={()=>setReady(x=>!x)}>Toggle readiness</button>
+ <ScoreImportPreview key={work} title={work} scope="SYN-room / SYN-term" targetMax={20} ready={ready} roster={[{id:'00123',active:true},{id:'SYN-002',active:true},{id:'SYN-003',active:true},{id:'SYN-withdrawn',active:false}]} submissions={[{id:'SYN-002',submitted:true,score:7}]}/></main>;
+}
