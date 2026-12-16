@@ -424,3 +424,55 @@ test('safe recovery: missing receipt with changed source or retained audit requi
  assert.equal((await f.work.collection('importReceipts').get()).size,0);
  await empty(f);
 });
+
+ 
+// Dedicated encrypted evidence rehearsal. Only disposable emulator documents
+// are removed to simulate lost immutable evidence; source scores never change.
+import {randomBytes} from 'node:crypto';
+import {captureImportEvidence,openImportEvidence,restoreImportEvidence} from '../scripts/v1-score-import-evidence.mjs';
+test('encrypted operation evidence: exact receipt repair, tamper and changed source denial',async()=>{
+ const f=await seed('encrypted-receipt',2),key=randomBytes(32);
+ f.input.operationId='SYN-encrypted-receipt';
+ const receipt=f.work.collection('importReceipts').doc(f.input.operationId);
+ const send=body=>call(f,teacher.token,body,{sync:true});
+ await db.doc('portalConfig/student').set({enabled:true});
+ assert.equal((await send({action:'prepare',payload:f.input})).status,200);
+ assert.equal((await send(f.input)).status,200);
+ const {courseId,workId,roomId,subjectId,termId,maxScore,operationId}=f.input,scope={courseId,workId,roomId,subjectId,termId,maxScore};
+ assert.equal((await send({action:'finish',scope,operationId})).status,200);
+ const archive=await captureImportEvidence(db,teacher.uid,f.input,key);
+ assert.ok(!JSON.stringify(archive).includes(f.input.rows[0].id));
+ assert.throws(()=>openImportEvidence(archive,randomBytes(32)),/authentication/);
+ const tampered={...archive,ciphertext:(archive.ciphertext[0]==='A'?'B':'A')+archive.ciphertext.slice(1)};
+ await assert.rejects(restoreImportEvidence(db,tampered,key),/authentication/);
+ const before=(await receipt.get()).data(),sub=f.work.collection('submissions').doc(f.input.rows[0].id),original=(await sub.get()).data();
+ await receipt.delete();
+ await sub.update({score:1});
+ await assert.rejects(restoreImportEvidence(db,archive,key),/source or pending changed/);
+ assert.equal((await receipt.get()).exists,false);
+ await sub.set(original);
+ assert.deepEqual(await restoreImportEvidence(db,archive,key),{created:1,replayed:false});
+ assert.deepEqual(await restoreImportEvidence(db,archive,key),{created:0,replayed:true});
+ assert.deepEqual((await receipt.get()).data(),before);
+ assert.deepEqual((await sub.get()).data(),original);
+ assert.equal((await send(f.input)).status,200);
+ assert.equal((await receipt.get()).get('count'),2);
+});
+test('encrypted operation evidence: pending cannot resurrect; cancelled proof repair blocks delayed commit',async()=>{
+ const f=await seed('encrypted-cancel'),key=randomBytes(32);
+ f.input.operationId='SYN-encrypted-cancel';
+ const {courseId,workId,roomId,subjectId,termId,maxScore,operationId}=f.input,scope={courseId,workId,roomId,subjectId,termId,maxScore};
+ const send=body=>call(f,teacher.token,body,{sync:true});
+ assert.equal((await send({action:'prepare',payload:f.input})).status,200);
+ const staged=await captureImportEvidence(db,teacher.uid,f.input,key);
+ assert.equal((await send({action:'cancel',scope,operationId})).status,200);
+ await assert.rejects(restoreImportEvidence(db,staged,key),/source or pending changed/);
+ const cancelled=await captureImportEvidence(db,teacher.uid,f.input,key);
+ const proof=db.doc('v1SyntheticImportCancelled/'+teacher.uid+'/operations/'+operationId),original=(await proof.get()).data();
+ await proof.delete();
+ assert.deepEqual(await restoreImportEvidence(db,cancelled,key),{created:1,replayed:false});
+ assert.deepEqual((await proof.get()).data(),original);
+ assert.equal((await send({action:'prepare',payload:f.input})).status,409);
+ assert.equal((await send(f.input)).status,409);
+ await empty(f);
+});

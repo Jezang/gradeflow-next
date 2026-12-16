@@ -38,7 +38,7 @@ const journalRef=(db:FirebaseFirestore.Firestore,project:ImportProject,actor:str
 const cancellationRef=(db:FirebaseFirestore.Firestore,project:ImportProject,actor:string,operationId:string)=>db.doc(importJournalCollections(project).cancelled+'/'+actor+'/operations/'+operationId);
 const reconciliationRef=(db:FirebaseFirestore.Firestore,project:ImportProject,actor:string,operationId:string)=>db.doc(importJournalCollections(project).reconciled+'/'+actor+'/operations/'+operationId);
 const scopeOnly=(s:ImportScope):ImportScope=>({courseId:s.courseId,workId:s.workId,roomId:s.roomId,subjectId:s.subjectId,termId:s.termId,maxScore:s.maxScore});
-function fingerprint(verifiedActor:string,input:ServerImport){
+export function fingerprint(verifiedActor:string,input:ServerImport){
  const {courseId,workId,roomId,subjectId,termId,maxScore,operationId,allowUpdates,rows}=input;
  if(![verifiedActor,courseId,workId,roomId,subjectId,termId,operationId].every(safe)||!Number.isFinite(maxScore)||maxScore<=0||maxScore>1000||typeof allowUpdates!=='boolean'||!Array.isArray(rows)||rows.length<1||rows.length>50||new Set(rows.map(r=>r.id)).size!==rows.length||rows.some(r=>!safe(r.id)||!validScore(r.score,maxScore)||(r.expected!==null&&(!allowUpdates||!validPrior(r.expected,maxScore)))))throw Error('invalid import');
  const canonicalRows=[...rows].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0).map(r=>({id:r.id,score:r.score,expected:r.expected===null?null:{submitted:r.expected.submitted,score:r.expected.score,auditId:r.expected.auditId,updatedAt:{seconds:r.expected.updatedAt.seconds,nanoseconds:r.expected.updatedAt.nanoseconds}}}));
