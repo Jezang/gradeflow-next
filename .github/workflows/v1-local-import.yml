@@ -38,9 +38,18 @@ jobs:
           "$RUNNER_TEMP/local-tools/node_modules/.bin/playwright" install --with-deps chromium webkit
       - name: Offline desktop and mobile synthetic browser QA
         run: |
-          for engine in chromium webkit; do
-            node local-import/browser-test.mjs "$RUNNER_TEMP/local-tools/node_modules/playwright/index.mjs" "$RUNNER_TEMP/local-tools/node_modules/exceljs/excel.js" "$RUNNER_TEMP/local-tools/node_modules/jszip/lib/index.js" "$engine"
-          done
+          # WebKit's offline emulation rejects file:// navigation. Keep the
+          # entire browser process in a loopback-only network namespace instead.
+          sudo unshare --net -- bash -c '
+            set -eu
+            ip link set lo up
+            exec runuser -u "$1" -- env -i PATH="$2" HOME="$3" bash -c '\''
+              set -eu
+              for engine in chromium webkit; do
+                node local-import/browser-test.mjs "$1/playwright/index.mjs" "$1/exceljs/excel.js" "$1/jszip/lib/index.js" "$engine"
+              done
+            '\'' _ "$4"
+          ' _ "$(id -un)" "$PATH" "$HOME" "$RUNNER_TEMP/local-tools/node_modules"
       - uses: actions/upload-artifact@v4
         with:
           name: GradeFlow-Local-Import-SYNTHETIC

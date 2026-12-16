@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import {pathToFileURL} from 'node:url';
+import {execFileSync} from 'node:child_process';
+assert.equal(execFileSync('ip',['-o','link','show'],{encoding:'utf8'}).trim().split('\n').length,1,'isolated loopback required');
+assert.equal(execFileSync('ip',['route','show','default'],{encoding:'utf8'}).trim(),'','no default route');
 const {chromium,webkit}=await import(pathToFileURL(process.argv[2]).href);
 const {default:ExcelJS}=await import(pathToFileURL(process.argv[3]).href);
 const {default:JSZip}=await import(pathToFileURL(process.argv[4]).href);
@@ -20,7 +23,8 @@ const external=await zip.generateAsync({type:'nodebuffer',compression:'DEFLATE'}
 const browser=await (engine==='webkit'?webkit:chromium).launch({headless:true});
 try{
  for(const width of [1280,390]){
-  const context=await browser.newContext({offline:true,viewport:{width,height:800}});
+  const context=await browser.newContext({offline:engine==='chromium',viewport:{width,height:800}});
+  await context.route(/^https?:\/\//,route=>route.abort());
   const page=await context.newPage();const errors=[],remote=[];
   page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(/^https?:/i.test(r.url()))remote.push(r.url())});
   await page.goto(pathToFileURL(process.cwd()+'/dist-local/GradeFlow-Local-Import.html').href);
