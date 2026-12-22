@@ -20,6 +20,7 @@ import {
   hasUnresolvedOperation,
   mergeResumeResults,
   pendingPortalStudentIds,
+  pendingPortalSyncBuckets,
   planRulesFirstChunks,
   rulesFirstImportEnabled,
   sameExpectedSubmission,
@@ -295,7 +296,7 @@ test('RFI-01 & RFI-02: mergeResumeResults preserves cumulative state, enforces s
       { id: 'S4', kind: 'create', score: 13, expected: null, status: 'not-started', chunkIndex: 2 },
     ],
     summary: { total: 4, committed: 1, reviewRequired: 1, reviewedAccepted: 0, conflict: 1, unknown: 0, failed: 0, notStarted: 1 },
-    telemetry: { chunksCommitted: 1, chunksFailed: 1, chunksNotStarted: 1, clientReads: 12, sourceWrites: 1 },
+    telemetry: { chunksCommitted: 1, chunksFailed: 1, chunksNotStarted: 1, observedClientReads: 12, clientReads: 12, sourceWrites: 1 },
     portalStatus: 'acknowledged',
     portalStatuses: { S1: 'acknowledged' },
   };
@@ -306,6 +307,8 @@ test('RFI-01 & RFI-02: mergeResumeResults preserves cumulative state, enforces s
   const acked = acknowledgeReviewRow(prev, 'S2', true);
   assert.equal(acked.summary.reviewRequired, 0);
   assert.equal(acked.summary.reviewedAccepted, 1);
+  // RFI-03: reviewed-accepted S2 enters Portal review-sync-pending queue immediately
+  assert.equal(acked.portalStatuses.S2, 'review-sync-pending');
 
   // Mismatched operationId must throw
   assert.throws(() =>
@@ -320,7 +323,7 @@ test('RFI-01 & RFI-02: mergeResumeResults preserves cumulative state, enforces s
     skippedUnchangedRows: 0,
     rows: [{ id: 'S4', kind: 'create', score: 13, expected: null, status: 'committed', chunkIndex: 0 }],
     summary: { total: 1, committed: 1, reviewRequired: 0, reviewedAccepted: 0, conflict: 0, unknown: 0, failed: 0, notStarted: 0 },
-    telemetry: { chunksCommitted: 1, chunksFailed: 0, chunksNotStarted: 0, clientReads: 5, sourceWrites: 1 },
+    telemetry: { chunksCommitted: 1, chunksFailed: 0, chunksNotStarted: 0, observedClientReads: 5, clientReads: 5, sourceWrites: 1 },
     portalStatus: 'pending',
     portalStatuses: { S4: 'pending' },
   };
@@ -329,11 +332,53 @@ test('RFI-01 & RFI-02: mergeResumeResults preserves cumulative state, enforces s
   assert.equal(merged.summary.reviewedAccepted, 1); // S2 preserved
   assert.equal(merged.summary.conflict, 1); // S3 preserved!
   assert.equal(merged.summary.notStarted, 0);
-  assert.equal(merged.telemetry.clientReads, 17);
+  assert.equal(merged.telemetry.observedClientReads, 17);
   assert.equal(merged.telemetry.sourceWrites, 2);
-  // S1 stays acknowledged, newly committed S4 becomes pending!
-  assert.deepEqual(merged.portalStatuses, { S1: 'acknowledged', S4: 'pending' });
-  assert.deepEqual(pendingPortalStudentIds(merged.rows, merged.portalStatuses, true), ['S4']);
+  // S1 stays acknowledged, S2 stays review-sync-pending, newly committed S4 becomes pending!
+  assert.deepEqual(merged.portalStatuses, {
+    S1: 'acknowledged',
+    S2: 'review-sync-pending',
+    S4: 'pending',
+  });
+  assert.deepEqual(pendingPortalSyncBuckets(merged.rows, merged.portalStatuses, true), {
+    committedPendingIds: ['S4'],
+    reviewedSyncPendingIds: ['S2'],
+    allPendingIds: ['S4', 'S2'],
+  });
+});
+
+test('RFI-03 exact repro: reviewed-accepted row enters Portal queue, sets completed-with-review, and preserves evidenceAnomaly', () => {
+  const initial = {
+    operationId: 'op_rfi03',
+    status: 'partial-failure',
+    stoppedAtChunk: 1,
+    skippedUnchangedRows: 0,
+    rows: [
+      { id: 'SYN_001', kind: 'create', score: 15, expected: null, status: 'committed', chunkIndex: 0 },
+      {
+        id: 'SYN_002',
+        kind: 'update',
+        score: 18,
+        expected: samplePrior,
+        status: 'review-required',
+        reason: 'history-evidence-mismatch',
+        evidenceAnomaly: true,
+        observed: { exists: true, submitted: true, score: 18 },
+        chunkIndex: 1,
+      },
+    ],
+    summary: { total: 2, committed: 1, reviewRequired: 1, reviewedAccepted: 0, conflict: 0, unknown: 0, failed: 0, notStarted: 0 },
+    telemetry: { chunksCommitted: 1, chunksFailed: 1, chunksNotStarted: 0, observedClientReads: 10, clientReads: 10, sourceWrites: 1 },
+    portalStatus: 'acknowledged',
+    portalStatuses: { SYN_001: 'acknowledged' },
+  };
+
+  const afterAck = acknowledgeReviewRow(initial, 'SYN_002', true);
+  assert.equal(afterAck.status, 'completed-with-review');
+  assert.equal(afterAck.portalStatus, 'pending');
+  assert.deepEqual(pendingPortalStudentIds(afterAck.rows, afterAck.portalStatuses, true), ['SYN_002']);
+  assert.equal(afterAck.portalStatuses.SYN_002, 'review-sync-pending');
+  assert.equal(afterAck.rows.find((r) => r.id === 'SYN_002')?.evidenceAnomaly, true);
 });
 
 test('RFI-03: per-student Portal Sync enqueues newly reconciled commits and separates disabled from acknowledged', async () => {

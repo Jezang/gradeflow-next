@@ -273,10 +273,14 @@ test('RFI-02: stops on partial failure, reconciles lost-response create as REVIE
     { portalEnabled: true },
   );
   const merged = mergeResumeResults(stateAfterReview, resumeRes, true);
-  assert.equal(merged.status, 'completed');
+  assert.equal(merged.status, 'completed-with-review');
   assert.equal(merged.summary.committed, 12); // 8 initial + 4 resumed
   assert.equal(merged.summary.reviewedAccepted, 8); // preserved!
   assert.equal(merged.summary.notStarted, 0);
+  // RFI-03: reviewed-accepted rows with live docs remain syncable in Portal queue!
+  const reviewedPending = pendingPortalStudentIds(merged.rows, merged.portalStatuses, true);
+  assert.equal(reviewedPending.length, 20);
+  assert.equal(merged.portalStatus, 'pending');
 });
 
 test('RFI-03 & RFI-06: verifies 5-field history proof on lost-response update, enqueues reconciled commits for Portal Sync, fails closed on read error and tampered history', async () => {

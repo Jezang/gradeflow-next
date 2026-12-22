@@ -104,6 +104,8 @@ export type RowExecutionRecord = {
   status: RowExecutionStatus;
   chunkIndex: number;
   reason?: string;
+  /** Preserved when a row had history evidence mismatch even after user accepts the live score. */
+  evidenceAnomaly?: boolean;
   observed?: ObservedSubmission;
 };
 
@@ -122,7 +124,12 @@ export type ImportQuotaEstimate = {
   portalReadWarning: boolean;
 };
 
-export type PortalStudentStatus = 'disabled' | 'pending' | 'acknowledged' | 'failed';
+export type PortalStudentStatus =
+  | 'disabled'
+  | 'pending'
+  | 'review-sync-pending'
+  | 'acknowledged'
+  | 'failed';
 export type PortalSyncStatus = 'disabled' | 'pending' | 'acknowledged' | 'failed';
 
 export type ImportExecutionSummary = {
@@ -136,9 +143,15 @@ export type ImportExecutionSummary = {
   notStarted: number;
 };
 
+export type ImportRunStatus =
+  | 'completed'
+  | 'completed-with-review'
+  | 'partial-failure'
+  | 'failed';
+
 export type ImportRunResult = {
   operationId: string;
-  status: 'completed' | 'partial-failure' | 'failed';
+  status: ImportRunStatus;
   stoppedAtChunk: number | null;
   stopReason?: string;
   skippedUnchangedRows: number;
@@ -148,6 +161,9 @@ export type ImportRunResult = {
     chunksCommitted: number;
     chunksFailed: number;
     chunksNotStarted: number;
+    /** Observed client SDK transaction reads (not Firestore billing total; excludes Rules reads). */
+    observedClientReads: number;
+    /** Alias for observedClientReads kept for backwards compatibility. */
     clientReads: number;
     sourceWrites: number;
   };
@@ -451,10 +467,29 @@ export function hasUnresolvedOperation(rows: RowExecutionRecord[]): boolean {
   );
 }
 
+export function deriveRunStatus(
+  rows: RowExecutionRecord[],
+  hadChunkFailure = false,
+): ImportRunStatus {
+  const summary = summarizeExecutionRows(rows);
+  if (hadChunkFailure || hasUnresolvedOperation(rows)) {
+    return summary.committed > 0 || summary.reviewedAccepted > 0 ? 'partial-failure' : 'failed';
+  }
+  return summary.reviewedAccepted > 0 ? 'completed-with-review' : 'completed';
+}
+
 export function extractResumableRows(rows: RowExecutionRecord[]): ChunkImportRow[] {
   return rows
     .filter((row) => row.status === 'not-started')
     .map((row) => ({ id: row.id, score: row.score, expected: row.expected }));
+}
+
+function isPortalSyncEligibleRow(row: RowExecutionRecord): boolean {
+  if (row.status === 'committed') return true;
+  // RFI-03: reviewed-accepted rows with an existing live submission must also be syncable
+  // so scores created before a lost response are never silently dropped from Student Portal.
+  if (row.status === 'reviewed-accepted' && row.observed?.exists !== false) return true;
+  return false;
 }
 
 export function deriveOverallPortalStatus(
@@ -463,10 +498,10 @@ export function deriveOverallPortalStatus(
   portalEnabled: boolean,
 ): PortalSyncStatus {
   if (!portalEnabled) return 'disabled';
-  const committedIds = rows.filter((r) => r.status === 'committed').map((r) => r.id);
-  if (committedIds.length === 0) return 'acknowledged';
-  if (committedIds.some((id) => portalStatuses[id] === 'failed')) return 'failed';
-  if (committedIds.some((id) => portalStatuses[id] !== 'acknowledged')) return 'pending';
+  const eligibleIds = rows.filter(isPortalSyncEligibleRow).map((r) => r.id);
+  if (eligibleIds.length === 0) return 'acknowledged';
+  if (eligibleIds.some((id) => portalStatuses[id] === 'failed')) return 'failed';
+  if (eligibleIds.some((id) => portalStatuses[id] !== 'acknowledged')) return 'pending';
   return 'acknowledged';
 }
 
@@ -478,6 +513,8 @@ export function initPortalStatuses(
   for (const row of rows) {
     if (row.status === 'committed') {
       statuses[row.id] = portalEnabled ? 'pending' : 'disabled';
+    } else if (row.status === 'reviewed-accepted' && row.observed?.exists !== false) {
+      statuses[row.id] = portalEnabled ? 'review-sync-pending' : 'disabled';
     }
   }
   return statuses;
@@ -490,14 +527,45 @@ export function syncPortalStatusesAfterReconcile(
 ): Record<string, PortalStudentStatus> {
   const next: Record<string, PortalStudentStatus> = { ...current };
   for (const row of rows) {
-    if (row.status !== 'committed') continue;
+    if (!isPortalSyncEligibleRow(row)) continue;
     if (!portalEnabled) {
       next[row.id] = 'disabled';
     } else if (next[row.id] !== 'acknowledged') {
-      next[row.id] = next[row.id] === 'failed' ? 'failed' : 'pending';
+      if (next[row.id] === 'failed') {
+        next[row.id] = 'failed';
+      } else {
+        next[row.id] = row.status === 'reviewed-accepted' ? 'review-sync-pending' : 'pending';
+      }
     }
   }
   return next;
+}
+
+export function pendingPortalSyncBuckets(
+  rows: RowExecutionRecord[],
+  portalStatuses: Record<string, PortalStudentStatus>,
+  portalEnabled: boolean,
+): {
+  committedPendingIds: string[];
+  reviewedSyncPendingIds: string[];
+  allPendingIds: string[];
+} {
+  if (!portalEnabled) {
+    return { committedPendingIds: [], reviewedSyncPendingIds: [], allPendingIds: [] };
+  }
+  const committedPendingIds: string[] = [];
+  const reviewedSyncPendingIds: string[] = [];
+  for (const row of rows) {
+    if (!isPortalSyncEligibleRow(row)) continue;
+    if (portalStatuses[row.id] === 'acknowledged') continue;
+    if (row.status === 'reviewed-accepted') reviewedSyncPendingIds.push(row.id);
+    else committedPendingIds.push(row.id);
+  }
+  return {
+    committedPendingIds,
+    reviewedSyncPendingIds,
+    allPendingIds: [...committedPendingIds, ...reviewedSyncPendingIds],
+  };
 }
 
 export function pendingPortalStudentIds(
@@ -505,10 +573,7 @@ export function pendingPortalStudentIds(
   portalStatuses: Record<string, PortalStudentStatus>,
   portalEnabled: boolean,
 ): string[] {
-  if (!portalEnabled) return [];
-  return rows
-    .filter((r) => r.status === 'committed' && portalStatuses[r.id] !== 'acknowledged')
-    .map((r) => r.id);
+  return pendingPortalSyncBuckets(rows, portalStatuses, portalEnabled).allPendingIds;
 }
 
 export function applyPortalSyncResult(
@@ -545,16 +610,12 @@ export function mergeResumeResults(
     mergedRows,
     portalEnabled,
   );
-  const status: ImportRunResult['status'] =
-    resumed.status === 'completed' && !hasUnresolvedOperation(mergedRows)
-      ? 'completed'
-      : summary.committed > 0
-        ? 'partial-failure'
-        : 'failed';
+  const observedClientReads =
+    previous.telemetry.observedClientReads + resumed.telemetry.observedClientReads;
 
   return {
     operationId: previous.operationId,
-    status,
+    status: deriveRunStatus(mergedRows, resumed.telemetry.chunksFailed > 0),
     stoppedAtChunk: resumed.stoppedAtChunk,
     stopReason: resumed.stopReason,
     skippedUnchangedRows: previous.skippedUnchangedRows + resumed.skippedUnchangedRows,
@@ -564,7 +625,8 @@ export function mergeResumeResults(
       chunksCommitted: previous.telemetry.chunksCommitted + resumed.telemetry.chunksCommitted,
       chunksFailed: previous.telemetry.chunksFailed + resumed.telemetry.chunksFailed,
       chunksNotStarted: resumed.telemetry.chunksNotStarted,
-      clientReads: previous.telemetry.clientReads + resumed.telemetry.clientReads,
+      observedClientReads,
+      clientReads: observedClientReads,
       sourceWrites: previous.telemetry.sourceWrites + resumed.telemetry.sourceWrites,
     },
     portalStatuses,
@@ -577,23 +639,32 @@ export function acknowledgeReviewRow(
   studentId: string,
   portalEnabled: boolean,
 ): ImportRunResult {
-  const rows = result.rows.map((row) =>
-    row.id === studentId && row.status === 'review-required'
-      ? { ...row, status: 'reviewed-accepted' as const, reason: 'accepted-live-value-by-user' }
-      : row,
-  );
+  const rows = result.rows.map((row): RowExecutionRecord => {
+    if (row.id !== studentId || row.status !== 'review-required') return row;
+    const evidenceAnomaly =
+      row.evidenceAnomaly === true || row.reason === 'history-evidence-mismatch';
+    return {
+      ...row,
+      status: 'reviewed-accepted',
+      reason: evidenceAnomaly
+        ? 'accepted-live-value-with-evidence-anomaly'
+        : 'accepted-live-value-by-user',
+      evidenceAnomaly,
+    };
+  });
   const summary = summarizeExecutionRows(rows);
-  const status: ImportRunResult['status'] = !hasUnresolvedOperation(rows)
-    ? 'completed'
-    : summary.committed > 0
-      ? 'partial-failure'
-      : result.status;
+  const portalStatuses = syncPortalStatusesAfterReconcile(
+    result.portalStatuses,
+    rows,
+    portalEnabled,
+  );
   return {
     ...result,
-    status,
+    status: deriveRunStatus(rows, false),
     rows,
     summary,
-    portalStatus: deriveOverallPortalStatus(rows, result.portalStatuses, portalEnabled),
+    portalStatuses,
+    portalStatus: deriveOverallPortalStatus(rows, portalStatuses, portalEnabled),
   };
 }
 
@@ -617,7 +688,12 @@ export function classifyReconciledRow(
   operationId: string,
   actor: string,
   observed: ObservedSubmission,
-): { status: RowExecutionStatus; reason?: string; observed: ObservedSubmission } {
+): {
+  status: RowExecutionStatus;
+  reason?: string;
+  evidenceAnomaly?: boolean;
+  observed: ObservedSubmission;
+} {
   const currentScoreMatches =
     observed.exists === true && observed.submitted === true && observed.score === row.score;
 
@@ -651,6 +727,7 @@ export function classifyReconciledRow(
     return {
       status: 'review-required',
       reason: 'history-evidence-mismatch',
+      evidenceAnomaly: true,
       observed: { ...observed, committedPreviously: false, currentScoreMatches },
     };
   }
@@ -745,7 +822,7 @@ export async function runRulesFirstImport(
 
   let chunksCommitted = 0;
   let chunksFailed = 0;
-  let clientReads = 0;
+  let observedClientReads = 0;
   let sourceWrites = 0;
   let stoppedAtChunk: number | null = null;
   let stopReason: string | undefined;
@@ -760,18 +837,24 @@ export async function runRulesFirstImport(
     });
 
     let chunkReads = 0;
+    const countRead = <T,>(promise: Promise<T>): Promise<T> =>
+      promise.then((value) => {
+        chunkReads++;
+        return value;
+      });
+
     try {
       if (options.beforeChunk) await options.beforeChunk(chunk);
 
       const chunkWrites = chunk.kind === 'create' ? chunk.rows.length : chunk.rows.length * 2;
 
       await runTransaction(db, async (tx) => {
+        // RFI-08: count each resolved tx.get individually so partial Promise.all failures are observed.
         const [courseSnap, workSnap, profileSnap] = await Promise.all([
-          tx.get(courseRef),
-          tx.get(workRef),
-          tx.get(profileRef),
+          countRead(tx.get(courseRef)),
+          countRead(tx.get(workRef)),
+          countRead(tx.get(profileRef)),
         ]);
-        chunkReads += 3;
 
         const course = courseSnap.data();
         const work = workSnap.data();
@@ -805,11 +888,10 @@ export async function runRulesFirstImport(
             const subRef = doc(workRef, 'submissions', row.id);
             const studentRef = checkGlobal ? doc(db, 'students', row.id) : null;
             const [rosterSnap, subSnap, studentSnap] = await Promise.all([
-              tx.get(rosterRef),
-              tx.get(subRef),
-              studentRef ? tx.get(studentRef) : Promise.resolve(null),
+              countRead(tx.get(rosterRef)),
+              countRead(tx.get(subRef)),
+              studentRef ? countRead(tx.get(studentRef)) : Promise.resolve(null),
             ]);
-            chunkReads += studentRef ? 3 : 2;
             return { row, subRef, rosterSnap, subSnap, studentSnap };
           }),
         );
@@ -891,21 +973,18 @@ export async function runRulesFirstImport(
       // Stop immediately on partial failure; remaining chunks stay 'not-started'.
       break;
     } finally {
-      // Count client reads even when a chunk fails or retries.
-      clientReads += chunkReads;
+      observedClientReads += chunkReads;
     }
   }
 
   const summary = summarizeExecutionRows(records);
   const chunksNotStarted = chunks.length - chunksCommitted - chunksFailed;
-  const status: ImportRunResult['status'] =
-    chunksFailed === 0 ? 'completed' : summary.committed > 0 ? 'partial-failure' : 'failed';
   const portalStatuses = initPortalStatuses(records, portalEnabled);
   const portalStatus = deriveOverallPortalStatus(records, portalStatuses, portalEnabled);
 
   return {
     operationId: input.operationId,
-    status,
+    status: deriveRunStatus(records, chunksFailed > 0),
     stoppedAtChunk,
     stopReason,
     skippedUnchangedRows,
@@ -915,7 +994,8 @@ export async function runRulesFirstImport(
       chunksCommitted,
       chunksFailed,
       chunksNotStarted,
-      clientReads,
+      observedClientReads,
+      clientReads: observedClientReads,
       sourceWrites,
     },
     portalStatus,
@@ -1022,6 +1102,7 @@ export async function reconcileRulesFirstImport(
             ...row,
             status: classified.status,
             reason: classified.reason,
+            evidenceAnomaly: classified.evidenceAnomaly ?? row.evidenceAnomaly,
             observed: classified.observed,
           };
         } catch {
