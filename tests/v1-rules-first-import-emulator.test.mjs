@@ -1,5 +1,5 @@
 // Firestore Rules Emulator acceptance tests for V1.1 Rules-first Import (SYNTHETIC_ONLY).
-// Exercises unmodified firestore.rules against demo-gradeflow loopback emulator.
+// Exercises unmodified firestore.rules against isolated demo-gradeflow-rules-first-import emulator project.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -15,10 +15,14 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {
+  acknowledgeReviewRow,
   auditIdForOperation,
+  mergeResumeResults,
   parseLiveSubmission,
+  pendingPortalStudentIds,
   reconcileRulesFirstImport,
   runRulesFirstImport,
+  syncPortalStatusesAfterReconcile,
 } from '../lib/v1-rules-first-import.ts';
 
 let env;
@@ -84,14 +88,14 @@ after(async () => {
   await env?.cleanup();
 });
 
-test('creates 40 synthetic scores (5 chunks of 8) and updates 40 scores (14 chunks of 3) under unmodified firestore.rules', async () => {
+test('creates 40 synthetic scores (5 chunks of 8), updates 40 scores (14 chunks of 3), and skips direct unchanged update without creating extra history', async () => {
   const workId = 'W_40';
   await seedBase(workId, 40, 20);
   const teacher = clientDb('teacher1');
 
   const createRows = Array.from({ length: 40 }, (_, i) => ({
     id: `SYN_${String(i + 1).padStart(3, '0')}`,
-    score: i % 21, // includes 0 and 20
+    score: i % 21,
     expected: null,
   }));
 
@@ -114,12 +118,31 @@ test('creates 40 synthetic scores (5 chunks of 8) and updates 40 scores (14 chun
   assert.equal(createRes.telemetry.sourceWrites, 40);
   assert.equal(createRes.portalStatus, 'disabled');
 
-  // Verify 0 score preserved on SYN_001 (index 0 -> score 0)
+  // Verify 0 score preserved on SYN_001
   const firstSnap = await getDoc(doc(teacher, 'teachingAssignments', COURSE_ID, 'work', workId, 'submissions', 'SYN_001'));
   assert.equal(firstSnap.data()?.score, 0);
   assert.equal(firstSnap.data()?.submitted, true);
 
-  // Read live revisions and update all 40 scores in chunks of 3 (14 chunks)
+  // Direct call with unchanged score MUST skip write and create zero history
+  const noopRes = await runRulesFirstImport(teacher, {
+    actor: 'teacher1',
+    courseId: COURSE_ID,
+    workId,
+    roomId: ROOM_ID,
+    subjectId: SUBJECT_ID,
+    termId: TERM_ID,
+    maxScore: 20,
+    operationId: 'op_noop_check',
+    allowUpdates: true,
+    rows: [{ id: 'SYN_001', score: 0, expected: parseLiveSubmission(firstSnap.data()) }],
+  });
+  assert.equal(noopRes.status, 'completed');
+  assert.equal(noopRes.skippedUnchangedRows, 1);
+  assert.equal(noopRes.telemetry.sourceWrites, 0);
+  const noopHist = await getDocs(collection(teacher, 'teachingAssignments', COURSE_ID, 'work', workId, 'submissions', 'SYN_001', 'history'));
+  assert.equal(noopHist.size, 0);
+
+  // Update all 40 scores in chunks of 3 (14 chunks)
   const updateRows = await Promise.all(
     createRows.map(async (r) => {
       const snap = await getDoc(doc(teacher, 'teachingAssignments', COURSE_ID, 'work', workId, 'submissions', r.id));
@@ -154,7 +177,6 @@ test('creates 40 synthetic scores (5 chunks of 8) and updates 40 scores (14 chun
   assert.equal(updateRes.telemetry.sourceWrites, 80);
   assert.equal(updateRes.portalStatus, 'pending');
 
-  // Verify paired immutable history exists with deterministic auditId
   const histSnap = await getDoc(
     doc(
       teacher,
@@ -173,7 +195,7 @@ test('creates 40 synthetic scores (5 chunks of 8) and updates 40 scores (14 chun
   assert.equal(histSnap.data()?.afterScore, 1);
 });
 
-test('stops immediately on partial failure, reconciles lost-response create as REVIEW_REQUIRED, and resumes only not-started rows', async () => {
+test('RFI-02: stops on partial failure, reconciles lost-response create as REVIEW_REQUIRED, acknowledges review, and resumes with SAME operationId + merge', async () => {
   const workId = 'W_PARTIAL';
   await seedBase(workId, 20, 20);
   const teacher = clientDb('teacher1');
@@ -184,7 +206,6 @@ test('stops immediately on partial failure, reconciles lost-response create as R
     expected: null,
   }));
 
-  // Chunk 0 (8 rows) commits; Chunk 1 (8 rows) commits THEN loses response; Chunk 2 (4 rows) must NOT start.
   const firstRun = await runRulesFirstImport(
     teacher,
     {
@@ -200,6 +221,7 @@ test('stops immediately on partial failure, reconciles lost-response create as R
       rows,
     },
     {
+      portalEnabled: true,
       afterChunkCommit: (chunk) => {
         if (chunk.index === 1) throw Error('simulated-network-drop-after-commit');
       },
@@ -211,43 +233,57 @@ test('stops immediately on partial failure, reconciles lost-response create as R
   assert.equal(firstRun.summary.committed, 8);
   assert.equal(firstRun.summary.unknown, 8);
   assert.equal(firstRun.summary.notStarted, 4);
+  // RFI-08: reads from failed/uncertain chunk 1 were still counted
+  assert.ok(firstRun.telemetry.clientReads >= 2 * (3 + 8 * 2));
 
   const reconciled = await reconcileRulesFirstImport(
     teacher,
-    { courseId: COURSE_ID, workId },
+    { actor: 'teacher1', courseId: COURSE_ID, workId },
     'op_lost_create',
     firstRun.rows,
   );
-
-  // Ambiguous creates from chunk 1 MUST be review-required (NOT auto-retried, NOT silently assumed)
   assert.equal(reconciled.summary.committed, 8);
   assert.equal(reconciled.summary.reviewRequired, 8);
   assert.equal(reconciled.summary.notStarted, 4);
   assert.equal(reconciled.resumableRows.length, 4);
 
-  // Resuming only confirmed not-started rows commits chunk 2 cleanly
-  const resumeRes = await runRulesFirstImport(teacher, {
-    actor: 'teacher1',
-    courseId: COURSE_ID,
-    workId,
-    roomId: ROOM_ID,
-    subjectId: SUBJECT_ID,
-    termId: TERM_ID,
-    maxScore: 20,
-    operationId: 'op_lost_create_resume',
-    allowUpdates: false,
-    rows: reconciled.resumableRows,
-  });
-  assert.equal(resumeRes.status, 'completed');
-  assert.equal(resumeRes.summary.committed, 4);
+  // User inspects and explicitly acknowledges each REVIEW_REQUIRED row (no write, no fake history)
+  let stateAfterReview = { ...firstRun, rows: reconciled.rows, summary: reconciled.summary };
+  for (const r of reconciled.rows.filter((x) => x.status === 'review-required')) {
+    stateAfterReview = acknowledgeReviewRow(stateAfterReview, r.id, true);
+  }
+  assert.equal(stateAfterReview.summary.reviewRequired, 0);
+  assert.equal(stateAfterReview.summary.reviewedAccepted, 8);
+
+  // Resume using SAME operationId and merge cumulative state
+  const resumeRes = await runRulesFirstImport(
+    teacher,
+    {
+      actor: 'teacher1',
+      courseId: COURSE_ID,
+      workId,
+      roomId: ROOM_ID,
+      subjectId: SUBJECT_ID,
+      termId: TERM_ID,
+      maxScore: 20,
+      operationId: 'op_lost_create',
+      allowUpdates: false,
+      rows: reconciled.resumableRows,
+    },
+    { portalEnabled: true },
+  );
+  const merged = mergeResumeResults(stateAfterReview, resumeRes, true);
+  assert.equal(merged.status, 'completed');
+  assert.equal(merged.summary.committed, 12); // 8 initial + 4 resumed
+  assert.equal(merged.summary.reviewedAccepted, 8); // preserved!
+  assert.equal(merged.summary.notStarted, 0);
 });
 
-test('reconciles lost-response update as proven committed via history/import_<opId> and blocks concurrent edit', async () => {
+test('RFI-03 & RFI-06: verifies 5-field history proof on lost-response update, enqueues reconciled commits for Portal Sync, fails closed on read error and tampered history', async () => {
   const workId = 'W_UPD_LOST';
   await seedBase(workId, 6, 20);
   const teacher = clientDb('teacher1');
 
-  // Seed initial submissions
   await runRulesFirstImport(teacher, {
     actor: 'teacher1',
     courseId: COURSE_ID,
@@ -273,7 +309,6 @@ test('reconciles lost-response update as proven committed via history/import_<op
     }),
   );
 
-  // Simulate lost response after chunk 0 (3 updates) committed
   const run1 = await runRulesFirstImport(
     teacher,
     {
@@ -289,6 +324,7 @@ test('reconciles lost-response update as proven committed via history/import_<op
       rows,
     },
     {
+      portalEnabled: true,
       afterChunkCommit: (chunk) => {
         if (chunk.index === 0) throw Error('lost-update-response');
       },
@@ -297,7 +333,7 @@ test('reconciles lost-response update as proven committed via history/import_<op
   assert.equal(run1.summary.unknown, 3);
   assert.equal(run1.summary.notStarted, 3);
 
-  // Meanwhile, another device edits SYN_004 (which was in not-started chunk 1)
+  // Another device edits SYN_004 in chunk 1
   const sub4 = doc(teacher, 'teachingAssignments', COURSE_ID, 'work', workId, 'submissions', 'SYN_004');
   const h4 = doc(sub4, 'history', 'manual_iphone_edit');
   const b = writeBatch(teacher);
@@ -305,21 +341,57 @@ test('reconciles lost-response update as proven committed via history/import_<op
   b.set(sub4, { studentId: 'SYN_004', submitted: true, score: 18, auditId: 'manual_iphone_edit', updatedBy: 'teacher1', updatedAt: serverTimestamp() });
   await b.commit();
 
+  // First: simulate offline/unavailable read on SYN_005 -> MUST stay unknown (fail closed, never not-started)
+  const failClosedReconcile = await reconcileRulesFirstImport(
+    teacher,
+    { actor: 'teacher1', courseId: COURSE_ID, workId },
+    'op_upd_lost',
+    run1.rows,
+    {
+      beforeRowRead: (sid) => {
+        if (sid === 'SYN_005') throw Error('simulated-offline-read');
+      },
+    },
+  );
+  const syn5 = failClosedReconcile.rows.find((r) => r.id === 'SYN_005');
+  assert.equal(syn5?.status, 'unknown');
+  assert.equal(syn5?.reason, 'reconcile-read-unavailable');
+
+  // Second: tamper SYN_003 history evidence (wrong afterScore) -> MUST classify as review-required!
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await updateDoc(
+      doc(
+        ctx.firestore(),
+        'teachingAssignments',
+        COURSE_ID,
+        'work',
+        workId,
+        'submissions',
+        'SYN_003',
+        'history',
+        auditIdForOperation('op_upd_lost'),
+      ),
+      { afterScore: 14 },
+    );
+  });
+
   const reconciled = await reconcileRulesFirstImport(
     teacher,
-    { courseId: COURSE_ID, workId },
+    { actor: 'teacher1', courseId: COURSE_ID, workId },
     'op_upd_lost',
     run1.rows,
   );
-  // Chunk 0 proven committed via history/import_op_upd_lost; SYN_004 flagged conflict; SYN_005 & SYN_006 resumable
-  assert.equal(reconciled.summary.committed, 3);
+  // SYN_001 & SYN_002 proven committed by full 5-field history; SYN_003 flagged review-required (mismatch); SYN_004 conflict; SYN_005 & SYN_006 resumable
+  assert.equal(reconciled.summary.committed, 2);
+  assert.equal(reconciled.summary.reviewRequired, 1);
+  assert.equal(reconciled.rows.find((r) => r.id === 'SYN_003')?.reason, 'history-evidence-mismatch');
   assert.equal(reconciled.summary.conflict, 1);
   assert.equal(reconciled.summary.notStarted, 2);
   assert.deepEqual(reconciled.resumableRows.map((r) => r.id), ['SYN_005', 'SYN_006']);
 
-  // Verify SYN_004's manual edit (18) was NOT overwritten and SYN_001 has exactly 1 history doc
-  const hist1 = await getDocs(collection(teacher, 'teachingAssignments', COURSE_ID, 'work', workId, 'submissions', 'SYN_001', 'history'));
-  assert.equal(hist1.size, 1);
+  // RFI-03: Newly reconciled committed rows (SYN_001, SYN_002) MUST enter Portal Sync queue!
+  const nextPortal = syncPortalStatusesAfterReconcile(run1.portalStatuses, reconciled.rows, true);
+  assert.deepEqual(pendingPortalStudentIds(reconciled.rows, nextPortal, true), ['SYN_001', 'SYN_002']);
 });
 
 test('withdrawal matrix: blocks roster-inactive for all roles and blocks global-inactive+roster-active for admin check', async () => {
@@ -327,20 +399,15 @@ test('withdrawal matrix: blocks roster-inactive for all roles and blocks global-
   await seedBase(workId, 4, 20);
   await env.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
-    // SYN_001: global active, roster active (allowed)
-    // SYN_002: global active, roster inactive (denied)
     await updateDoc(doc(db, 'teachingAssignments', COURSE_ID, 'roster', 'SYN_002'), { active: false });
-    // SYN_003: global inactive, roster inactive (denied)
     await updateDoc(doc(db, 'students', 'SYN_003'), { active: false });
     await updateDoc(doc(db, 'teachingAssignments', COURSE_ID, 'roster', 'SYN_003'), { active: false });
-    // SYN_004: global inactive, roster STILL active (high-priority gap!)
     await updateDoc(doc(db, 'students', 'SYN_004'), { active: false });
   });
 
   const owner = clientDb('owner1');
   const teacher = clientDb('teacher1');
 
-  // SYN_001 allowed
   const ok = await runRulesFirstImport(owner, {
     actor: 'owner1',
     courseId: COURSE_ID,
@@ -356,7 +423,6 @@ test('withdrawal matrix: blocks roster-inactive for all roles and blocks global-
   });
   assert.equal(ok.status, 'completed');
 
-  // SYN_002 and SYN_003 denied for teacher and owner
   for (const sid of ['SYN_002', 'SYN_003']) {
     const denied = await runRulesFirstImport(teacher, {
       actor: 'teacher1',
@@ -372,9 +438,10 @@ test('withdrawal matrix: blocks roster-inactive for all roles and blocks global-
     });
     assert.equal(denied.status, 'failed');
     assert.equal(denied.stopReason, 'inactive roster');
+    // RFI-08: reads counted even on failed chunk
+    assert.ok(denied.telemetry.clientReads > 0);
   }
 
-  // SYN_004 (global inactive + roster active): blocked when checkGlobalStudentActive is true (owner/admin)!
   const blockedGlobal = await runRulesFirstImport(owner, {
     actor: 'owner1',
     courseId: COURSE_ID,
@@ -390,6 +457,7 @@ test('withdrawal matrix: blocks roster-inactive for all roles and blocks global-
   });
   assert.equal(blockedGlobal.status, 'failed');
   assert.equal(blockedGlobal.stopReason, 'global student inactive');
+  assert.ok(blockedGlobal.telemetry.clientReads > 0);
   const snap4 = await getDoc(doc(owner, 'teachingAssignments', COURSE_ID, 'work', workId, 'submissions', 'SYN_004'));
   assert.equal(snap4.exists(), false);
 });
@@ -398,35 +466,25 @@ test('negative auth: other teacher, suspended teacher, and archived course are d
   const workId = 'W_NEG';
   await seedBase(workId, 2, 20);
 
-  const other = await runRulesFirstImport(clientDb('teacher2'), {
-    actor: 'teacher2',
-    courseId: COURSE_ID,
-    workId,
-    roomId: ROOM_ID,
-    subjectId: SUBJECT_ID,
-    termId: TERM_ID,
-    maxScore: 20,
-    operationId: 'op_other',
-    allowUpdates: false,
-    rows: [{ id: 'SYN_001', score: 10, expected: null }],
-  });
-  assert.equal(other.status, 'failed');
+  for (const [uid, opId] of [
+    ['teacher2', 'op_other'],
+    ['suspended1', 'op_susp'],
+  ]) {
+    const res = await runRulesFirstImport(clientDb(uid), {
+      actor: uid,
+      courseId: COURSE_ID,
+      workId,
+      roomId: ROOM_ID,
+      subjectId: SUBJECT_ID,
+      termId: TERM_ID,
+      maxScore: 20,
+      operationId: opId,
+      allowUpdates: false,
+      rows: [{ id: 'SYN_001', score: 10, expected: null }],
+    });
+    assert.equal(res.status, 'failed');
+  }
 
-  const suspended = await runRulesFirstImport(clientDb('suspended1'), {
-    actor: 'suspended1',
-    courseId: COURSE_ID,
-    workId,
-    roomId: ROOM_ID,
-    subjectId: SUBJECT_ID,
-    termId: TERM_ID,
-    maxScore: 20,
-    operationId: 'op_susp',
-    allowUpdates: false,
-    rows: [{ id: 'SYN_001', score: 10, expected: null }],
-  });
-  assert.equal(suspended.status, 'failed');
-
-  // Archive course and verify teacher1 is denied
   await env.withSecurityRulesDisabled(async (ctx) => {
     await updateDoc(doc(ctx.firestore(), 'teachingAssignments', COURSE_ID), { active: false });
   });

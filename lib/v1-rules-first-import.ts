@@ -2,7 +2,6 @@
 // Uses standard Firebase Web SDK under unmodified firestore.rules — no Admin SDK, WIF/OIDC, or new Server API.
 import {
   doc,
-  getDoc,
   getDocFromServer,
   runTransaction,
   serverTimestamp,
@@ -15,8 +14,10 @@ export const MAX_CREATE_CHUNK_SIZE = 10;
 export const DEFAULT_UPDATE_CHUNK_SIZE = 3;
 export const MAX_UPDATE_CHUNK_SIZE = 4;
 export const MAX_IMPORT_ROWS = 500;
+export const DEFAULT_RECONCILE_CONCURRENCY = 10;
 export const IMPORT_AUDIT_PREFIX = 'import_';
 export const PORTAL_PROJECTION_READ_CAP = 449;
+export const PORTAL_LOOKUP_OVERHEAD_READS = 15;
 export const FREE_DAILY_READ_LIMIT = 50_000;
 export const FREE_DAILY_WRITE_LIMIT = 20_000;
 
@@ -67,9 +68,19 @@ export type RowExecutionStatus =
   | 'not-started'
   | 'committed'
   | 'review-required'
+  | 'reviewed-accepted'
   | 'conflict'
   | 'failed'
   | 'unknown';
+
+export type HistoryEvidence = {
+  exists: boolean;
+  actor?: string | null;
+  beforeScore?: number | null;
+  beforeSubmitted?: boolean;
+  afterScore?: number | null;
+  afterSubmitted?: boolean;
+};
 
 export type ObservedSubmission = {
   exists: boolean;
@@ -78,7 +89,11 @@ export type ObservedSubmission = {
   auditId?: string | null;
   updatedBy?: string | null;
   updatedAt?: RevisionTimestamp | null;
-  historyForOperationExists?: boolean;
+  history?: HistoryEvidence;
+  /** True when the operation's exact history evidence proves this operation committed previously. */
+  committedPreviously?: boolean;
+  /** True when the current live score still matches the imported target score. */
+  currentScoreMatches?: boolean;
 };
 
 export type RowExecutionRecord = {
@@ -95,22 +110,26 @@ export type RowExecutionRecord = {
 export type ImportQuotaEstimate = {
   createRows: number;
   updateRows: number;
+  skippedUnchangedRows: number;
   totalChunks: number;
   estimatedClientReads: number;
   estimatedSourceWrites: number;
   estimatedPortalWritesUpperBound: number;
   estimatedPortalReadsWorstCase: number;
+  portalLookupOverheadReads: typeof PORTAL_LOOKUP_OVERHEAD_READS;
   freeDailyReadLimit: typeof FREE_DAILY_READ_LIMIT;
   freeDailyWriteLimit: typeof FREE_DAILY_WRITE_LIMIT;
   portalReadWarning: boolean;
 };
 
-export type PortalSyncStatus = 'disabled' | 'pending' | 'synced' | 'failed';
+export type PortalStudentStatus = 'disabled' | 'pending' | 'acknowledged' | 'failed';
+export type PortalSyncStatus = 'disabled' | 'pending' | 'acknowledged' | 'failed';
 
 export type ImportExecutionSummary = {
   total: number;
   committed: number;
   reviewRequired: number;
+  reviewedAccepted: number;
   conflict: number;
   unknown: number;
   failed: number;
@@ -122,6 +141,7 @@ export type ImportRunResult = {
   status: 'completed' | 'partial-failure' | 'failed';
   stoppedAtChunk: number | null;
   stopReason?: string;
+  skippedUnchangedRows: number;
   rows: RowExecutionRecord[];
   summary: ImportExecutionSummary;
   telemetry: {
@@ -132,6 +152,7 @@ export type ImportRunResult = {
     sourceWrites: number;
   };
   portalStatus: PortalSyncStatus;
+  portalStatuses: Record<string, PortalStudentStatus>;
 };
 
 export type ImportProgressEvent = {
@@ -151,9 +172,16 @@ export type RunRulesFirstImportOptions = {
   afterChunkCommit?: (chunk: ImportChunk) => Promise<void> | void;
 };
 
+export type ReconcileRulesFirstOptions = {
+  concurrency?: number;
+  /** Test-only hook to simulate server read failure during reconciliation. */
+  beforeRowRead?: (studentId: string) => Promise<void> | void;
+};
+
 export type PortalSyncResult = {
-  status: 'disabled' | 'synced' | 'failed';
-  attempted: number;
+  status: 'disabled' | 'acknowledged' | 'failed';
+  attemptedIds: string[];
+  acknowledgedIds: string[];
   failedIds: string[];
 };
 
@@ -216,6 +244,14 @@ export function sameExpectedSubmission(a: ExpectedSubmission, b: ExpectedSubmiss
   );
 }
 
+export function isUnchangedUpdateRow(row: ChunkImportRow): boolean {
+  return (
+    row.expected !== null &&
+    row.expected.submitted === true &&
+    row.expected.score === row.score
+  );
+}
+
 function validateChunkSizes(createChunkSize?: number, updateChunkSize?: number) {
   const createSize = createChunkSize ?? DEFAULT_CREATE_CHUNK_SIZE;
   const updateSize = updateChunkSize ?? DEFAULT_UPDATE_CHUNK_SIZE;
@@ -273,7 +309,9 @@ export function validateRulesFirstInput(input: RulesFirstImportInput) {
     }
     seen.add(row.id);
     if (row.expected !== null) {
-      if (!input.allowUpdates) throw Error('updates require explicit confirmation');
+      if (!input.allowUpdates && !isUnchangedUpdateRow(row)) {
+        throw Error('updates require explicit confirmation');
+      }
       const prior = row.expected;
       const ts = parseRevisionTimestamp(prior.updatedAt);
       const validPriorScore =
@@ -299,12 +337,14 @@ export function validateRulesFirstInput(input: RulesFirstImportInput) {
 export function estimateImportQuota({
   createRows,
   updateRows,
+  skippedUnchangedRows = 0,
   createChunkSize = DEFAULT_CREATE_CHUNK_SIZE,
   updateChunkSize = DEFAULT_UPDATE_CHUNK_SIZE,
   checkGlobalStudentActive = false,
 }: {
   createRows: number;
   updateRows: number;
+  skippedUnchangedRows?: number;
   createChunkSize?: number;
   updateChunkSize?: number;
   checkGlobalStudentActive?: boolean;
@@ -314,22 +354,25 @@ export function estimateImportQuota({
   const updateChunks = Math.ceil(updateRows / updateSize);
   const totalChunks = createChunks + updateChunks;
   const totalRows = createRows + updateRows;
-  // Per chunk: course + work + profile (3 reads); per row: roster + submission (+ student if admin check)
+  // Direct client transaction reads only (excludes Rules-dependent reads, retries, Scanner listeners, and reconcile reads).
   const readsPerRow = checkGlobalStudentActive ? 3 : 2;
   const estimatedClientReads = totalChunks * 3 + totalRows * readsPerRow;
-  // Create writes 1 doc (submission); Update writes 2 docs (submission + history)
+  // Create writes 1 doc (submission); Update writes 2 docs (submission + history).
   const estimatedSourceWrites = createRows + updateRows * 2;
   const estimatedPortalWritesUpperBound = totalRows;
-  // Worst case from lib/student-auto-sync.ts: creating a new projection reads up to 449 existing works + ~10 lookup docs
-  const estimatedPortalReadsWorstCase = totalRows * (PORTAL_PROJECTION_READ_CAP + 10);
+  // Worst case from lib/student-auto-sync.ts: new projection may scan up to 449 works + ~15 lookup docs.
+  const estimatedPortalReadsWorstCase =
+    totalRows * (PORTAL_PROJECTION_READ_CAP + PORTAL_LOOKUP_OVERHEAD_READS);
   return {
     createRows,
     updateRows,
+    skippedUnchangedRows,
     totalChunks,
     estimatedClientReads,
     estimatedSourceWrites,
     estimatedPortalWritesUpperBound,
     estimatedPortalReadsWorstCase,
+    portalLookupOverheadReads: PORTAL_LOOKUP_OVERHEAD_READS,
     freeDailyReadLimit: FREE_DAILY_READ_LIMIT,
     freeDailyWriteLimit: FREE_DAILY_WRITE_LIMIT,
     portalReadWarning: estimatedPortalReadsWorstCase >= FREE_DAILY_READ_LIMIT * 0.5,
@@ -338,11 +381,24 @@ export function estimateImportQuota({
 
 export function planRulesFirstChunks(input: RulesFirstImportInput): {
   chunks: ImportChunk[];
+  skippedUnchangedRows: number;
   quota: ImportQuotaEstimate;
 } {
   const { createSize, updateSize } = validateRulesFirstInput(input);
-  const creates = input.rows.filter((r) => r.expected === null);
-  const updates = input.rows.filter((r) => r.expected !== null);
+  const creates: ChunkImportRow[] = [];
+  const updates: ChunkImportRow[] = [];
+  let skippedUnchangedRows = 0;
+
+  for (const row of input.rows) {
+    if (row.expected === null) {
+      creates.push(row);
+    } else if (isUnchangedUpdateRow(row)) {
+      skippedUnchangedRows++;
+    } else {
+      updates.push(row);
+    }
+  }
+
   const chunks: ImportChunk[] = [];
   for (let i = 0; i < creates.length; i += createSize) {
     chunks.push({ index: chunks.length, kind: 'create', rows: creates.slice(i, i + createSize) });
@@ -353,11 +409,12 @@ export function planRulesFirstChunks(input: RulesFirstImportInput): {
   const quota = estimateImportQuota({
     createRows: creates.length,
     updateRows: updates.length,
+    skippedUnchangedRows,
     createChunkSize: createSize,
     updateChunkSize: updateSize,
     checkGlobalStudentActive: input.checkGlobalStudentActive === true,
   });
-  return { chunks, quota };
+  return { chunks, skippedUnchangedRows, quota };
 }
 
 export function summarizeExecutionRows(rows: RowExecutionRecord[]): ImportExecutionSummary {
@@ -365,6 +422,7 @@ export function summarizeExecutionRows(rows: RowExecutionRecord[]): ImportExecut
     total: rows.length,
     committed: 0,
     reviewRequired: 0,
+    reviewedAccepted: 0,
     conflict: 0,
     unknown: 0,
     failed: 0,
@@ -373,6 +431,7 @@ export function summarizeExecutionRows(rows: RowExecutionRecord[]): ImportExecut
   for (const row of rows) {
     if (row.status === 'committed') summary.committed++;
     else if (row.status === 'review-required') summary.reviewRequired++;
+    else if (row.status === 'reviewed-accepted') summary.reviewedAccepted++;
     else if (row.status === 'conflict') summary.conflict++;
     else if (row.status === 'unknown') summary.unknown++;
     else if (row.status === 'failed') summary.failed++;
@@ -381,34 +440,229 @@ export function summarizeExecutionRows(rows: RowExecutionRecord[]): ImportExecut
   return summary;
 }
 
+export function hasUnresolvedOperation(rows: RowExecutionRecord[]): boolean {
+  return rows.some(
+    (row) =>
+      row.status === 'unknown' ||
+      row.status === 'conflict' ||
+      row.status === 'review-required' ||
+      row.status === 'not-started' ||
+      row.status === 'failed',
+  );
+}
+
 export function extractResumableRows(rows: RowExecutionRecord[]): ChunkImportRow[] {
   return rows
     .filter((row) => row.status === 'not-started')
     .map((row) => ({ id: row.id, score: row.score, expected: row.expected }));
 }
 
+export function deriveOverallPortalStatus(
+  rows: RowExecutionRecord[],
+  portalStatuses: Record<string, PortalStudentStatus>,
+  portalEnabled: boolean,
+): PortalSyncStatus {
+  if (!portalEnabled) return 'disabled';
+  const committedIds = rows.filter((r) => r.status === 'committed').map((r) => r.id);
+  if (committedIds.length === 0) return 'acknowledged';
+  if (committedIds.some((id) => portalStatuses[id] === 'failed')) return 'failed';
+  if (committedIds.some((id) => portalStatuses[id] !== 'acknowledged')) return 'pending';
+  return 'acknowledged';
+}
+
+export function initPortalStatuses(
+  rows: RowExecutionRecord[],
+  portalEnabled: boolean,
+): Record<string, PortalStudentStatus> {
+  const statuses: Record<string, PortalStudentStatus> = {};
+  for (const row of rows) {
+    if (row.status === 'committed') {
+      statuses[row.id] = portalEnabled ? 'pending' : 'disabled';
+    }
+  }
+  return statuses;
+}
+
+export function syncPortalStatusesAfterReconcile(
+  current: Record<string, PortalStudentStatus>,
+  rows: RowExecutionRecord[],
+  portalEnabled: boolean,
+): Record<string, PortalStudentStatus> {
+  const next: Record<string, PortalStudentStatus> = { ...current };
+  for (const row of rows) {
+    if (row.status !== 'committed') continue;
+    if (!portalEnabled) {
+      next[row.id] = 'disabled';
+    } else if (next[row.id] !== 'acknowledged') {
+      next[row.id] = next[row.id] === 'failed' ? 'failed' : 'pending';
+    }
+  }
+  return next;
+}
+
+export function pendingPortalStudentIds(
+  rows: RowExecutionRecord[],
+  portalStatuses: Record<string, PortalStudentStatus>,
+  portalEnabled: boolean,
+): string[] {
+  if (!portalEnabled) return [];
+  return rows
+    .filter((r) => r.status === 'committed' && portalStatuses[r.id] !== 'acknowledged')
+    .map((r) => r.id);
+}
+
+export function applyPortalSyncResult(
+  current: Record<string, PortalStudentStatus>,
+  syncResult: PortalSyncResult,
+): Record<string, PortalStudentStatus> {
+  if (syncResult.status === 'disabled') return { ...current };
+  const next: Record<string, PortalStudentStatus> = { ...current };
+  for (const id of syncResult.acknowledgedIds) next[id] = 'acknowledged';
+  for (const id of syncResult.failedIds) next[id] = 'failed';
+  return next;
+}
+
+export function mergeResumeResults(
+  previous: ImportRunResult,
+  resumed: ImportRunResult,
+  portalEnabled: boolean,
+): ImportRunResult {
+  if (previous.operationId !== resumed.operationId) {
+    throw Error('resume operationId mismatch');
+  }
+  const resumedById = new Map(resumed.rows.map((r) => [r.id, r]));
+  const mergedRows = previous.rows.map((row) => {
+    const updated = resumedById.get(row.id);
+    if (!updated) return row;
+    return {
+      ...updated,
+      chunkIndex: row.chunkIndex,
+    };
+  });
+  const summary = summarizeExecutionRows(mergedRows);
+  const portalStatuses = syncPortalStatusesAfterReconcile(
+    previous.portalStatuses,
+    mergedRows,
+    portalEnabled,
+  );
+  const status: ImportRunResult['status'] =
+    resumed.status === 'completed' && !hasUnresolvedOperation(mergedRows)
+      ? 'completed'
+      : summary.committed > 0
+        ? 'partial-failure'
+        : 'failed';
+
+  return {
+    operationId: previous.operationId,
+    status,
+    stoppedAtChunk: resumed.stoppedAtChunk,
+    stopReason: resumed.stopReason,
+    skippedUnchangedRows: previous.skippedUnchangedRows + resumed.skippedUnchangedRows,
+    rows: mergedRows,
+    summary,
+    telemetry: {
+      chunksCommitted: previous.telemetry.chunksCommitted + resumed.telemetry.chunksCommitted,
+      chunksFailed: previous.telemetry.chunksFailed + resumed.telemetry.chunksFailed,
+      chunksNotStarted: resumed.telemetry.chunksNotStarted,
+      clientReads: previous.telemetry.clientReads + resumed.telemetry.clientReads,
+      sourceWrites: previous.telemetry.sourceWrites + resumed.telemetry.sourceWrites,
+    },
+    portalStatuses,
+    portalStatus: deriveOverallPortalStatus(mergedRows, portalStatuses, portalEnabled),
+  };
+}
+
+export function acknowledgeReviewRow(
+  result: ImportRunResult,
+  studentId: string,
+  portalEnabled: boolean,
+): ImportRunResult {
+  const rows = result.rows.map((row) =>
+    row.id === studentId && row.status === 'review-required'
+      ? { ...row, status: 'reviewed-accepted' as const, reason: 'accepted-live-value-by-user' }
+      : row,
+  );
+  const summary = summarizeExecutionRows(rows);
+  const status: ImportRunResult['status'] = !hasUnresolvedOperation(rows)
+    ? 'completed'
+    : summary.committed > 0
+      ? 'partial-failure'
+      : result.status;
+  return {
+    ...result,
+    status,
+    rows,
+    summary,
+    portalStatus: deriveOverallPortalStatus(rows, result.portalStatuses, portalEnabled),
+  };
+}
+
+export function historyEvidenceMatches(
+  row: Pick<RowExecutionRecord, 'score' | 'expected'>,
+  actor: string,
+  history?: HistoryEvidence,
+): boolean {
+  if (!row.expected || !history || history.exists !== true) return false;
+  return (
+    history.actor === actor &&
+    history.beforeScore === row.expected.score &&
+    history.beforeSubmitted === row.expected.submitted &&
+    history.afterScore === row.score &&
+    history.afterSubmitted === true
+  );
+}
+
 export function classifyReconciledRow(
   row: Pick<RowExecutionRecord, 'id' | 'kind' | 'score' | 'expected'>,
   operationId: string,
+  actor: string,
   observed: ObservedSubmission,
-): { status: RowExecutionStatus; reason?: string } {
+): { status: RowExecutionStatus; reason?: string; observed: ObservedSubmission } {
+  const currentScoreMatches =
+    observed.exists === true && observed.submitted === true && observed.score === row.score;
+
   if (row.expected === null) {
     if (!observed.exists) {
-      return { status: 'not-started' };
+      return {
+        status: 'not-started',
+        observed: { ...observed, committedPreviously: false, currentScoreMatches: false },
+      };
     }
     // V1 Rules do not allow an auditId on initial create, so an existing record after
     // a lost response cannot be distinguished from a concurrent manual edit on another device.
     return {
       status: 'review-required',
       reason: 'create-outcome-ambiguous-no-audit-id',
+      observed: { ...observed, committedPreviously: undefined, currentScoreMatches },
     };
   }
-  if (observed.historyForOperationExists === true) {
-    return { status: 'committed' };
+
+  const expectedAuditId = auditIdForOperation(operationId);
+  if (historyEvidenceMatches(row, actor, observed.history)) {
+    return {
+      status: 'committed',
+      observed: { ...observed, committedPreviously: true, currentScoreMatches },
+    };
   }
+
+  // If the history doc exists or the submission references our auditId, but evidence does not
+  // match all 5 fields (actor, beforeScore, beforeSubmitted, afterScore, afterSubmitted), fail closed to REVIEW_REQUIRED.
+  if (observed.history?.exists === true || observed.auditId === expectedAuditId) {
+    return {
+      status: 'review-required',
+      reason: 'history-evidence-mismatch',
+      observed: { ...observed, committedPreviously: false, currentScoreMatches },
+    };
+  }
+
   if (!observed.exists) {
-    return { status: 'conflict', reason: 'existing-record-missing' };
+    return {
+      status: 'conflict',
+      reason: 'existing-record-missing',
+      observed: { ...observed, committedPreviously: false, currentScoreMatches: false },
+    };
   }
+
   if (
     typeof observed.submitted === 'boolean' &&
     observed.updatedAt &&
@@ -419,12 +673,17 @@ export function classifyReconciledRow(
       updatedAt: observed.updatedAt,
     })
   ) {
-    return { status: 'not-started' };
+    return {
+      status: 'not-started',
+      observed: { ...observed, committedPreviously: false, currentScoreMatches },
+    };
   }
-  if (observed.auditId === auditIdForOperation(operationId)) {
-    return { status: 'committed' };
-  }
-  return { status: 'conflict', reason: 'stale-revision-changed-elsewhere' };
+
+  return {
+    status: 'conflict',
+    reason: 'stale-revision-changed-elsewhere',
+    observed: { ...observed, committedPreviously: false, currentScoreMatches },
+  };
 }
 
 const DETERMINISTIC_CONFLICT_MESSAGES = new Set([
@@ -460,8 +719,9 @@ export async function runRulesFirstImport(
   input: RulesFirstImportInput,
   options: RunRulesFirstImportOptions = {},
 ): Promise<ImportRunResult> {
-  const { chunks } = planRulesFirstChunks(input);
+  const { chunks, skippedUnchangedRows } = planRulesFirstChunks(input);
   const checkGlobal = input.checkGlobalStudentActive === true;
+  const portalEnabled = options.portalEnabled === true;
   const auditId = auditIdForOperation(input.operationId);
 
   const records: RowExecutionRecord[] = [];
@@ -499,10 +759,10 @@ export async function runRulesFirstImport(
       totalRows: records.length,
     });
 
+    let chunkReads = 0;
     try {
       if (options.beforeChunk) await options.beforeChunk(chunk);
 
-      let chunkReads = 0;
       const chunkWrites = chunk.kind === 'create' ? chunk.rows.length : chunk.rows.length * 2;
 
       await runTransaction(db, async (tx) => {
@@ -610,7 +870,6 @@ export async function runRulesFirstImport(
         }
       });
 
-      clientReads += chunkReads;
       sourceWrites += chunkWrites;
 
       if (options.afterChunkCommit) await options.afterChunkCommit(chunk);
@@ -631,6 +890,9 @@ export async function runRulesFirstImport(
       }
       // Stop immediately on partial failure; remaining chunks stay 'not-started'.
       break;
+    } finally {
+      // Count client reads even when a chunk fails or retries.
+      clientReads += chunkReads;
     }
   }
 
@@ -638,14 +900,15 @@ export async function runRulesFirstImport(
   const chunksNotStarted = chunks.length - chunksCommitted - chunksFailed;
   const status: ImportRunResult['status'] =
     chunksFailed === 0 ? 'completed' : summary.committed > 0 ? 'partial-failure' : 'failed';
-  const portalStatus: PortalSyncStatus =
-    options.portalEnabled !== true ? 'disabled' : summary.committed > 0 ? 'pending' : 'synced';
+  const portalStatuses = initPortalStatuses(records, portalEnabled);
+  const portalStatus = deriveOverallPortalStatus(records, portalStatuses, portalEnabled);
 
   return {
     operationId: input.operationId,
     status,
     stoppedAtChunk,
     stopReason,
+    skippedUnchangedRows,
     rows: records,
     summary,
     telemetry: {
@@ -656,79 +919,125 @@ export async function runRulesFirstImport(
       sourceWrites,
     },
     portalStatus,
+    portalStatuses,
   };
 }
 
-async function readFreshDoc(ref: ReturnType<typeof doc>) {
-  try {
-    return await getDocFromServer(ref);
-  } catch (error) {
-    const code =
-      typeof error === 'object' && error !== null && 'code' in error
-        ? String((error as { code?: unknown }).code ?? '')
-        : '';
-    if (code === 'unimplemented') return getDoc(ref);
-    throw error;
+// Fail closed: recovery reads must come directly from the server with no cache or pending writes.
+async function readFreshServerDoc(ref: ReturnType<typeof doc>) {
+  const snap = await getDocFromServer(ref);
+  if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) {
+    throw Error('reconcile-read-not-fresh');
   }
+  return snap;
 }
 
 export async function reconcileRulesFirstImport(
   db: Firestore,
-  scope: Pick<RulesFirstImportScope, 'courseId' | 'workId'>,
+  scope: Pick<RulesFirstImportScope, 'actor' | 'courseId' | 'workId'>,
   operationId: string,
   rows: RowExecutionRecord[],
+  options: ReconcileRulesFirstOptions = {},
 ): Promise<{
   rows: RowExecutionRecord[];
   summary: ImportExecutionSummary;
   resumableRows: ChunkImportRow[];
   reconcileReads: number;
 }> {
-  if (!isSafeId(scope.courseId) || !isSafeId(scope.workId) || !isSafeId(operationId)) {
+  if (
+    !isSafeId(scope.actor) ||
+    !isSafeId(scope.courseId) ||
+    !isSafeId(scope.workId) ||
+    !isSafeId(operationId)
+  ) {
     throw Error('invalid reconcile arguments');
   }
   const auditId = auditIdForOperation(operationId);
   const workRef = doc(db, 'teachingAssignments', scope.courseId, 'work', scope.workId);
+  const concurrency = Math.max(
+    1,
+    Math.min(20, Math.floor(options.concurrency ?? DEFAULT_RECONCILE_CONCURRENCY)),
+  );
   let reconcileReads = 0;
 
-  const updated = await Promise.all(
-    rows.map(async (row): Promise<RowExecutionRecord> => {
-      if (row.status === 'committed') return row;
-      const subRef = doc(workRef, 'submissions', row.id);
-      const subSnap = await readFreshDoc(subRef);
-      reconcileReads++;
+  const updated: RowExecutionRecord[] = new Array(rows.length);
 
-      let historyForOperationExists = false;
-      if (row.expected !== null && subSnap.exists()) {
-        const histSnap = await readFreshDoc(doc(subRef, 'history', auditId));
-        reconcileReads++;
-        historyForOperationExists = histSnap.exists();
-      }
+  for (let i = 0; i < rows.length; i += concurrency) {
+    const slice = rows.slice(i, i + concurrency);
+    const settled = await Promise.all(
+      slice.map(async (row): Promise<RowExecutionRecord> => {
+        if (row.status === 'committed' || row.status === 'reviewed-accepted') return row;
+        try {
+          if (options.beforeRowRead) await options.beforeRowRead(row.id);
 
-      const data = subSnap.data();
-      const observed: ObservedSubmission = subSnap.exists()
-        ? {
-            exists: true,
-            submitted: typeof data?.submitted === 'boolean' ? data.submitted : undefined,
-            score:
-              data?.score === null || typeof data?.score === 'number'
-                ? (data.score as number | null)
-                : undefined,
-            auditId: typeof data?.auditId === 'string' ? data.auditId : null,
-            updatedBy: typeof data?.updatedBy === 'string' ? data.updatedBy : null,
-            updatedAt: parseRevisionTimestamp(data?.updatedAt),
-            historyForOperationExists,
+          const subRef = doc(workRef, 'submissions', row.id);
+          const subSnap = await readFreshServerDoc(subRef);
+          reconcileReads++;
+
+          let history: HistoryEvidence | undefined;
+          if (row.expected !== null && subSnap.exists()) {
+            const histSnap = await readFreshServerDoc(doc(subRef, 'history', auditId));
+            reconcileReads++;
+            if (histSnap.exists()) {
+              const hd = histSnap.data();
+              history = {
+                exists: true,
+                actor: typeof hd?.actor === 'string' ? hd.actor : null,
+                beforeScore:
+                  hd?.beforeScore === null || typeof hd?.beforeScore === 'number'
+                    ? (hd.beforeScore as number | null)
+                    : undefined,
+                beforeSubmitted:
+                  typeof hd?.beforeSubmitted === 'boolean' ? hd.beforeSubmitted : undefined,
+                afterScore:
+                  hd?.afterScore === null || typeof hd?.afterScore === 'number'
+                    ? (hd.afterScore as number | null)
+                    : undefined,
+                afterSubmitted:
+                  typeof hd?.afterSubmitted === 'boolean' ? hd.afterSubmitted : undefined,
+              };
+            } else {
+              history = { exists: false };
+            }
           }
-        : { exists: false, historyForOperationExists: false };
 
-      const classified = classifyReconciledRow(row, operationId, observed);
-      return {
-        ...row,
-        status: classified.status,
-        reason: classified.reason,
-        observed,
-      };
-    }),
-  );
+          const data = subSnap.data();
+          const observed: ObservedSubmission = subSnap.exists()
+            ? {
+                exists: true,
+                submitted: typeof data?.submitted === 'boolean' ? data.submitted : undefined,
+                score:
+                  data?.score === null || typeof data?.score === 'number'
+                    ? (data.score as number | null)
+                    : undefined,
+                auditId: typeof data?.auditId === 'string' ? data.auditId : null,
+                updatedBy: typeof data?.updatedBy === 'string' ? data.updatedBy : null,
+                updatedAt: parseRevisionTimestamp(data?.updatedAt),
+                history,
+              }
+            : { exists: false, history: { exists: false } };
+
+          const classified = classifyReconciledRow(row, operationId, scope.actor, observed);
+          return {
+            ...row,
+            status: classified.status,
+            reason: classified.reason,
+            observed: classified.observed,
+          };
+        } catch {
+          // Fail closed: keep row as unknown if a fresh server read fails; never guess not-started.
+          return {
+            ...row,
+            status: 'unknown',
+            reason: 'reconcile-read-unavailable',
+          };
+        }
+      }),
+    );
+    for (let j = 0; j < settled.length; j++) {
+      updated[i + j] = settled[j];
+    }
+  }
 
   return {
     rows: updated,
@@ -756,12 +1065,13 @@ export async function syncRulesFirstPortal({
   batchSize?: number;
 }): Promise<PortalSyncResult> {
   if (!portalEnabled) {
-    return { status: 'disabled', attempted: 0, failedIds: [] };
+    return { status: 'disabled', attemptedIds: [], acknowledgedIds: [], failedIds: [] };
   }
   const uniqueIds = [...new Set(studentIds)].filter(isSafeId);
   if (uniqueIds.length === 0) {
-    return { status: 'synced', attempted: 0, failedIds: [] };
+    return { status: 'acknowledged', attemptedIds: [], acknowledgedIds: [], failedIds: [] };
   }
+  const acknowledgedIds: string[] = [];
   const failedIds: string[] = [];
   const step = Math.max(1, Math.min(12, Math.floor(batchSize)));
   for (let i = 0; i < uniqueIds.length; i += step) {
@@ -776,12 +1086,15 @@ export async function syncRulesFirstPortal({
       const outcome = settled[j];
       if (outcome.status === 'rejected' || !outcome.value.ok) {
         failedIds.push(batch[j]);
+      } else {
+        acknowledgedIds.push(batch[j]);
       }
     }
   }
   return {
-    status: failedIds.length === 0 ? 'synced' : 'failed',
-    attempted: uniqueIds.length,
+    status: failedIds.length === 0 ? 'acknowledged' : 'failed',
+    attemptedIds: uniqueIds,
+    acknowledgedIds,
     failedIds,
   };
 }

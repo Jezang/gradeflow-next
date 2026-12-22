@@ -1,5 +1,5 @@
 'use client';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { firebaseServices } from '../../lib/firebase';
 import { syncStudentWork } from '../../lib/student-auto-sync-client';
 import {
@@ -13,18 +13,25 @@ import {
 } from '../../lib/v1-score-import-preview';
 import { parseXlsx } from '../../lib/v1-score-xlsx-browser.mjs';
 import {
+  acknowledgeReviewRow,
+  applyPortalSyncResult,
+  deriveOverallPortalStatus,
   estimateImportQuota,
   extractResumableRows,
+  hasUnresolvedOperation,
+  mergeResumeResults,
+  pendingPortalStudentIds,
   reconcileRulesFirstImport,
   rulesFirstImportEnabled,
   runRulesFirstImport,
+  syncPortalStatusesAfterReconcile,
   syncRulesFirstPortal,
   type ChunkImportRow,
   type ImportProgressEvent,
   type ImportRunResult,
-  type PortalSyncResult,
   type RevisionTimestamp,
   type RowExecutionRecord,
+  type RulesFirstImportScope,
 } from '../../lib/v1-rules-first-import';
 
 export type RulesFirstSubmissionSnapshot = SubmissionRow & {
@@ -47,14 +54,30 @@ export type RulesFirstImportProps = {
   setBusy: (busy: boolean) => void;
 };
 
+type FrozenOperation = {
+  operationId: string;
+  scope: RulesFirstImportScope;
+  allowUpdates: boolean;
+  checkGlobalStudentActive: boolean;
+  result: ImportRunResult;
+};
+
 const ROW_STATUS_LABEL: Record<RowExecutionRecord['status'], string> = {
   committed: 'บันทึกสำเร็จ',
   'review-required': 'ต้องตรวจสอบ (REVIEW_REQUIRED)',
+  'reviewed-accepted': 'ตรวจสอบแล้ว (ยอมรับค่าปัจจุบัน)',
   conflict: 'ข้อมูลเปลี่ยน / ขัดแย้ง',
   failed: 'ปฏิเสธสิทธิ์ / ล้มเหลว',
   unknown: 'ไม่ทราบผล (ต้องตรวจสถานะ)',
   'not-started': 'ยังไม่เริ่ม',
 };
+
+const PREVIEW_STATUS_LABEL = {
+  create: 'สร้างใหม่',
+  update: 'แก้คะแนนเดิม',
+  skip: 'ข้าม',
+  error: 'ข้อผิดพลาด',
+} as const;
 
 function makeOperationId(): string {
   const bytes = new Uint8Array(8);
@@ -72,6 +95,7 @@ export default function RulesFirstScoreImport(props: RulesFirstImportProps) {
 
   const [fileName, setFileName] = useState('');
   const [parsed, setParsed] = useState<ParsedScoreFile | null>(null);
+  const [isParsing, setIsParsing] = useState(false);
   const [idCol, setIdCol] = useState(0);
   const [scoreCol, setScoreCol] = useState(1);
   const [sourceMaxRaw, setSourceMaxRaw] = useState(String(props.targetMax));
@@ -79,15 +103,28 @@ export default function RulesFirstScoreImport(props: RulesFirstImportProps) {
   const [parseError, setParseError] = useState('');
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<ImportProgressEvent | null>(null);
-  const [runResult, setRunResult] = useState<ImportRunResult | null>(null);
-  const [portalSync, setPortalSync] = useState<PortalSyncResult | null>(null);
+  const [activeOp, setActiveOp] = useState<FrozenOperation | null>(null);
   const [statusMessage, setStatusMessage] = useState('');
+
   const runLock = useRef(false);
+  const parseSeqRef = useRef(0);
 
   const subById = useMemo(
     () => new Map(props.submissions.map((s) => [s.id, s])),
     [props.submissions],
   );
+
+  // RFI-05: warn before leaving/reloading while importing or while an unresolved operation is active.
+  const unresolvedOp = activeOp ? hasUnresolvedOperation(activeOp.result.rows) : false;
+  useEffect(() => {
+    if (!running && !unresolvedOp) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [running, unresolvedOp]);
 
   const sourceMax = Number(sourceMaxRaw);
   const preview = useMemo(() => {
@@ -149,47 +186,112 @@ export default function RulesFirstScoreImport(props: RulesFirstImportProps) {
 
   if (!enabled) return null;
 
+  const pendingPortalIds = activeOp
+    ? pendingPortalStudentIds(
+        activeOp.result.rows,
+        activeOp.result.portalStatuses,
+        portalEnabled,
+      )
+    : [];
+
+  // RFI-07: clear stale preview immediately and guard async parsing against out-of-order races.
   async function handleFileChange(file: File | undefined) {
+    if (activeOp || running) return;
+    const seq = ++parseSeqRef.current;
+    setParsed(null);
+    setFileName('');
     setParseError('');
-    setRunResult(null);
-    setPortalSync(null);
     setStatusMessage('');
+
     if (!file) {
-      setParsed(null);
-      setFileName('');
+      setIsParsing(false);
       return;
     }
     if (file.size > MAX_CSV_BYTES) {
-      setParseError('ไฟล์ใหญ่เกิน 2 MB');
+      setIsParsing(false);
+      setParseError('ไฟล์ใหญ่เกิน 2 MB (ล้างไฟล์เดิมแล้ว)');
       return;
     }
+    setIsParsing(true);
     try {
       const lower = file.name.toLowerCase();
       const next = lower.endsWith('.xlsx')
         ? await parseXlsx(await file.arrayBuffer())
         : parseScoreCsv(await file.text());
+      if (parseSeqRef.current !== seq) return;
       setFileName(file.name);
       setParsed(next);
       setIdCol(0);
       setScoreCol(Math.min(1, next.header.length - 1));
     } catch (e) {
+      if (parseSeqRef.current !== seq) return;
       setParsed(null);
       setFileName('');
       setParseError(e instanceof Error ? e.message : 'อ่านไฟล์ไม่ได้');
+    } finally {
+      if (parseSeqRef.current === seq) setIsParsing(false);
     }
   }
 
-  async function executeRows(rowsToRun: ChunkImportRow[], operationId: string) {
-    if (runLock.current || running || !props.ready || rowsToRun.length === 0) return;
+  async function runPortalSyncForOp(op: FrozenOperation): Promise<FrozenOperation> {
+    const ids = pendingPortalStudentIds(
+      op.result.rows,
+      op.result.portalStatuses,
+      portalEnabled,
+    );
+    if (!portalEnabled || ids.length === 0) return op;
+    setStatusMessage(`กำลังซิงก์พอร์ทัลนักเรียน (${ids.length} คน)…`);
+    const syncRes = await syncRulesFirstPortal({
+      actor: op.scope.actor,
+      courseId: op.scope.courseId,
+      workId: op.scope.workId,
+      studentIds: ids,
+      portalEnabled,
+      syncFn: syncStudentWork,
+    });
+    const nextPortalStatuses = applyPortalSyncResult(op.result.portalStatuses, syncRes);
+    const nextResult: ImportRunResult = {
+      ...op.result,
+      portalStatuses: nextPortalStatuses,
+      portalStatus: deriveOverallPortalStatus(
+        op.result.rows,
+        nextPortalStatuses,
+        portalEnabled,
+      ),
+    };
+    return { ...op, result: nextResult };
+  }
+
+  // RFI-01: Freeze scope, operationId, and expected revisions when starting a new operation.
+  async function handleStartImport() {
+    if (
+      runLock.current ||
+      running ||
+      isParsing ||
+      !!parseError ||
+      !!activeOp ||
+      !props.ready ||
+      plannedRows.rows.length === 0
+    ) {
+      return;
+    }
     runLock.current = true;
     setRunning(true);
     props.setBusy(true);
     setProgress(null);
-    setPortalSync(null);
     setStatusMessage('กำลังทยอยบันทึกคะแนนผ่าน Firestore Rules…');
 
-    // Freeze scope and confirmed payload for the duration of this run.
-    const frozenRows = rowsToRun.map((r) => ({
+    const operationId = makeOperationId();
+    const frozenScope: RulesFirstImportScope = {
+      actor: props.uid,
+      courseId: props.courseId,
+      workId: props.workId,
+      roomId: props.roomId,
+      subjectId: props.subjectId,
+      termId: props.termId,
+      maxScore: props.targetMax,
+    };
+    const frozenRows: ChunkImportRow[] = plannedRows.rows.map((r) => ({
       ...r,
       expected: r.expected ? { ...r.expected, updatedAt: { ...r.expected.updatedAt } } : null,
     }));
@@ -199,13 +301,7 @@ export default function RulesFirstScoreImport(props: RulesFirstImportProps) {
       const result = await runRulesFirstImport(
         db,
         {
-          actor: props.uid,
-          courseId: props.courseId,
-          workId: props.workId,
-          roomId: props.roomId,
-          subjectId: props.subjectId,
-          termId: props.termId,
-          maxScore: props.targetMax,
+          ...frozenScope,
           operationId,
           allowUpdates,
           checkGlobalStudentActive: props.admin,
@@ -216,31 +312,24 @@ export default function RulesFirstScoreImport(props: RulesFirstImportProps) {
           onProgress: (ev) => setProgress(ev),
         },
       );
-      setRunResult(result);
+      let op: FrozenOperation = {
+        operationId,
+        scope: frozenScope,
+        allowUpdates,
+        checkGlobalStudentActive: props.admin,
+        result,
+      };
+      setActiveOp(op);
 
-      const committedIds = result.rows
-        .filter((r) => r.status === 'committed')
-        .map((r) => r.id);
-
-      if (committedIds.length > 0 && portalEnabled) {
-        setStatusMessage('บันทึกคะแนนต้นทางแล้ว · กำลังซิงก์พอร์ทัลนักเรียน…');
-        const syncRes = await syncRulesFirstPortal({
-          actor: props.uid,
-          courseId: props.courseId,
-          workId: props.workId,
-          studentIds: committedIds,
-          portalEnabled,
-          syncFn: syncStudentWork,
-        });
-        setPortalSync(syncRes);
-      } else if (!portalEnabled) {
-        setPortalSync({ status: 'disabled', attempted: 0, failedIds: [] });
+      if (portalEnabled && result.summary.committed > 0) {
+        op = await runPortalSyncForOp(op);
+        setActiveOp(op);
       }
 
       setStatusMessage(
-        result.status === 'completed'
-          ? `บันทึกคะแนนครบ ${result.summary.committed} รายการแล้ว`
-          : `หยุดที่ชุด ${String((result.stoppedAtChunk ?? 0) + 1)} (${result.stopReason ?? 'ข้อผิดพลาด'}) · กรุณากดตรวจสถานะล่าสุดก่อนทำต่อ`,
+        op.result.status === 'completed'
+          ? `บันทึกคะแนนครบ ${op.result.summary.committed} รายการแล้ว`
+          : `หยุดที่ชุด ${String((op.result.stoppedAtChunk ?? 0) + 1)} (${op.result.stopReason ?? 'ข้อผิดพลาด'}) · กรุณากดตรวจสถานะล่าสุดก่อนทำต่อ`,
       );
     } finally {
       setProgress(null);
@@ -250,30 +339,52 @@ export default function RulesFirstScoreImport(props: RulesFirstImportProps) {
     }
   }
 
+  // RFI-02 + RFI-03: Reconcile from server (fail-closed) and enqueue newly reconciled commits for Portal Sync.
   async function handleReconcile() {
-    if (!runResult || runLock.current || running) return;
+    if (!activeOp || runLock.current || running) return;
     runLock.current = true;
     setRunning(true);
     props.setBusy(true);
-    setStatusMessage('กำลังอ่านสถานะล่าสุดจากเซิร์ฟเวอร์…');
+    setStatusMessage('กำลังอ่านสถานะล่าสุดจากเซิร์ฟเวอร์ (ไม่ใช้แคช)…');
     try {
       const { db } = firebaseServices();
       const reconciled = await reconcileRulesFirstImport(
         db,
-        { courseId: props.courseId, workId: props.workId },
-        runResult.operationId,
-        runResult.rows,
+        {
+          actor: activeOp.scope.actor,
+          courseId: activeOp.scope.courseId,
+          workId: activeOp.scope.workId,
+        },
+        activeOp.operationId,
+        activeOp.result.rows,
       );
-      setRunResult({
-        ...runResult,
+      const nextPortalStatuses = syncPortalStatusesAfterReconcile(
+        activeOp.result.portalStatuses,
+        reconciled.rows,
+        portalEnabled,
+      );
+      const nextResult: ImportRunResult = {
+        ...activeOp.result,
         rows: reconciled.rows,
         summary: reconciled.summary,
-      });
+        status: !hasUnresolvedOperation(reconciled.rows)
+          ? 'completed'
+          : reconciled.summary.committed > 0
+            ? 'partial-failure'
+            : activeOp.result.status,
+        portalStatuses: nextPortalStatuses,
+        portalStatus: deriveOverallPortalStatus(
+          reconciled.rows,
+          nextPortalStatuses,
+          portalEnabled,
+        ),
+      };
+      setActiveOp({ ...activeOp, result: nextResult });
       setStatusMessage(
-        `ตรวจสถานะล่าสุดแล้ว: สำเร็จ ${reconciled.summary.committed} · ต้องตรวจสอบ ${reconciled.summary.reviewRequired} · ขัดแย้ง ${reconciled.summary.conflict} · ยังไม่เริ่ม ${reconciled.summary.notStarted}`,
+        `ตรวจสถานะล่าสุดแล้ว: สำเร็จ ${reconciled.summary.committed} · ต้องตรวจสอบ ${reconciled.summary.reviewRequired} · ขัดแย้ง ${reconciled.summary.conflict} · ไม่ทราบผล ${reconciled.summary.unknown} · ยังไม่เริ่ม ${reconciled.summary.notStarted}`,
       );
     } catch {
-      setStatusMessage('อ่านสถานะล่าสุดไม่ได้ กรุณาตรวจสอบการเชื่อมต่อ');
+      setStatusMessage('อ่านสถานะล่าสุดจากเซิร์ฟเวอร์ไม่ได้ กรุณาตรวจสอบการเชื่อมต่อแล้วลองใหม่');
     } finally {
       runLock.current = false;
       setRunning(false);
@@ -281,32 +392,98 @@ export default function RulesFirstScoreImport(props: RulesFirstImportProps) {
     }
   }
 
-  async function handleRetryPortalSync() {
-    if (!runResult || !portalEnabled || runLock.current || running) return;
-    const ids =
-      portalSync && portalSync.failedIds.length > 0
-        ? portalSync.failedIds
-        : runResult.rows.filter((r) => r.status === 'committed').map((r) => r.id);
-    if (ids.length === 0) return;
+  // RFI-02: Resume ONLY confirmed not-started rows using the SAME operationId and MERGE cumulative results.
+  async function handleResume() {
+    if (!activeOp || runLock.current || running || !props.ready) return;
+    const resumable = extractResumableRows(activeOp.result.rows);
+    if (
+      resumable.length === 0 ||
+      activeOp.result.summary.unknown > 0 ||
+      activeOp.result.summary.reviewRequired > 0
+    ) {
+      return;
+    }
 
     runLock.current = true;
     setRunning(true);
     props.setBusy(true);
-    setStatusMessage('กำลังซิงก์พอร์ทัลนักเรียนซ้ำ (ไม่บันทึกคะแนนซ้ำ)…');
+    setProgress(null);
+    setStatusMessage(`กำลังส่งต่อเฉพาะ ${resumable.length} คนที่ยังไม่เริ่ม (Operation เดิม)…`);
+
     try {
-      const syncRes = await syncRulesFirstPortal({
-        actor: props.uid,
-        courseId: props.courseId,
-        workId: props.workId,
-        studentIds: ids,
-        portalEnabled,
-        syncFn: syncStudentWork,
-      });
-      setPortalSync(syncRes);
+      const { db } = firebaseServices();
+      const resumed = await runRulesFirstImport(
+        db,
+        {
+          ...activeOp.scope,
+          operationId: activeOp.operationId,
+          allowUpdates: activeOp.allowUpdates,
+          checkGlobalStudentActive: activeOp.checkGlobalStudentActive,
+          rows: resumable,
+        },
+        {
+          portalEnabled,
+          onProgress: (ev) => setProgress(ev),
+        },
+      );
+      let mergedOp: FrozenOperation = {
+        ...activeOp,
+        result: mergeResumeResults(activeOp.result, resumed, portalEnabled),
+      };
+      setActiveOp(mergedOp);
+
+      if (
+        portalEnabled &&
+        pendingPortalStudentIds(
+          mergedOp.result.rows,
+          mergedOp.result.portalStatuses,
+          portalEnabled,
+        ).length > 0
+      ) {
+        mergedOp = await runPortalSyncForOp(mergedOp);
+        setActiveOp(mergedOp);
+      }
+
       setStatusMessage(
-        syncRes.status === 'synced'
-          ? 'ซิงก์พอร์ทัลนักเรียนเรียบร้อยแล้ว'
-          : `ซิงก์ไม่สำเร็จ ${syncRes.failedIds.length} รายการ (คะแนนในสมุดคะแนนบันทึกไว้แล้ว)`,
+        mergedOp.result.status === 'completed'
+          ? `ส่งต่อครบแล้ว · สะสมสำเร็จ ${mergedOp.result.summary.committed}/${mergedOp.result.summary.total} คน`
+          : `หยุดระหว่างส่งต่อ · สะสมสำเร็จ ${mergedOp.result.summary.committed}/${mergedOp.result.summary.total} คน (กดตรวจสถานะล่าสุดก่อนทำต่อ)`,
+      );
+    } finally {
+      setProgress(null);
+      runLock.current = false;
+      setRunning(false);
+      props.setBusy(false);
+    }
+  }
+
+  // RFI-02: Explicit user acknowledgement for REVIEW_REQUIRED rows (zero Firestore write, zero fake history).
+  function handleAcknowledgeReview(studentId: string) {
+    if (!activeOp || running) return;
+    const nextResult = acknowledgeReviewRow(activeOp.result, studentId, portalEnabled);
+    setActiveOp({ ...activeOp, result: nextResult });
+    setStatusMessage(`รับทราบค่าปัจจุบันของ ${studentId} แล้ว (ไม่มีการเขียนทับคะแนน)`);
+  }
+
+  // RFI-03: Sync ALL committed students whose portal status is pending or failed (including newly reconciled).
+  async function handleRetryPortalSync() {
+    if (!activeOp || !portalEnabled || runLock.current || running) return;
+    if (pendingPortalIds.length === 0) return;
+    runLock.current = true;
+    setRunning(true);
+    props.setBusy(true);
+    try {
+      const updatedOp = await runPortalSyncForOp(activeOp);
+      setActiveOp(updatedOp);
+      const remaining = pendingPortalStudentIds(
+        updatedOp.result.rows,
+        updatedOp.result.portalStatuses,
+        portalEnabled,
+      );
+      setStatusMessage(
+        remaining.length === 0
+          ? 'ส่งคำขอซิงก์พอร์ทัลนักเรียนครบแล้ว (Acknowledged)'
+          : `ซิงก์ไม่สำเร็จ ${remaining.length} คน (คะแนนในสมุดคะแนนปลอดภัยแล้ว)`,
       );
     } finally {
       runLock.current = false;
@@ -315,14 +492,36 @@ export default function RulesFirstScoreImport(props: RulesFirstImportProps) {
     }
   }
 
-  const resumableRows = runResult ? extractResumableRows(runResult.rows) : [];
+  function handleResetOperation() {
+    if (!activeOp || running) return;
+    if (unresolvedOp || pendingPortalIds.length > 0) {
+      const ok = window.confirm(
+        'ยังมีรายการที่ยังไม่คลี่คลายหรือรอซิงก์พอร์ทัลอยู่ การล้างหน้าจอนี้ไม่ย้อนคืนคะแนนที่บันทึกไปแล้ว ต้องการปิดรอบนี้จริงหรือไม่?',
+      );
+      if (!ok) return;
+    }
+    setActiveOp(null);
+    setParsed(null);
+    setFileName('');
+    setParseError('');
+    setStatusMessage('ล้างรอบการนำเข้าแล้ว พร้อมเลือกไฟล์ใหม่');
+  }
+
+  const resumableRows = activeOp ? extractResumableRows(activeOp.result.rows) : [];
   const canResume =
-    !!runResult &&
+    !!activeOp &&
     !running &&
     props.ready &&
-    runResult.summary.unknown === 0 &&
-    runResult.summary.reviewRequired === 0 &&
+    activeOp.result.summary.unknown === 0 &&
+    activeOp.result.summary.reviewRequired === 0 &&
     resumableRows.length > 0;
+
+  const scopeChangedDuringOp =
+    !!activeOp &&
+    (activeOp.scope.maxScore !== props.targetMax ||
+      activeOp.scope.roomId !== props.roomId ||
+      activeOp.scope.subjectId !== props.subjectId ||
+      activeOp.scope.termId !== props.termId);
 
   return (
     <details className="panel checking-tools">
@@ -331,13 +530,23 @@ export default function RulesFirstScoreImport(props: RulesFirstImportProps) {
         ขอบเขต: <strong>{props.subjectId} · {props.roomId} · {props.termId}</strong> · งาน{' '}
         <strong>{props.title}</strong> (เต็ม {props.targetMax})
       </p>
+      <small>
+        หมายเหตุความปลอดภัย: ไม่เก็บคะแนนลง browser storage หากปิดแท็บหรือรีเฟรชจะไม่มีการกู้ payload อัตโนมัติ ให้ตรวจตารางคะแนนและนำเข้าไฟล์เดิมเพื่อเปรียบเทียบก่อนเริ่มใหม่
+      </small>
+
+      {scopeChangedDuringOp && (
+        <p role="alert">
+          คำเตือน: ขอบเขตหรือคะแนนเต็มของงานเปลี่ยนระหว่างดำเนินการ (ตรึงเดิมที่เต็ม {activeOp.scope.maxScore} · ปัจจุบันเต็ม {props.targetMax}) กรุณาตรวจสถานะล่าสุดและปิดรอบเดิมก่อนเริ่มใหม่
+        </p>
+      )}
+
       <div className="filters">
         <label>
           เลือกไฟล์ CSV หรือ XLSX
           <input
             type="file"
             accept=".csv,.xlsx"
-            disabled={running || !props.ready}
+            disabled={running || isParsing || !!activeOp || !props.ready}
             onChange={(e) => {
               void handleFileChange(e.target.files?.[0]);
               e.target.value = '';
@@ -351,7 +560,7 @@ export default function RulesFirstScoreImport(props: RulesFirstImportProps) {
             min="0.01"
             step="any"
             value={sourceMaxRaw}
-            disabled={running}
+            disabled={running || isParsing || !!activeOp}
             onChange={(e) => setSourceMaxRaw(e.target.value)}
           />
         </label>
@@ -359,22 +568,23 @@ export default function RulesFirstScoreImport(props: RulesFirstImportProps) {
           <input
             type="checkbox"
             checked={allowUpdates}
-            disabled={running}
+            disabled={running || isParsing || !!activeOp}
             onChange={(e) => setAllowUpdates(e.target.checked)}
           />{' '}
           อนุญาตแก้คะแนนเดิม (สร้างประวัติทุกแถว)
         </label>
       </div>
 
+      {isParsing && <p role="status">กำลังอ่านและตรวจสอบไฟล์…</p>}
       {parseError && <p role="alert">{parseError}</p>}
 
-      {parsed && (
+      {parsed && !activeOp && (
         <div className="filters">
           <label>
             คอลัมน์รหัสนักเรียน ({fileName})
             <select
               value={idCol}
-              disabled={running}
+              disabled={running || isParsing}
               onChange={(e) => setIdCol(Number(e.target.value))}
             >
               {parsed.header.map((h, i) => (
@@ -388,7 +598,7 @@ export default function RulesFirstScoreImport(props: RulesFirstImportProps) {
             คอลัมน์คะแนน
             <select
               value={scoreCol}
-              disabled={running}
+              disabled={running || isParsing}
               onChange={(e) => setScoreCol(Number(e.target.value))}
             >
               {parsed.header.map((h, i) => (
@@ -401,11 +611,11 @@ export default function RulesFirstScoreImport(props: RulesFirstImportProps) {
         </div>
       )}
 
-      {preview && (
+      {preview && !activeOp && (
         <div>
           <p>
             ตรวจพบ {preview.rows.length} แถว · พร้อมบันทึก {plannedRows.rows.length} แถว · ข้อผิดพลาด{' '}
-            {preview.errors} แถว · แบ่งส่ง {quota.totalChunks} ชุด (เขียน ~{quota.estimatedSourceWrites} เอกสาร)
+            {preview.errors} แถว · แบ่งส่ง {quota.totalChunks} ชุด (เขียน ~{quota.estimatedSourceWrites} เอกสาร · ไม่รวม Rules/Retry Reads)
           </p>
           {plannedRows.missingRevision > 0 && (
             <p role="alert">
@@ -414,20 +624,54 @@ export default function RulesFirstScoreImport(props: RulesFirstImportProps) {
           )}
           {quota.portalReadWarning && portalEnabled && (
             <p role="status">
-              คำเตือนโควตา: การซิงก์พอร์ทัลนักเรียนอาจใช้ยอด Reads สูงในกรณีสร้าง projection ใหม่ทั้งหมด
+              คำเตือนโควตา: กรณีสร้าง Portal projection ใหม่ทั้งหมดอาจใช้ Reads สูงสุด ~{quota.estimatedPortalReadsWorstCase.toLocaleString()} (โควตาฟรีรวมโครงการ 50,000/วัน)
             </p>
           )}
+
+          {/* RFI-07: Per-row preview review table before Confirm */}
+          <div className="score-table-scroll" tabIndex={0} role="region" aria-label="ตารางตรวจสอบคะแนนก่อนนำเข้า">
+            <table>
+              <caption>ตรวจสอบรายคนก่อนกดยืนยัน ({preview.rows.length} แถว)</caption>
+              <thead>
+                <tr>
+                  <th scope="col">แถว</th>
+                  <th scope="col">รหัสนักเรียน</th>
+                  <th scope="col">คะแนนเดิม</th>
+                  <th scope="col">คะแนนใหม่</th>
+                  <th scope="col">สถานะ</th>
+                </tr>
+              </thead>
+              <tbody>
+                {preview.rows.slice(0, 100).map((r) => (
+                  <tr key={`${r.row}-${r.id}`}>
+                    <td>{r.row}</td>
+                    <td>{r.id || '—'}</td>
+                    <td>{r.expected ? (r.expected.score ?? 'รอคะแนน') : '—'}</td>
+                    <td>{r.score ?? '—'}</td>
+                    <td>
+                      {PREVIEW_STATUS_LABEL[r.status]}
+                      {r.reason ? ` (${r.reason})` : ''}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {preview.rows.length > 100 && <p>แสดง 100 แถวแรกจากทั้งหมด {preview.rows.length} แถว</p>}
+          </div>
+
           <button
             type="button"
             className="primary"
             disabled={
               running ||
+              isParsing ||
+              !!parseError ||
               !props.ready ||
               preview.errors > 0 ||
               plannedRows.missingRevision > 0 ||
               plannedRows.rows.length === 0
             }
-            onClick={() => void executeRows(plannedRows.rows, makeOperationId())}
+            onClick={() => void handleStartImport()}
           >
             ยืนยันนำเข้าคะแนน ({plannedRows.rows.length} คน)
           </button>
@@ -443,27 +687,28 @@ export default function RulesFirstScoreImport(props: RulesFirstImportProps) {
 
       {statusMessage && <p role="status">{statusMessage}</p>}
 
-      {runResult && (
+      {activeOp && (
         <div>
           <p>
-            <strong>สมุดคะแนน:</strong> สำเร็จ {runResult.summary.committed} · ต้องตรวจสอบ{' '}
-            {runResult.summary.reviewRequired} · ขัดแย้ง {runResult.summary.conflict} · ไม่ทราบผล{' '}
-            {runResult.summary.unknown} · ยังไม่เริ่ม {runResult.summary.notStarted}
+            <strong>Operation:</strong> <code>{activeOp.operationId}</code>
+          </p>
+          <p>
+            <strong>สมุดคะแนน:</strong> สำเร็จ {activeOp.result.summary.committed} · ตรวจสอบแล้ว{' '}
+            {activeOp.result.summary.reviewedAccepted} · ต้องตรวจสอบ{' '}
+            {activeOp.result.summary.reviewRequired} · ขัดแย้ง {activeOp.result.summary.conflict} · ไม่ทราบผล{' '}
+            {activeOp.result.summary.unknown} · ยังไม่เริ่ม {activeOp.result.summary.notStarted}
           </p>
           <p>
             <strong>พอร์ทัลนักเรียน:</strong>{' '}
-            {portalSync?.status === 'disabled'
+            {!portalEnabled
               ? 'ปิดใช้งาน (Disabled)'
-              : portalSync?.status === 'synced'
-                ? `ซิงก์สำเร็จ (${portalSync.attempted} คน)`
-                : portalSync?.status === 'failed'
-                  ? `ซิงก์ไม่สำเร็จ ${portalSync.failedIds.length} คน (คะแนนในสมุดคะแนนปลอดภัยแล้ว)`
-                  : 'รอซิงก์'}
+              : pendingPortalIds.length === 0
+                ? `ส่งคำขอซิงก์ครบแล้ว (Acknowledged · ${activeOp.result.summary.committed} คน)`
+                : `รอ/ไม่สำเร็จ ${pendingPortalIds.length} คน (คะแนนในสมุดคะแนนบันทึกไว้แล้ว)`}
           </p>
+
           <div className="filters">
-            {(runResult.summary.unknown > 0 ||
-              runResult.summary.notStarted > 0 ||
-              runResult.summary.conflict > 0) && (
+            {unresolvedOp && (
               <button type="button" disabled={running} onClick={() => void handleReconcile()}>
                 ตรวจสถานะล่าสุดจากเซิร์ฟเวอร์
               </button>
@@ -473,26 +718,55 @@ export default function RulesFirstScoreImport(props: RulesFirstImportProps) {
                 type="button"
                 className="primary"
                 disabled={running}
-                onClick={() => void executeRows(resumableRows, makeOperationId())}
+                onClick={() => void handleResume()}
               >
                 ส่งซ้ำเฉพาะที่ยังไม่เริ่ม ({resumableRows.length} คน)
               </button>
             )}
-            {portalEnabled && portalSync?.status === 'failed' && (
-              <button type="button" disabled={running} onClick={() => void handleRetryPortalSync()}>
-                ซิงก์พอร์ทัลนักเรียนอีกครั้ง ({portalSync.failedIds.length} คน)
+            {portalEnabled && pendingPortalIds.length > 0 && (
+              <button
+                type="button"
+                disabled={running}
+                onClick={() => void handleRetryPortalSync()}
+              >
+                ซิงก์พอร์ทัลนักเรียน ({pendingPortalIds.length} คน)
               </button>
             )}
+            <button type="button" disabled={running} onClick={handleResetOperation}>
+              {unresolvedOp || pendingPortalIds.length > 0
+                ? 'ปิดรอบการนำเข้านี้ (เริ่มใหม่)'
+                : 'เริ่มนำเข้าไฟล์ใหม่'}
+            </button>
           </div>
-          {runResult.rows.some((r) => r.status !== 'committed') && (
+
+          {activeOp.result.rows.some((r) => r.status !== 'committed') && (
             <ul>
-              {runResult.rows
+              {activeOp.result.rows
                 .filter((r) => r.status !== 'committed')
                 .slice(0, 50)
                 .map((r) => (
                   <li key={r.id}>
-                    {r.id}: {ROW_STATUS_LABEL[r.status]}
-                    {r.reason ? ` (${r.reason})` : ''}
+                    <strong>{r.id}</strong>: {ROW_STATUS_LABEL[r.status]}
+                    {r.reason ? ` (${r.reason})` : ''} · เป้าหมาย {r.score}
+                    {r.observed?.exists && (
+                      <>
+                        {' '}
+                        · ค่าปัจจุบันในระบบ {r.observed.score ?? 'ว่าง'}
+                        {r.observed.updatedBy ? ` โดย ${r.observed.updatedBy}` : ''}
+                      </>
+                    )}
+                    {r.status === 'review-required' && (
+                      <>
+                        {' '}
+                        <button
+                          type="button"
+                          disabled={running}
+                          onClick={() => handleAcknowledgeReview(r.id)}
+                        >
+                          ยืนยันยอมรับค่าปัจจุบันในระบบ (ไม่เขียนทับ)
+                        </button>
+                      </>
+                    )}
                   </li>
                 ))}
             </ul>

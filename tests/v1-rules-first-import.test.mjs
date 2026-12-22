@@ -10,13 +10,20 @@ import {
   DEFAULT_UPDATE_CHUNK_SIZE,
   MAX_CREATE_CHUNK_SIZE,
   MAX_UPDATE_CHUNK_SIZE,
+  PORTAL_LOOKUP_OVERHEAD_READS,
+  acknowledgeReviewRow,
+  applyPortalSyncResult,
   auditIdForOperation,
   classifyReconciledRow,
   estimateImportQuota,
   extractResumableRows,
+  hasUnresolvedOperation,
+  mergeResumeResults,
+  pendingPortalStudentIds,
   planRulesFirstChunks,
   rulesFirstImportEnabled,
   sameExpectedSubmission,
+  syncPortalStatusesAfterReconcile,
   syncRulesFirstPortal,
 } from '../lib/v1-rules-first-import.ts';
 
@@ -74,7 +81,7 @@ test('previewScoreImport preserves zero, skips blank/unchanged, rejects duplicat
   );
 });
 
-test('planRulesFirstChunks separates creates (<=8) and updates (<=3) and enforces hard bounds', () => {
+test('planRulesFirstChunks separates creates (<=8) and updates (<=3), skips unchanged updates, and enforces hard bounds', () => {
   const creates = Array.from({ length: 19 }, (_, i) => ({
     id: `SYN-C-${i + 1}`,
     score: i % 21,
@@ -85,15 +92,17 @@ test('planRulesFirstChunks separates creates (<=8) and updates (<=3) and enforce
     score: 18,
     expected: samplePrior,
   }));
+  const unchanged = { id: 'SYN-UNCHANGED', score: 12, expected: samplePrior };
 
-  const { chunks, quota } = planRulesFirstChunks({
+  const { chunks, skippedUnchangedRows, quota } = planRulesFirstChunks({
     ...baseScope,
     allowUpdates: true,
-    rows: [...creates, ...updates],
+    rows: [...creates, ...updates, unchanged],
   });
 
   assert.equal(DEFAULT_CREATE_CHUNK_SIZE, 8);
   assert.equal(DEFAULT_UPDATE_CHUNK_SIZE, 3);
+  assert.equal(skippedUnchangedRows, 1);
   assert.deepEqual(
     chunks.map((c) => [c.kind, c.rows.length]),
     [
@@ -106,6 +115,7 @@ test('planRulesFirstChunks separates creates (<=8) and updates (<=3) and enforce
     ],
   );
   assert.equal(quota.totalChunks, 6);
+  assert.equal(quota.skippedUnchangedRows, 1);
   assert.equal(quota.estimatedSourceWrites, 19 + 8 * 2);
 
   // Rejects chunk sizes exceeding conservative Rules-safe ceilings.
@@ -125,7 +135,7 @@ test('planRulesFirstChunks separates creates (<=8) and updates (<=3) and enforce
       updateChunkSize: MAX_UPDATE_CHUNK_SIZE + 1,
     }),
   );
-  // Rejects update rows when allowUpdates is false.
+  // Rejects changed update rows when allowUpdates is false.
   assert.throws(() =>
     planRulesFirstChunks({
       ...baseScope,
@@ -147,68 +157,118 @@ test('sameExpectedSubmission enforces exact seconds + nanoseconds and auditId', 
   assert.equal(sameExpectedSubmission(samplePrior, { ...samplePrior, auditId: 'other_audit' }), false);
 });
 
-test('classifyReconciledRow marks ambiguous create as REVIEW_REQUIRED and proves update via history doc', () => {
+test('RFI-06: classifyReconciledRow verifies all 5 history fields, separates committedPreviously vs currentScoreMatches, and fails closed on mismatch', () => {
   const opId = 'op_reconcile_1';
+  const actor = 'owner-1';
 
   // Create row missing on server -> confirmed not-started (safe to resume)
-  assert.deepEqual(
-    classifyReconciledRow({ id: 'S1', kind: 'create', score: 15, expected: null }, opId, {
-      exists: false,
-    }),
-    { status: 'not-started' },
+  const missingCreate = classifyReconciledRow(
+    { id: 'S1', kind: 'create', score: 15, expected: null },
+    opId,
+    actor,
+    { exists: false },
   );
+  assert.equal(missingCreate.status, 'not-started');
 
   // Create row now exists with same score -> MUST be review-required (no auditId on V1 create)
-  assert.deepEqual(
-    classifyReconciledRow({ id: 'S1', kind: 'create', score: 15, expected: null }, opId, {
+  const ambiguousCreate = classifyReconciledRow(
+    { id: 'S1', kind: 'create', score: 15, expected: null },
+    opId,
+    actor,
+    {
       exists: true,
       submitted: true,
       score: 15,
       auditId: null,
-      updatedBy: 'owner-1',
+      updatedBy: actor,
       updatedAt: { seconds: 1700000100, nanoseconds: 0 },
-    }),
-    { status: 'review-required', reason: 'create-outcome-ambiguous-no-audit-id' },
+    },
   );
+  assert.equal(ambiguousCreate.status, 'review-required');
+  assert.equal(ambiguousCreate.reason, 'create-outcome-ambiguous-no-audit-id');
 
-  // Update row with matching history/import_<opId> -> proven committed
-  assert.deepEqual(
-    classifyReconciledRow({ id: 'S2', kind: 'update', score: 19, expected: samplePrior }, opId, {
+  // Update row with full 5-field history match (even if teacher later edited score to 20)
+  const provenLaterEdited = classifyReconciledRow(
+    { id: 'S2', kind: 'update', score: 19, expected: samplePrior },
+    opId,
+    actor,
+    {
+      exists: true,
+      submitted: true,
+      score: 20, // legitimately edited later
+      auditId: 'later_manual_edit',
+      updatedAt: { seconds: 1700000500, nanoseconds: 0 },
+      history: {
+        exists: true,
+        actor,
+        beforeScore: 12,
+        beforeSubmitted: true,
+        afterScore: 19,
+        afterSubmitted: true,
+      },
+    },
+  );
+  assert.equal(provenLaterEdited.status, 'committed');
+  assert.equal(provenLaterEdited.observed.committedPreviously, true);
+  assert.equal(provenLaterEdited.observed.currentScoreMatches, false);
+
+  // auditId matches submission BUT history doc is missing -> MUST be REVIEW_REQUIRED (never committed)
+  const missingHistory = classifyReconciledRow(
+    { id: 'S2', kind: 'update', score: 19, expected: samplePrior },
+    opId,
+    actor,
+    {
       exists: true,
       submitted: true,
       score: 19,
       auditId: auditIdForOperation(opId),
       updatedAt: { seconds: 1700000200, nanoseconds: 0 },
-      historyForOperationExists: true,
-    }),
-    { status: 'committed' },
+      history: { exists: false },
+    },
   );
+  assert.equal(missingHistory.status, 'review-required');
+  assert.equal(missingHistory.reason, 'history-evidence-mismatch');
 
-  // Update row still matching exact expected prior -> safe to resume
-  assert.deepEqual(
-    classifyReconciledRow({ id: 'S2', kind: 'update', score: 19, expected: samplePrior }, opId, {
+  // history doc exists BUT actor or afterScore mismatches -> MUST be REVIEW_REQUIRED
+  const badHistory = classifyReconciledRow(
+    { id: 'S2', kind: 'update', score: 19, expected: samplePrior },
+    opId,
+    actor,
+    {
       exists: true,
-      submitted: samplePrior.submitted,
-      score: samplePrior.score,
-      auditId: samplePrior.auditId,
-      updatedAt: samplePrior.updatedAt,
-      historyForOperationExists: false,
-    }),
-    { status: 'not-started' },
+      submitted: true,
+      score: 19,
+      auditId: auditIdForOperation(opId),
+      updatedAt: { seconds: 1700000200, nanoseconds: 0 },
+      history: {
+        exists: true,
+        actor: 'other-teacher',
+        beforeScore: 12,
+        beforeSubmitted: true,
+        afterScore: 19,
+        afterSubmitted: true,
+      },
+    },
   );
+  assert.equal(badHistory.status, 'review-required');
+  assert.equal(badHistory.reason, 'history-evidence-mismatch');
 
   // Update row changed by another device -> conflict (never overwrite)
-  assert.deepEqual(
-    classifyReconciledRow({ id: 'S2', kind: 'update', score: 19, expected: samplePrior }, opId, {
+  const conflict = classifyReconciledRow(
+    { id: 'S2', kind: 'update', score: 19, expected: samplePrior },
+    opId,
+    actor,
+    {
       exists: true,
       submitted: true,
       score: 17,
       auditId: 'manual_other_edit',
       updatedAt: { seconds: 1700000300, nanoseconds: 0 },
-      historyForOperationExists: false,
-    }),
-    { status: 'conflict', reason: 'stale-revision-changed-elsewhere' },
+      history: { exists: false },
+    },
   );
+  assert.equal(conflict.status, 'conflict');
+  assert.equal(conflict.reason, 'stale-revision-changed-elsewhere');
 
   // extractResumableRows returns ONLY confirmed not-started rows
   const resumable = extractResumableRows([
@@ -220,7 +280,63 @@ test('classifyReconciledRow marks ambiguous create as REVIEW_REQUIRED and proves
   assert.deepEqual(resumable, [{ id: 'D', score: 13, expected: null }]);
 });
 
-test('syncRulesFirstPortal keeps disabled state separate from synced and tracks partial sync failures', async () => {
+test('RFI-01 & RFI-02: mergeResumeResults preserves cumulative state, enforces same operationId, and acknowledgeReviewRow unblocks cleanly', () => {
+  const opId = 'op_merge_1';
+  const prev = {
+    operationId: opId,
+    status: 'partial-failure',
+    stoppedAtChunk: 1,
+    stopReason: 'stale record',
+    skippedUnchangedRows: 0,
+    rows: [
+      { id: 'S1', kind: 'create', score: 10, expected: null, status: 'committed', chunkIndex: 0 },
+      { id: 'S2', kind: 'create', score: 11, expected: null, status: 'review-required', chunkIndex: 1 },
+      { id: 'S3', kind: 'update', score: 12, expected: samplePrior, status: 'conflict', chunkIndex: 1 },
+      { id: 'S4', kind: 'create', score: 13, expected: null, status: 'not-started', chunkIndex: 2 },
+    ],
+    summary: { total: 4, committed: 1, reviewRequired: 1, reviewedAccepted: 0, conflict: 1, unknown: 0, failed: 0, notStarted: 1 },
+    telemetry: { chunksCommitted: 1, chunksFailed: 1, chunksNotStarted: 1, clientReads: 12, sourceWrites: 1 },
+    portalStatus: 'acknowledged',
+    portalStatuses: { S1: 'acknowledged' },
+  };
+
+  assert.equal(hasUnresolvedOperation(prev.rows), true);
+
+  // Acknowledge REVIEW_REQUIRED row without touching Firestore
+  const acked = acknowledgeReviewRow(prev, 'S2', true);
+  assert.equal(acked.summary.reviewRequired, 0);
+  assert.equal(acked.summary.reviewedAccepted, 1);
+
+  // Mismatched operationId must throw
+  assert.throws(() =>
+    mergeResumeResults(acked, { ...acked, operationId: 'different_op', rows: [] }, true),
+  );
+
+  // Merge resumed S4 into cumulative operation
+  const resumedS4 = {
+    operationId: opId,
+    status: 'completed',
+    stoppedAtChunk: null,
+    skippedUnchangedRows: 0,
+    rows: [{ id: 'S4', kind: 'create', score: 13, expected: null, status: 'committed', chunkIndex: 0 }],
+    summary: { total: 1, committed: 1, reviewRequired: 0, reviewedAccepted: 0, conflict: 0, unknown: 0, failed: 0, notStarted: 0 },
+    telemetry: { chunksCommitted: 1, chunksFailed: 0, chunksNotStarted: 0, clientReads: 5, sourceWrites: 1 },
+    portalStatus: 'pending',
+    portalStatuses: { S4: 'pending' },
+  };
+  const merged = mergeResumeResults(acked, resumedS4, true);
+  assert.equal(merged.summary.committed, 2); // S1 + S4
+  assert.equal(merged.summary.reviewedAccepted, 1); // S2 preserved
+  assert.equal(merged.summary.conflict, 1); // S3 preserved!
+  assert.equal(merged.summary.notStarted, 0);
+  assert.equal(merged.telemetry.clientReads, 17);
+  assert.equal(merged.telemetry.sourceWrites, 2);
+  // S1 stays acknowledged, newly committed S4 becomes pending!
+  assert.deepEqual(merged.portalStatuses, { S1: 'acknowledged', S4: 'pending' });
+  assert.deepEqual(pendingPortalStudentIds(merged.rows, merged.portalStatuses, true), ['S4']);
+});
+
+test('RFI-03: per-student Portal Sync enqueues newly reconciled commits and separates disabled from acknowledged', async () => {
   let called = 0;
   const disabledResult = await syncRulesFirstPortal({
     actor: 'owner-1',
@@ -233,32 +349,58 @@ test('syncRulesFirstPortal keeps disabled state separate from synced and tracks 
       return true;
     },
   });
-  assert.deepEqual(disabledResult, { status: 'disabled', attempted: 0, failedIds: [] });
+  assert.deepEqual(disabledResult, {
+    status: 'disabled',
+    attemptedIds: [],
+    acknowledgedIds: [],
+    failedIds: [],
+  });
   assert.equal(called, 0);
 
-  const partialResult = await syncRulesFirstPortal({
+  // S1 acknowledged, S2 failed, S3 newly reconciled from unknown -> committed
+  const rows = [
+    { id: 'S1', kind: 'update', score: 15, expected: samplePrior, status: 'committed', chunkIndex: 0 },
+    { id: 'S2', kind: 'update', score: 16, expected: samplePrior, status: 'committed', chunkIndex: 0 },
+    { id: 'S3', kind: 'update', score: 17, expected: samplePrior, status: 'committed', chunkIndex: 1 },
+  ];
+  const afterReconcile = syncPortalStatusesAfterReconcile(
+    { S1: 'acknowledged', S2: 'failed' },
+    rows,
+    true,
+  );
+  assert.deepEqual(afterReconcile, { S1: 'acknowledged', S2: 'failed', S3: 'pending' });
+  assert.deepEqual(pendingPortalStudentIds(rows, afterReconcile, true), ['S2', 'S3']);
+
+  const retryResult = await syncRulesFirstPortal({
     actor: 'owner-1',
     courseId: baseScope.courseId,
     workId: baseScope.workId,
-    studentIds: ['S1', 'S2', 'S3'],
+    studentIds: ['S2', 'S3'],
     portalEnabled: true,
     syncFn: async (_a, _c, _w, sid) => sid !== 'S2',
   });
-  assert.deepEqual(partialResult, { status: 'failed', attempted: 3, failedIds: ['S2'] });
+  assert.deepEqual(retryResult, {
+    status: 'failed',
+    attemptedIds: ['S2', 'S3'],
+    acknowledgedIds: ['S3'],
+    failedIds: ['S2'],
+  });
+  const afterRetry = applyPortalSyncResult(afterReconcile, retryResult);
+  assert.deepEqual(afterRetry, { S1: 'acknowledged', S2: 'failed', S3: 'acknowledged' });
 });
 
-test('estimateImportQuota flags worst-case Student Portal read pressure for 300 students', () => {
+test('RFI-08: estimateImportQuota uses +15 lookup overhead and flags Student Portal read pressure', () => {
+  assert.equal(PORTAL_LOOKUP_OVERHEAD_READS, 15);
   const estimate300 = estimateImportQuota({
     createRows: 0,
     updateRows: 300,
     checkGlobalStudentActive: true,
   });
   assert.equal(estimate300.estimatedSourceWrites, 600);
+  assert.equal(estimate300.estimatedPortalReadsWorstCase, 300 * (449 + 15));
   assert.equal(estimate300.portalReadWarning, true);
-  assert.ok(estimate300.estimatedPortalReadsWorstCase > estimate300.freeDailyReadLimit);
 
-  const estimate40 = estimateImportQuota({ createRows: 40, updateRows: 0 });
-  assert.equal(estimate40.totalChunks, 5);
-  assert.equal(estimate40.estimatedSourceWrites, 40);
-  assert.equal(estimate40.portalReadWarning, false);
+  const estimate30 = estimateImportQuota({ createRows: 30, updateRows: 0 });
+  assert.equal(estimate30.estimatedPortalReadsWorstCase, 30 * (449 + 15));
+  assert.equal(estimate30.portalReadWarning, false);
 });
