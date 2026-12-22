@@ -71,6 +71,7 @@ service cloud.firestore {
   function canCourse(id){return staff() && (admin() || course(id).teacherUid == request.auth.uid);}
   function openCourse(id){return canCourse(id) && course(id).active == true && activeRecord('profiles',course(id).teacherUid);}
   function enrolled(cid,sid){return get(/databases/$(database)/documents/teachingAssignments/$(cid)/roster/$(sid)).data.active == true;}
+  function activeGlobalStudent(sid){return sid is string && sid.size() > 0 && getAfter(/databases/$(database)/documents/students/$(sid)).data.active == true;}
   match /teachingAssignments/{cid}/roster/{sid} {
    allow read: if canCourse(cid) || advisorCourse(cid);
    allow create, update: if admin() && course(cid).active == true
@@ -143,7 +144,7 @@ service cloud.firestore {
    match /submissions/{sid} {
     function work(){return get(/databases/$(database)/documents/teachingAssignments/$(cid)/work/$(wid)).data;}
     allow read: if canCourse(cid) || advisorCourse(cid);
-    function validResult(){return openCourse(cid) && work().active == true && enrolled(cid,sid)
+    function validResult(){return openCourse(cid) && work().active == true && enrolled(cid,sid) && activeGlobalStudent(sid)
       && request.resource.data.studentId == sid && request.resource.data.submitted is bool
       && (request.resource.data.submitted == true || request.resource.data.score == null)
       && (request.resource.data.score == null || (request.resource.data.score is number && request.resource.data.score >= 0 && request.resource.data.score <= work().maxScore))
