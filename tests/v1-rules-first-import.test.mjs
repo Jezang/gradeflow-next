@@ -82,7 +82,7 @@ test('previewScoreImport preserves zero, skips blank/unchanged, rejects duplicat
   );
 });
 
-test('planRulesFirstChunks separates creates (<=8) and updates (<=3), skips unchanged updates, and enforces hard bounds', () => {
+test('planRulesFirstChunks separates creates (<=6) and updates (<=2), skips unchanged updates, and enforces hard bounds', () => {
   const creates = Array.from({ length: 19 }, (_, i) => ({
     id: `SYN-C-${i + 1}`,
     score: i % 21,
@@ -101,21 +101,25 @@ test('planRulesFirstChunks separates creates (<=8) and updates (<=3), skips unch
     rows: [...creates, ...updates, unchanged],
   });
 
-  assert.equal(DEFAULT_CREATE_CHUNK_SIZE, 8);
-  assert.equal(DEFAULT_UPDATE_CHUNK_SIZE, 3);
+  assert.equal(DEFAULT_CREATE_CHUNK_SIZE, 6);
+  assert.equal(DEFAULT_UPDATE_CHUNK_SIZE, 2);
+  assert.equal(MAX_CREATE_CHUNK_SIZE, 6);
+  assert.equal(MAX_UPDATE_CHUNK_SIZE, 2);
   assert.equal(skippedUnchangedRows, 1);
   assert.deepEqual(
     chunks.map((c) => [c.kind, c.rows.length]),
     [
-      ['create', 8],
-      ['create', 8],
-      ['create', 3],
-      ['update', 3],
-      ['update', 3],
+      ['create', 6],
+      ['create', 6],
+      ['create', 6],
+      ['create', 1],
+      ['update', 2],
+      ['update', 2],
+      ['update', 2],
       ['update', 2],
     ],
   );
-  assert.equal(quota.totalChunks, 6);
+  assert.equal(quota.totalChunks, 8);
   assert.equal(quota.skippedUnchangedRows, 1);
   assert.equal(quota.estimatedSourceWrites, 19 + 8 * 2);
 

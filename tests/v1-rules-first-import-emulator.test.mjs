@@ -88,7 +88,7 @@ after(async () => {
   await env?.cleanup();
 });
 
-test('creates 40 synthetic scores (5 chunks of 8), updates 40 scores (14 chunks of 3), and skips direct unchanged update without creating extra history', async () => {
+test('creates 40 synthetic scores (7 chunks of 6), updates 40 scores (20 chunks of 2), and skips direct unchanged update under RFI-04 firestore.rules', async () => {
   const workId = 'W_40';
   await seedBase(workId, 40, 20);
   const teacher = clientDb('teacher1');
@@ -114,7 +114,7 @@ test('creates 40 synthetic scores (5 chunks of 8), updates 40 scores (14 chunks 
 
   assert.equal(createRes.status, 'completed');
   assert.equal(createRes.summary.committed, 40);
-  assert.equal(createRes.telemetry.chunksCommitted, 5);
+  assert.equal(createRes.telemetry.chunksCommitted, 7);
   assert.equal(createRes.telemetry.sourceWrites, 40);
   assert.equal(createRes.portalStatus, 'disabled');
 
@@ -173,7 +173,7 @@ test('creates 40 synthetic scores (5 chunks of 8), updates 40 scores (14 chunks 
 
   assert.equal(updateRes.status, 'completed');
   assert.equal(updateRes.summary.committed, 40);
-  assert.equal(updateRes.telemetry.chunksCommitted, 14);
+  assert.equal(updateRes.telemetry.chunksCommitted, 20);
   assert.equal(updateRes.telemetry.sourceWrites, 80);
   assert.equal(updateRes.portalStatus, 'pending');
 
@@ -230,11 +230,11 @@ test('RFI-02: stops on partial failure, reconciles lost-response create as REVIE
 
   assert.equal(firstRun.status, 'partial-failure');
   assert.equal(firstRun.stoppedAtChunk, 1);
-  assert.equal(firstRun.summary.committed, 8);
-  assert.equal(firstRun.summary.unknown, 8);
-  assert.equal(firstRun.summary.notStarted, 4);
+  assert.equal(firstRun.summary.committed, 6);
+  assert.equal(firstRun.summary.unknown, 6);
+  assert.equal(firstRun.summary.notStarted, 8);
   // RFI-08: reads from failed/uncertain chunk 1 were still counted
-  assert.ok(firstRun.telemetry.clientReads >= 2 * (3 + 8 * 2));
+  assert.ok(firstRun.telemetry.clientReads >= 2 * (3 + 6 * 2));
 
   const reconciled = await reconcileRulesFirstImport(
     teacher,
@@ -242,10 +242,10 @@ test('RFI-02: stops on partial failure, reconciles lost-response create as REVIE
     'op_lost_create',
     firstRun.rows,
   );
-  assert.equal(reconciled.summary.committed, 8);
-  assert.equal(reconciled.summary.reviewRequired, 8);
-  assert.equal(reconciled.summary.notStarted, 4);
-  assert.equal(reconciled.resumableRows.length, 4);
+  assert.equal(reconciled.summary.committed, 6);
+  assert.equal(reconciled.summary.reviewRequired, 6);
+  assert.equal(reconciled.summary.notStarted, 8);
+  assert.equal(reconciled.resumableRows.length, 8);
 
   // User inspects and explicitly acknowledges each REVIEW_REQUIRED row (no write, no fake history)
   let stateAfterReview = { ...firstRun, rows: reconciled.rows, summary: reconciled.summary };
@@ -253,7 +253,7 @@ test('RFI-02: stops on partial failure, reconciles lost-response create as REVIE
     stateAfterReview = acknowledgeReviewRow(stateAfterReview, r.id, true);
   }
   assert.equal(stateAfterReview.summary.reviewRequired, 0);
-  assert.equal(stateAfterReview.summary.reviewedAccepted, 8);
+  assert.equal(stateAfterReview.summary.reviewedAccepted, 6);
 
   // Resume using SAME operationId and merge cumulative state
   const resumeRes = await runRulesFirstImport(
@@ -274,8 +274,8 @@ test('RFI-02: stops on partial failure, reconciles lost-response create as REVIE
   );
   const merged = mergeResumeResults(stateAfterReview, resumeRes, true);
   assert.equal(merged.status, 'completed-with-review');
-  assert.equal(merged.summary.committed, 12); // 8 initial + 4 resumed
-  assert.equal(merged.summary.reviewedAccepted, 8); // preserved!
+  assert.equal(merged.summary.committed, 14); // 6 initial + 8 resumed
+  assert.equal(merged.summary.reviewedAccepted, 6); // preserved!
   assert.equal(merged.summary.notStarted, 0);
   // RFI-03: reviewed-accepted rows with live docs remain syncable in Portal queue!
   const reviewedPending = pendingPortalStudentIds(merged.rows, merged.portalStatuses, true);
@@ -334,10 +334,10 @@ test('RFI-03 & RFI-06: verifies 5-field history proof on lost-response update, e
       },
     },
   );
-  assert.equal(run1.summary.unknown, 3);
-  assert.equal(run1.summary.notStarted, 3);
+  assert.equal(run1.summary.unknown, 2);
+  assert.equal(run1.summary.notStarted, 4);
 
-  // Another device edits SYN_004 in chunk 1
+  // Another device edits SYN_004 in not-started chunk
   const sub4 = doc(teacher, 'teachingAssignments', COURSE_ID, 'work', workId, 'submissions', 'SYN_004');
   const h4 = doc(sub4, 'history', 'manual_iphone_edit');
   const b = writeBatch(teacher);
@@ -361,7 +361,7 @@ test('RFI-03 & RFI-06: verifies 5-field history proof on lost-response update, e
   assert.equal(syn5?.status, 'unknown');
   assert.equal(syn5?.reason, 'reconcile-read-unavailable');
 
-  // Second: tamper SYN_003 history evidence (wrong afterScore) -> MUST classify as review-required!
+  // Second: tamper SYN_002 history evidence (wrong afterScore) -> MUST classify as review-required!
   await env.withSecurityRulesDisabled(async (ctx) => {
     await updateDoc(
       doc(
@@ -371,7 +371,7 @@ test('RFI-03 & RFI-06: verifies 5-field history proof on lost-response update, e
         'work',
         workId,
         'submissions',
-        'SYN_003',
+        'SYN_002',
         'history',
         auditIdForOperation('op_upd_lost'),
       ),
@@ -385,17 +385,17 @@ test('RFI-03 & RFI-06: verifies 5-field history proof on lost-response update, e
     'op_upd_lost',
     run1.rows,
   );
-  // SYN_001 & SYN_002 proven committed by full 5-field history; SYN_003 flagged review-required (mismatch); SYN_004 conflict; SYN_005 & SYN_006 resumable
-  assert.equal(reconciled.summary.committed, 2);
+  // SYN_001 proven committed by full 5-field history; SYN_002 flagged review-required (mismatch); SYN_004 conflict; SYN_003, SYN_005, SYN_006 resumable
+  assert.equal(reconciled.summary.committed, 1);
   assert.equal(reconciled.summary.reviewRequired, 1);
-  assert.equal(reconciled.rows.find((r) => r.id === 'SYN_003')?.reason, 'history-evidence-mismatch');
+  assert.equal(reconciled.rows.find((r) => r.id === 'SYN_002')?.reason, 'history-evidence-mismatch');
   assert.equal(reconciled.summary.conflict, 1);
-  assert.equal(reconciled.summary.notStarted, 2);
-  assert.deepEqual(reconciled.resumableRows.map((r) => r.id), ['SYN_005', 'SYN_006']);
+  assert.equal(reconciled.summary.notStarted, 3);
+  assert.deepEqual(reconciled.resumableRows.map((r) => r.id), ['SYN_003', 'SYN_005', 'SYN_006']);
 
-  // RFI-03: Newly reconciled committed rows (SYN_001, SYN_002) MUST enter Portal Sync queue!
+  // RFI-03: Newly reconciled committed row (SYN_001) MUST enter Portal Sync queue!
   const nextPortal = syncPortalStatusesAfterReconcile(run1.portalStatuses, reconciled.rows, true);
-  assert.deepEqual(pendingPortalStudentIds(reconciled.rows, nextPortal, true), ['SYN_001', 'SYN_002']);
+  assert.deepEqual(pendingPortalStudentIds(reconciled.rows, nextPortal, true), ['SYN_001']);
 });
 
 test('withdrawal matrix: blocks roster-inactive for all roles and blocks global-inactive+roster-active for admin check', async () => {
@@ -462,6 +462,23 @@ test('withdrawal matrix: blocks roster-inactive for all roles and blocks global-
   assert.equal(blockedGlobal.status, 'failed');
   assert.equal(blockedGlobal.stopReason, 'global student inactive');
   assert.ok(blockedGlobal.telemetry.clientReads > 0);
+
+  // RFI-04 integrated proof: even regular teacher (checkGlobalStudentActive: false) is DENIED directly by firestore.rules!
+  const blockedTeacherByRules = await runRulesFirstImport(teacher, {
+    actor: 'teacher1',
+    courseId: COURSE_ID,
+    workId,
+    roomId: ROOM_ID,
+    subjectId: SUBJECT_ID,
+    termId: TERM_ID,
+    maxScore: 20,
+    operationId: 'op_global_inactive_teacher',
+    allowUpdates: false,
+    checkGlobalStudentActive: false,
+    rows: [{ id: 'SYN_004', score: 15, expected: null }],
+  });
+  assert.equal(blockedTeacherByRules.status, 'failed');
+  assert.equal(blockedTeacherByRules.rows[0].status, 'failed');
   const snap4 = await getDoc(doc(owner, 'teachingAssignments', COURSE_ID, 'work', workId, 'submissions', 'SYN_004'));
   assert.equal(snap4.exists(), false);
 });

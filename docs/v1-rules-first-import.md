@@ -1,25 +1,22 @@
-# GradeFlow V1.1 — Rules-first Chunked Import (`RELEASE_HOLD` / `SYNTHETIC_ONLY`)
+# GradeFlow V1.1 — Integrated Rules-first Import Candidate (`RELEASE_HOLD` / `SYNTHETIC_ONLY`)
 
 - **Base SHA:** `f2e7c5efc41fe3132f13f5baa4c1a0228c452d45` (`main`)
-- **Branch:** `feat/v1-rules-first-import`
-- **Status:** Draft PR #177 (`RELEASE_HOLD` / `NO-GO` until Real-device QA, separate Withdrawal Rules hardening patch `RFI-04`, Quota measurement, and Owner approval)
+- **Branch:** `feat/v1.1-rules-first-integrated` (combines Draft PR #177 + Draft PR #178)
+- **Status:** Integrated Draft Candidate (`RELEASE_HOLD` / `NO-GO` until Real-device synthetic QA, Protected Hosted QA, Backup capacity review, and explicit Owner approval)
 
-## Summary of Changes
-- Reused verified browser CSV/XLSX preview modules (`lib/v1-score-import-preview.ts`, `lib/v1-score-xlsx-browser.mjs`, `lib/v1-score-xlsx-browser.d.mts`).
-- Added `lib/v1-rules-first-import.ts`: sequential client-side chunked import engine using standard Firebase Web SDK under unmodified `firestore.rules` (no Admin SDK, no OIDC/WIF, no new server API route).
-  - Conservative defaults: `createChunkSize = 8` (max `10`), `updateChunkSize = 3` (max `4`); skips unchanged updates inside the engine itself (zero redundant history docs).
-  - Stops immediately on partial failure; counts `clientReads` even on failed chunks; uses `+15` lookup overhead in worst-case Student Portal read estimation (`estimateImportQuota`).
-  - `reconcileRulesFirstImport()` reads fresh server docs via `getDocFromServer()` with `!fromCache && !hasPendingWrites` (no cache fallback; read errors fail closed as `unknown`) in bounded concurrency batches.
-  - Verifies all 5 history fields (`actor`, `beforeScore`, `beforeSubmitted`, `afterScore`, `afterSubmitted === true`) before proving an update committed; distinguishes `committedPreviously` vs `currentScoreMatches`; any mismatch fails closed to `review-required`.
-  - Ambiguous creates after lost response stay `review-required` (`REVIEW_REQUIRED`) with explicit user acknowledgement (`reviewed-accepted`, zero Firestore write, zero fake history).
-  - `mergeResumeResults()` reuses the exact `operationId` and preserves cumulative `committed`, `reviewed-accepted`, and `conflict` rows.
-  - Per-student Student Portal sync state (`disabled` / `pending` / `acknowledged` / `failed`): newly reconciled commits automatically enter the Portal Sync queue; never treats a disabled portal flag's `true` return as acknowledged.
-  - Admin/owner runs enable `checkGlobalStudentActive` to block `students/{sid}.active === false` while `roster/{sid}.active` is still `true`.
-- Added default-off gated UI (`app/workspace/rules-first-score-import.tsx`, enabled only when `NEXT_PUBLIC_V1_RULES_FIRST_IMPORT_ENABLED === 'true'`) wired into `app/workspace/scanner.tsx` (key omits `maxScore` to avoid remounting active recovery state; adds `beforeunload` warning, file-parse sequence guard, per-row review table before confirm, and zero browser storage persistence).
-- Added comprehensive unit suite (`tests/v1-rules-first-import.test.mjs`) and Firestore Rules Emulator suite (`tests/v1-rules-first-import-emulator.test.mjs`).
+## Integrated Changes
+1. **RFI-05 Closed at Workspace Level (`app/workspace/page.tsx` + `app/workspace/scanner.tsx`):**
+   - Workspace navigation guard (`importGuard`) locks sidebar nav, mobile bottom nav, role mode switch, sign-out, and `/login` links whenever an import operation or recovery/portal queue is active so `Scanner` cannot be unmounted mid-recovery.
+2. **RFI-04 Integrated Withdrawal Rules (`firestore.rules`):**
+   - `activeGlobalStudent(sid)` via `getAfter(/databases/$(database)/documents/students/$(sid)).data.active == true` enforced inside `validResult()` across `teacher`, `admin`, and `super_admin` without granting teachers read access to `students`.
+3. **Chunk Sizes Calibrated for Combined Rules (`lib/v1-rules-first-import.ts`):**
+   - `DEFAULT_CREATE_CHUNK_SIZE = 6` (`MAX = 6`), `DEFAULT_UPDATE_CHUNK_SIZE = 2` (`MAX = 2`).
+   - Verified end-to-end under the combined `firestore.rules` (40 creates in 7 chunks of 6, 40 updates in 20 chunks of 2, and regular `teacher` blocked directly by Rules on `global inactive + roster active`).
+4. **Combined Emulator Suite (`package.json` `test:rules`):**
+   - Runs all 4 suites together: `tests/firestore.test.mjs`, `tests/student-enrollment-emulator.test.mjs`, `tests/v1-rules-first-import-emulator.test.mjs`, and `tests/v1-withdrawal-global-student-rules.test.mjs`.
 
-## Open Gates Before Any Production Enablement
-1. **RFI-04 (Separate Draft Security Patch):** Enforce `activeRecord('students', sid)` in `firestore.rules` `validResult()` across all roles, regression-test V1 manual grading/QR scanner/attendance, and re-verify safe chunk sizes (`Create <= 6 / Update <= 2`).
-2. **Real-device Synthetic QA:** Mac Safari, Mac Chrome, and real iPhone (including full UI recovery & offline Local Import fallback).
-3. **Quota & Backup Maintenance:** Measure actual Reads/Writes with Student Portal enabled; address V1 Backup capacity (`MAX_ROWS = 5000`) separately.
-4. **Release Isolation & Approval:** Protected hosted synthetic Firebase project before any controlled production synthetic test; explicit owner approval required.
+## Remaining Gates Before Any Production Enablement
+1. Complete Local Import offline QA (`10 Offline`, Mac Chrome, real iPhone) and full UI Recovery QA on a dedicated Firebase Test Project.
+2. Separate V1 Backup capacity maintenance (`MAX_ROWS = 5000`).
+3. Measure actual hosted Reads/Writes with Student Portal enabled.
+4. Explicit Owner approval for Controlled Synthetic Test and Production release.

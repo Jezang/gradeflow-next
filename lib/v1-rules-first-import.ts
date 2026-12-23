@@ -9,10 +9,11 @@ import {
   type Firestore,
 } from 'firebase/firestore';
 
-export const DEFAULT_CREATE_CHUNK_SIZE = 8;
-export const MAX_CREATE_CHUNK_SIZE = 10;
-export const DEFAULT_UPDATE_CHUNK_SIZE = 3;
-export const MAX_UPDATE_CHUNK_SIZE = 4;
+// Conservative chunk sizes aligned with RFI-04 global-student Rules enforcement (+1 getAfter per student).
+export const DEFAULT_CREATE_CHUNK_SIZE = 6;
+export const MAX_CREATE_CHUNK_SIZE = 6;
+export const DEFAULT_UPDATE_CHUNK_SIZE = 2;
+export const MAX_UPDATE_CHUNK_SIZE = 2;
 export const MAX_IMPORT_ROWS = 500;
 export const DEFAULT_RECONCILE_CONCURRENCY = 10;
 export const IMPORT_AUDIT_PREFIX = 'import_';
