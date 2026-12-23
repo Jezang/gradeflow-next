@@ -22,7 +22,7 @@ import RulesFirstScoreImport,{type FrozenImportOperation} from './rules-first-sc
 import type {Role} from '../../lib/access';
 type Row={id:string;data:DocumentData};
 type TrackingFilter=ScoreStatusFilter|'leave'|'absent'|'outstanding';
-export default function Scanner({uid,role}:{uid:string;role:Role}){
+export default function Scanner({uid,role,onImportLockChange}:{uid:string;role:Role;onImportLockChange?:(locked:boolean)=>void}){
  const admin=role!=='teacher';
  const [courses,setCourses]=useState<Row[]>([]),[course,setCourse]=useState(''),[roster,setRoster]=useState<Row[]>([]),[students,setStudents]=useState<Row[]>([]),[work,setWork]=useState<Row[]>([]),[task,setTask]=useState(''),[records,setRecords]=useState<Row[]>([]),[student,setStudent]=useState(''),[score,setScore]=useState('10'),[scan,setScan]=useState(''),[mode,setMode]=useState('grade'),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
  const [recordsReady,setRecordsReady]=useState(false);
@@ -33,6 +33,7 @@ export default function Scanner({uid,role}:{uid:string;role:Role}){
  const [quickEdit,setQuickEdit]=useState<{id:string;raw:string;expected:Row}|null>(null);
  const [importOp,setImportOp]=useState<FrozenImportOperation|null>(null);
  const importLocked=importOp!==null;
+ useEffect(()=>{onImportLockChange?.(importLocked);return()=>onImportLockChange?.(false)},[importLocked,onImportLockChange]);
  const [camera,setCamera]=useState(false),[sound,setSound]=useState(false),[historyId,setHistoryId]=useState('');
  const [autoSave,setAutoSave]=useState(true);
  const [managementOpen,setManagementOpen]=useState(false);
