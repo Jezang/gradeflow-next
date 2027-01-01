@@ -640,14 +640,31 @@ export default function RulesFirstScoreImport(props: RulesFirstImportProps) {
                 onChange={(e) => setSourceMaxRaw(e.target.value)}
               />
             </label>
-            <label>
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                minHeight: '44px',
+                cursor: running || isParsing ? 'not-allowed' : 'pointer',
+              }}
+            >
               <input
                 type="checkbox"
                 checked={allowUpdates}
                 disabled={running || isParsing}
                 onChange={(e) => setAllowUpdates(e.target.checked)}
-              />{' '}
-              อนุญาตแก้คะแนนเดิม (สร้างประวัติทุกแถว)
+                style={{
+                  width: '20px',
+                  height: '20px',
+                  minHeight: '20px',
+                  padding: 0,
+                  margin: 0,
+                  flexShrink: 0,
+                  accentColor: '#963e61',
+                }}
+              />
+              <span>อนุญาตแก้คะแนนเดิม (สร้างประวัติทุกแถว)</span>
             </label>
           </div>
 
