@@ -15,8 +15,11 @@ export const PWA_MANIFEST_CONFIG={
  ],
 };
 
-// Explicit V1.5 safety contract: never cache authenticated grade/student payloads in browser storage or SW.
+// Explicit V1.5 safety contract (No App-Managed Grade Cache):
+// The app never stores grades in browser storage and registers no runtime SW caching APIs/grades.
+// Note: Browser HTTP cache and internal Firebase SDK memory cache are separate platform layers.
 export const PWA_CACHE_POLICY={
+ policyLabel:'no-app-managed-grade-cache' as const,
  storeGradesInBrowserStorage:false as const,
  cacheAuthenticatedApiResponses:false as const,
  registerRuntimeServiceWorker:false as const,

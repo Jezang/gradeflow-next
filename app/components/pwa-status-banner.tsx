@@ -18,6 +18,7 @@ export function PwaStatusBanner(){
  const [standalone,setStandalone]=useState(true);
  const [userAgent,setUserAgent]=useState('');
  const [dismissed,setDismissed]=useState(true);
+ const [installNotice,setInstallNotice]=useState('');
 
  useEffect(()=>{
   setOnline(navigator.onLine);
@@ -67,10 +68,17 @@ export function PwaStatusBanner(){
 
  async function triggerInstall(){
   if(!deferredPrompt)return;
+  setInstallNotice('');
   try{
    await deferredPrompt.prompt();
    const choice=await deferredPrompt.userChoice;
-   if(choice.outcome==='accepted')setStandalone(true);
+   if(choice.outcome==='accepted'){
+    setStandalone(true);
+   }else{
+    setInstallNotice('ยกเลิกการติดตั้งแล้ว สามารถติดตั้งภายหลังผ่านเมนูของเบราว์เซอร์ได้');
+   }
+  }catch{
+   setInstallNotice('ไม่สามารถเปิดหน้าต่างติดตั้งแอปได้ในขณะนี้ สามารถติดตั้งผ่านเมนูของเบราว์เซอร์ได้');
   }finally{
    setDeferredPrompt(null);
   }
@@ -87,7 +95,7 @@ export function PwaStatusBanner(){
   &&(pathname.startsWith('/workspace')||pathname.startsWith('/login'))
   &&(guidance==='native-prompt'||guidance==='ios-safari-guide');
 
- if(online&&!reconnected&&!showInstallBanner)return null;
+ if(online&&!reconnected&&!showInstallBanner&&!installNotice)return null;
 
  return (
   <div
@@ -112,6 +120,12 @@ export function PwaStatusBanner(){
     <div role="status" style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:'8px',flexWrap:'wrap'}}>
      <span>กลับมาออนไลน์แล้ว — หากมีรอบนำเข้าคะแนนค้างอยู่ กรุณากดตรวจสถานะล่าสุดจากเซิร์ฟเวอร์ก่อนดำเนินการต่อ</span>
      <button type="button" style={{padding:'4px 10px',fontSize:'12px'}} onClick={()=>setReconnected(false)}>รับทราบ</button>
+    </div>
+   )}
+   {installNotice&&(
+    <div role="status" style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:'8px',flexWrap:'wrap'}}>
+     <span>{installNotice}</span>
+     <button type="button" style={{padding:'4px 10px',fontSize:'12px'}} onClick={()=>setInstallNotice('')}>ปิด</button>
     </div>
    )}
    {showInstallBanner&&(

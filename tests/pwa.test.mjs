@@ -18,7 +18,8 @@ test('PWA manifest config defines standalone installability metadata and icons',
  assert.ok(sizes.includes('512x512'));
 });
 
-test('PWA safety policy strictly forbids browser-side grade caching and protects sensitive paths',()=>{
+test('182-A: PWA safety policy enforces No App-Managed Grade Cache and protects sensitive paths',()=>{
+ assert.equal(PWA_CACHE_POLICY.policyLabel,'no-app-managed-grade-cache');
  assert.equal(PWA_CACHE_POLICY.storeGradesInBrowserStorage,false);
  assert.equal(PWA_CACHE_POLICY.cacheAuthenticatedApiResponses,false);
  assert.equal(PWA_CACHE_POLICY.registerRuntimeServiceWorker,false);
