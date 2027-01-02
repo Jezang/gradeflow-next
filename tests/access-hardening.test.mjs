@@ -38,19 +38,21 @@ test('normalizeEmail and normalizeDomain reject malformed, whitespace, and multi
  assert.equal(normalizeDomain(''),null);
 });
 
-test('parseTeacherAllowlist stays unenforced by default (backward compatible) and fail-closes when configured',()=>{
+test('parseTeacherAllowlist stays unenforced by default and enforces exact allowlist when valid',()=>{
  const empty=parseTeacherAllowlist({});
  assert.equal(empty.enforced,false);
+ assert.equal(empty.configInvalid,false);
  assert.equal(isAllowedTeacherEmail('any@example.org',empty).allowed,true);
 
  const configured=parseTeacherAllowlist({
-  NEXT_PUBLIC_TEACHER_ALLOWED_DOMAINS:'school.ac.th, *.bad.org',
-  NEXT_PUBLIC_TEACHER_ALLOWED_EMAILS:'guest.teacher@gmail.com, not-valid',
+  NEXT_PUBLIC_TEACHER_ALLOWED_DOMAINS:'school.ac.th',
+  NEXT_PUBLIC_TEACHER_ALLOWED_EMAILS:'guest.teacher@gmail.com',
  });
  assert.equal(configured.enforced,true);
+ assert.equal(configured.configInvalid,false);
  assert.deepEqual(configured.domains,['school.ac.th']);
  assert.deepEqual(configured.emails,['guest.teacher@gmail.com']);
- assert.deepEqual(configured.invalidEntries,['*.bad.org','not-valid']);
+ assert.deepEqual(configured.invalidEntries,[]);
 
  // Positive cases
  assert.equal(isAllowedTeacherEmail('kru.a@school.ac.th',configured).reason,'domain-allowlisted');
@@ -63,12 +65,35 @@ test('parseTeacherAllowlist stays unenforced by default (backward compatible) an
  assert.equal(isAllowedTeacherEmail('random@gmail.com',configured).allowed,false);
 });
 
-test('invalid-only allowlist config still enforces fail-closed (never silently opens)',()=>{
+test('181-B: invalid-only OR mixed valid+invalid allowlist config fails closed globally',()=>{
  const broken=parseTeacherAllowlist({NEXT_PUBLIC_TEACHER_ALLOWED_DOMAINS:'*.invalid'});
  assert.equal(broken.enforced,true);
- assert.equal(broken.domains.length,0);
- assert.equal(isAllowedTeacherEmail('anyone@invalid',broken).allowed,false);
- assert.equal(isAllowedTeacherEmail('anyone@school.ac.th',broken).allowed,false);
+ assert.equal(broken.configInvalid,true);
+ assert.equal(isAllowedTeacherEmail('anyone@school.ac.th',broken).reason,'allowlist-config-invalid');
+
+ const mixed=parseTeacherAllowlist({
+  NEXT_PUBLIC_TEACHER_ALLOWED_DOMAINS:'spw.ac.th, invalid_domain',
+  NEXT_PUBLIC_TEACHER_ALLOWED_EMAILS:'guest.teacher@gmail.com',
+ });
+ assert.equal(mixed.enforced,true);
+ assert.equal(mixed.configInvalid,true);
+ assert.deepEqual(mixed.invalidEntries,['invalid_domain']);
+ // Even valid domain & explicit email MUST be rejected when any entry in config is malformed
+ assert.equal(isAllowedTeacherEmail('kru@spw.ac.th',mixed).allowed,false);
+ assert.equal(isAllowedTeacherEmail('kru@spw.ac.th',mixed).reason,'allowlist-config-invalid');
+ assert.equal(isAllowedTeacherEmail('guest.teacher@gmail.com',mixed).allowed,false);
+ assert.equal(isAllowedTeacherEmail('guest.teacher@gmail.com',mixed).reason,'allowlist-config-invalid');
+
+ // super_admin break-glass still works in evaluateWorkspaceAccess even if allowlist config is malformed
+ const ownerRecovery=evaluateWorkspaceAccess({
+  uid:'owner1',
+  email:'owner@gmail.com',
+  fromCache:false,
+  profile:{active:true,role:'super_admin'},
+  allowlist:mixed,
+ });
+ assert.equal(ownerRecovery.authorized,true);
+ assert.equal(ownerRecovery.role,'super_admin');
 });
 
 test('evaluateTeacherRegistration requires allowlist, verified email, no existing profile, and owner approval',()=>{

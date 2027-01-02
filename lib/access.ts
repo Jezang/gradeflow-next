@@ -6,6 +6,7 @@ export function authorizedRole(p:Record<string,unknown>|undefined):Role|null{
 
 export type TeacherAllowlist={
  enforced:boolean;
+ configInvalid:boolean;
  domains:string[];
  emails:string[];
  invalidEntries:string[];
@@ -16,6 +17,7 @@ export type AllowlistCheckResult={
  normalizedEmail:string|null;
  reason:
   |'allowlist-not-configured'
+  |'allowlist-config-invalid'
   |'email-allowlisted'
   |'domain-allowlisted'
   |'invalid-email'
@@ -74,8 +76,10 @@ export function parseTeacherAllowlist(
  }
 
  const enforced=rawDomains.length>0||rawEmails.length>0;
+ const configInvalid=invalidEntries.length>0;
  return {
   enforced,
+  configInvalid,
   domains:[...domains].sort(),
   emails:[...emails].sort(),
   invalidEntries,
@@ -92,6 +96,10 @@ export function isAllowedTeacherEmail(
  }
  if(!allowlist.enforced){
   return {allowed:true,normalizedEmail,reason:'allowlist-not-configured'};
+ }
+ // 181-B: Fail closed globally if any allowlist configuration entry is invalid (including mixed valid + invalid).
+ if(allowlist.configInvalid){
+  return {allowed:false,normalizedEmail,reason:'allowlist-config-invalid'};
  }
  if(allowlist.emails.includes(normalizedEmail)){
   return {allowed:true,normalizedEmail,reason:'email-allowlisted'};
