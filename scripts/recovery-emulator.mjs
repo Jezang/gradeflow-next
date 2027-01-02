@@ -49,7 +49,7 @@ export async function rehearse(raw){
  }finally{await env.cleanup()}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
- try{const file=process.argv[2];if(!file||statSync(file).size>MAX_BYTES)throw Error('Provide a JSON backup no larger than 10 MB');
+ try{const file=process.argv[2];if(!file||statSync(file).size>MAX_BYTES)throw Error('Provide a JSON backup no larger than '+Math.round(MAX_BYTES/(1024*1024))+' MB');
  const result=await rehearse(JSON.parse(readFileSync(file,'utf8')));console.log(JSON.stringify(result));}
  catch{console.error('Recovery rehearsal failed. Check file format, emulator and limits. No production writes attempted.');process.exitCode=1}
 }
