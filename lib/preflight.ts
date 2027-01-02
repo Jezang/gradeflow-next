@@ -31,6 +31,8 @@ export type PreflightWarningCode=
  |'APPROACHING_BACKUP_LIMIT'
  |'OVER_BACKUP_LIMIT';
 
+export type CapacityStatus='OK'|'APPROACHING_LIMIT'|'OVER_LIMIT'|'UNKNOWN';
+
 export type PreflightBlocker={
  code:PreflightBlockerCode;
  courseId:string;
@@ -56,7 +58,7 @@ export type PreflightInput={
  profiles:PreflightProfile[];
  courses:PreflightCourse[];
  rosters:PreflightRosterEntry[];
- totalDocuments?:number;
+ coreDocuments?:number;
  maxCollectionCount?:number;
  largestCollectionPath?:string;
 };
@@ -73,10 +75,11 @@ export type PreflightCounts={
  rosterStudentIdMismatches:number;
  courseTeacherIssues:number;
  courseMasterRefIssues:number;
- totalDocuments:number|null;
+ coreDocuments:number|null;
  maxCollectionCount:number|null;
  legacyBackupLimitPct:number|null;
  backupLimitPct:number|null;
+ capacityStatus:CapacityStatus;
 };
 
 export type PreflightReport={
@@ -86,17 +89,41 @@ export type PreflightReport={
  warnings:PreflightWarning[];
 };
 
+// Strictly aggregate PII-free export: omits studentId, courseId, and individual detail lines.
 export type SanitizedPreflightExport={
  format:'gradeflow-g5-preflight-v1';
  checkedAt:string;
  project:string;
  verdict:PreflightReport['verdict'];
+ scopeNote:'core-documents-only-excludes-teacherRequests-history-legacyArchives';
  counts:PreflightCounts;
+ totalBlockers:number;
+ totalWarnings:number;
  blockerSummary:Record<string,number>;
  warningSummary:Record<string,number>;
- blockers:PreflightBlocker[];
- warnings:PreflightWarning[];
 };
+
+export function evaluateBackupCapacityStatus(input:{
+ documentCount:number|null;
+ maxCollectionCount?:number|null;
+ sizeBytes?:number|null;
+ maxBytes?:number;
+}):CapacityStatus{
+ if(input.documentCount===null&&input.maxCollectionCount==null&&input.sizeBytes==null){
+  return 'UNKNOWN';
+ }
+ const overDocs=input.documentCount!==null&&input.documentCount>MAX_ROWS;
+ const overCol=typeof input.maxCollectionCount==='number'&&input.maxCollectionCount>MAX_COLLECTION_ROWS;
+ const overBytes=typeof input.sizeBytes==='number'&&typeof input.maxBytes==='number'&&input.sizeBytes>input.maxBytes;
+ if(overDocs||overCol||overBytes)return 'OVER_LIMIT';
+
+ const nearDocs=input.documentCount!==null&&input.documentCount>=Math.floor(MAX_ROWS*0.8);
+ const nearCol=typeof input.maxCollectionCount==='number'&&input.maxCollectionCount>=Math.floor(MAX_COLLECTION_ROWS*0.8);
+ const nearBytes=typeof input.sizeBytes==='number'&&typeof input.maxBytes==='number'&&input.sizeBytes>=Math.floor(input.maxBytes*0.8);
+ if(nearDocs||nearCol||nearBytes)return 'APPROACHING_LIMIT';
+
+ return 'OK';
+}
 
 export function evaluateProductionPreflight(input:PreflightInput):PreflightReport{
  const studentMap=new Map(input.students.map(s=>[s.id,s]));
@@ -205,25 +232,26 @@ export function evaluateProductionPreflight(input:PreflightInput):PreflightRepor
   }
  }
 
- const totalDocuments=typeof input.totalDocuments==='number'&&Number.isFinite(input.totalDocuments)?input.totalDocuments:null;
+ const coreDocuments=typeof input.coreDocuments==='number'&&Number.isFinite(input.coreDocuments)?input.coreDocuments:null;
  const maxCollectionCount=typeof input.maxCollectionCount==='number'&&Number.isFinite(input.maxCollectionCount)?input.maxCollectionCount:null;
+ const capacityStatus=evaluateBackupCapacityStatus({documentCount:coreDocuments,maxCollectionCount});
 
- if(totalDocuments!==null){
-  if(totalDocuments>MAX_ROWS){
+ if(coreDocuments!==null){
+  if(coreDocuments>MAX_ROWS){
    warnings.push({
     code:'OVER_BACKUP_LIMIT',
-    detail:`total documents (${totalDocuments}) exceeds full backup limit (${MAX_ROWS}); use Term-scoped backup`,
+    detail:`core documents (${coreDocuments}) already exceed full backup limit (${MAX_ROWS}); use Term-scoped backup`,
    });
-  }else if(totalDocuments>=Math.floor(MAX_ROWS*0.8)){
+  }else if(coreDocuments>=Math.floor(MAX_ROWS*0.8)){
    warnings.push({
     code:'APPROACHING_BACKUP_LIMIT',
-    detail:`total documents (${totalDocuments}) is at or above 80% of full backup limit (${MAX_ROWS})`,
+    detail:`core documents (${coreDocuments}) are at or above 80% of full backup limit (${MAX_ROWS})`,
    });
   }
-  if(totalDocuments>LEGACY_MAX_ROWS){
+  if(coreDocuments>LEGACY_MAX_ROWS){
    warnings.push({
     code:'LEGACY_BACKUP_LIMIT_EXCEEDED',
-    detail:`total documents (${totalDocuments}) exceeds legacy V1 backup cap (${LEGACY_MAX_ROWS}); upgraded paginated/scoped backup is required`,
+    detail:`core documents (${coreDocuments}) exceed legacy V1 backup cap (${LEGACY_MAX_ROWS}); upgraded paginated/scoped backup is required`,
    });
   }
  }
@@ -258,10 +286,11 @@ export function evaluateProductionPreflight(input:PreflightInput):PreflightRepor
    rosterStudentIdMismatches,
    courseTeacherIssues,
    courseMasterRefIssues,
-   totalDocuments,
+   coreDocuments,
    maxCollectionCount,
-   legacyBackupLimitPct:totalDocuments!==null?Math.round((totalDocuments/LEGACY_MAX_ROWS)*100):null,
-   backupLimitPct:totalDocuments!==null?Math.round((totalDocuments/MAX_ROWS)*100):null,
+   legacyBackupLimitPct:coreDocuments!==null?Math.round((coreDocuments/LEGACY_MAX_ROWS)*100):null,
+   backupLimitPct:coreDocuments!==null?Math.round((coreDocuments/MAX_ROWS)*100):null,
+   capacityStatus,
   },
   blockers,
   warnings,
@@ -278,10 +307,11 @@ export function sanitizePreflightReport(report:PreflightReport,meta:{project:str
   checkedAt:meta.checkedAt,
   project:meta.project,
   verdict:report.verdict,
+  scopeNote:'core-documents-only-excludes-teacherRequests-history-legacyArchives',
   counts:{...report.counts},
+  totalBlockers:report.blockers.length,
+  totalWarnings:report.warnings.length,
   blockerSummary,
   warningSummary,
-  blockers:report.blockers.map(b=>({...b})),
-  warnings:report.warnings.map(w=>({...w})),
  };
 }

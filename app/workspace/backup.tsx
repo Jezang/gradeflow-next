@@ -4,7 +4,14 @@ import {collection,query,limit,orderBy,startAfter,documentId,getDocsFromServer,d
 import {firebaseServices} from '../../lib/firebase';
 import {firebaseWebConfig} from '../../lib/firebase-target';
 import {ROOTS,MAX_ROWS,MAX_COLLECTION_ROWS,PAGE_SIZE,MAX_BYTES,inspectBackup,backupRows,backupScope,compareBackup,planMasterRecovery,type BackupRow,type BackupScope} from '../../lib/backup';
-import {evaluateProductionPreflight,sanitizePreflightReport,type PreflightCourse,type PreflightRosterEntry,type PreflightReport} from '../../lib/preflight';
+import {evaluateBackupCapacityStatus,evaluateProductionPreflight,sanitizePreflightReport,type CapacityStatus,type PreflightCourse,type PreflightRosterEntry,type PreflightReport} from '../../lib/preflight';
+
+function capacityLabel(status:CapacityStatus):string{
+ if(status==='OVER_LIMIT')return 'เกินขีดจำกัด (ควรใช้แบบเฉพาะภาคเรียน)';
+ if(status==='APPROACHING_LIMIT')return 'ใกล้เต็ม (≥ 80%)';
+ if(status==='OK')return 'ผ่าน';
+ return 'ไม่ทราบ';
+}
 
 function serialize(v:unknown):unknown{
  if(v instanceof Timestamp)return {$type:'timestamp',seconds:v.seconds,nanoseconds:v.nanoseconds};
@@ -41,6 +48,7 @@ export default function Backup(){
  const [source,setSource]=useState<BackupRow[]|null>(null),[sourceScope,setSourceScope]=useState<BackupScope>({mode:'full'}),[diff,setDiff]=useState<ReturnType<typeof compareBackup>|null>(null);
  const [exportMode,setExportMode]=useState<'full'|'term'>('full'),[selectedTerm,setSelectedTerm]=useState(''),[terms,setTerms]=useState<{id:string;name:string;active:boolean}[]>([]);
  const [preflight,setPreflight]=useState<{report:PreflightReport;checkedAt:string;project:string}|null>(null);
+ const [lastBackupMetrics,setLastBackupMetrics]=useState<{scopeLabel:string;backupDocuments:number;backupSizeBytes:number;capacityStatus:CapacityStatus}|null>(null);
 
  async function loadTerms(){
   if(lock.current)return;
@@ -119,21 +127,21 @@ export default function Backup(){
    for(const [colPath,count] of rootCounts){
     if(count>maxCollectionCount){maxCollectionCount=count;largestCollectionPath=colPath;}
    }
-   let totalDocuments=rootCounts.reduce((sum,[,n])=>sum+n,0);
+   let coreDocuments=rootCounts.reduce((sum,[,n])=>sum+n,0);
    for(const c of courses){
     const base='teachingAssignments/'+c.id;
     const rosterDocs=await readCollectionPaged(base+'/roster');
-    totalDocuments+=rosterDocs.length;
+    coreDocuments+=rosterDocs.length;
     if(rosterDocs.length>maxCollectionCount){maxCollectionCount=rosterDocs.length;largestCollectionPath=base+'/roster';}
     for(const r of rosterDocs){
      rosters.push({courseId:c.id,studentId:r.id,fieldStudentId:r.data.studentId,active:r.data.active===true});
     }
     const workDocs=await readCollectionPaged(base+'/work');
-    totalDocuments+=workDocs.length;
+    coreDocuments+=workDocs.length;
     if(workDocs.length>maxCollectionCount){maxCollectionCount=workDocs.length;largestCollectionPath=base+'/work';}
     for(const w of workDocs){
      const subDocs=await readCollectionPaged(base+'/work/'+w.id+'/submissions');
-     totalDocuments+=subDocs.length;
+     coreDocuments+=subDocs.length;
      if(subDocs.length>maxCollectionCount){maxCollectionCount=subDocs.length;largestCollectionPath=base+'/work/'+w.id+'/submissions';}
     }
    }
@@ -145,7 +153,7 @@ export default function Backup(){
     profiles:profilesDocs.map(d=>({id:d.id,active:d.data.active===true,role:String(d.data.role||'')})),
     courses,
     rosters,
-    totalDocuments,
+    coreDocuments,
     maxCollectionCount,
     largestCollectionPath,
    });
@@ -153,7 +161,7 @@ export default function Backup(){
    const project=firebaseWebConfig().projectId;
    setPreflight({report,checkedAt,project});
    setMessage(report.verdict==='GO_FOR_RULES'
-    ?'G5.1 Preflight: GO — ไม่พบข้อมูลขัดแย้งกับ Rules RFI-04 (ไม่รวมการนับเอกสาร history/legacyArchives)'
+    ?'G5.1 Preflight: GO — ไม่พบข้อมูลขัดแย้งกับ Rules RFI-04 (ตัวเลข Core Documents ยังไม่รวม teacherRequests/history/legacyArchives)'
     :'G5.1 Preflight: BLOCKED — พบ '+report.blockers.length+' รายการที่ต้องแก้ไขก่อนปล่อย Rules RFI-04');
   }catch(e){setMessage(e instanceof Error?e.message:'ตรวจ Preflight ไม่สำเร็จ')}finally{lock.current=false;setBusy(false)}
  }
@@ -193,6 +201,8 @@ export default function Backup(){
    const report=inspectBackup(payload);setResult(report);if(report.issues.length)throw Error('ข้อมูลอ้างอิงไม่ครบ ไม่สร้างไฟล์สำรอง');
    const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'});
    const maxMb=Math.round(MAX_BYTES/(1024*1024));
+   const capacityStatus=evaluateBackupCapacityStatus({documentCount:live.rows.length,maxCollectionCount:live.maxCollectionCount,sizeBytes:blob.size,maxBytes:MAX_BYTES});
+   setLastBackupMetrics({scopeLabel,backupDocuments:live.rows.length,backupSizeBytes:blob.size,capacityStatus});
    if(blob.size>MAX_BYTES)throw Error('ไฟล์เกิน '+maxMb+' MB — กรุณาเลือกสำรองแบบเฉพาะภาคเรียน');
    const suffix=scope.mode==='term'?'-term-'+scope.termId:'';
    const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='gradeflow-backup'+suffix+'-'+start.slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
@@ -218,13 +228,13 @@ export default function Backup(){
    <p>ตรวจความสมบูรณ์ของข้อมูลก่อนปล่อย Firestore Rules (<code>RFI-04</code>): ยืนยันว่า Active Roster ในทุกวิชาที่เปิดใช้งานมีเอกสารกลาง <code>students/&#123;sid&#125;</code> ที่ <code>active == true</code> ครบถ้วน และตรวจความจุเทียบเพดานสำรองข้อมูล (อ่านอย่างเดียว ไม่แก้ไขข้อมูล)</p>
    <div className="filters">
     <button className="primary" disabled={busy} onClick={runPreflight}>รัน G5.1 Preflight (Read-Only)</button>
-    {preflight&&<button type="button" disabled={busy} onClick={downloadPreflight}>ดาวน์โหลดรายงาน Preflight (JSON ไร้ข้อมูลส่วนบุคคล)</button>}
+    {preflight&&<button type="button" disabled={busy} onClick={downloadPreflight}>ดาวน์โหลดสรุปยอด Preflight (JSON เฉพาะยอดรวม ไร้ข้อมูลรายบุคคล)</button>}
    </div>
    {preflight&&<>
     <p><strong>ผลประเมิน:</strong> {preflight.report.verdict==='GO_FOR_RULES'?'GO — พร้อมปล่อย Rules RFI-04':'BLOCKED — ต้องแก้ไขข้อมูลก่อนปล่อย Rules RFI-04'} · โปรเจกต์ <code>{preflight.project}</code></p>
     <p>นักเรียนกลาง {preflight.report.counts.students} (เปิด {preflight.report.counts.activeStudents} / เก็บถาวร {preflight.report.counts.inactiveStudents}) · รายวิชาที่เปิด {preflight.report.counts.activeCourses}/{preflight.report.counts.courses} · Active Roster {preflight.report.counts.activeRosterEntriesInActiveCourses} รายการ</p>
-    <p>ความจุเบื้องต้น (ไม่รวม history/legacy): {preflight.report.counts.totalDocuments??0} / {MAX_ROWS.toLocaleString()} เอกสาร ({preflight.report.counts.backupLimitPct??0}% · เทียบเพดานเดิม 5,000 = {preflight.report.counts.legacyBackupLimitPct??0}%)</p>
-    {preflight.report.blockers.length>0&&<div><strong>รายการที่ต้องแก้ไขก่อนปล่อย Rules ({preflight.report.blockers.length})</strong>{preflight.report.blockers.slice(0,100).map((b,i)=><p key={i}>[{b.code}] {b.courseId}{b.studentId?' · '+b.studentId:''} — {b.detail}</p>)}</div>}
+    <p><strong>Core Documents (ประมาณการจาก Preflight):</strong> {preflight.report.counts.coreDocuments??0} / {MAX_ROWS.toLocaleString()} เอกสาร ({preflight.report.counts.backupLimitPct??0}% · เทียบเพดานเดิม 5,000 = {preflight.report.counts.legacyBackupLimitPct??0}%) · <strong>Capacity Status:</strong> {capacityLabel(preflight.report.counts.capacityStatus)} <small>(ไม่รวม teacherRequests, history และ legacyArchives — ยอด Backup จริงและขนาด JSON จะวัดเมื่อกดดาวน์โหลดสำรองด้านล่าง)</small></p>
+    {preflight.report.blockers.length>0&&<div><strong>รายการที่ต้องแก้ไขก่อนปล่อย Rules — แสดงเฉพาะบนหน้าจอ Admin ({preflight.report.blockers.length})</strong>{preflight.report.blockers.slice(0,100).map((b,i)=><p key={i}>[{b.code}] {b.courseId}{b.studentId?' · '+b.studentId:''} — {b.detail}</p>)}</div>}
     {preflight.report.warnings.length>0&&<div><strong>คำเตือน ({preflight.report.warnings.length})</strong>{preflight.report.warnings.slice(0,50).map((w,i)=><p key={i}>[{w.code}] {w.detail}</p>)}</div>}
    </>}
   </section>
@@ -239,6 +249,7 @@ export default function Backup(){
     </>}
     <button className="primary" disabled={busy||(exportMode==='term'&&!selectedTerm)} onClick={exportData}>ดาวน์โหลด JSON Backup</button>
    </div>
+   {lastBackupMetrics&&<p><strong>Backup Documents ({lastBackupMetrics.scopeLabel}):</strong> {lastBackupMetrics.backupDocuments.toLocaleString()} / {MAX_ROWS.toLocaleString()} เอกสาร · <strong>Backup Size:</strong> {(lastBackupMetrics.backupSizeBytes/(1024*1024)).toFixed(2)} / {Math.round(MAX_BYTES/(1024*1024))} MB · <strong>Capacity Status:</strong> {capacityLabel(lastBackupMetrics.capacityStatus)}</p>}
    <p role="status" aria-live="polite">{message}</p>
   </section>
   <section className="panel">

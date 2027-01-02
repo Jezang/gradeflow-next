@@ -10,6 +10,7 @@ import {
  normalizeBackupScope,
 } from '../lib/backup.ts';
 import {
+ evaluateBackupCapacityStatus,
  evaluateProductionPreflight,
  sanitizePreflightReport,
 } from '../lib/preflight.ts';
@@ -33,7 +34,7 @@ function baseInput(){
    {courseId:'T1__M1_1__MATH__2569_2',studentId:'S002',fieldStudentId:'S002',active:true},
    {courseId:'T1__M1_1__MATH__2569_2',studentId:'S003',fieldStudentId:'S003',active:false},
   ],
-  totalDocuments:1200,
+  coreDocuments:1200,
   maxCollectionCount:300,
   largestCollectionPath:'students',
  };
@@ -47,6 +48,8 @@ test('G5.1 preflight returns GO_FOR_RULES when all active roster entries have ac
  assert.equal(report.counts.activeRosterEntriesInActiveCourses,2);
  assert.equal(report.counts.missingGlobalStudents,0);
  assert.equal(report.counts.inactiveGlobalStudents,0);
+ assert.equal(report.counts.coreDocuments,1200);
+ assert.equal(report.counts.capacityStatus,'OK');
  assert.equal(report.counts.legacyBackupLimitPct,24);
  assert.equal(report.counts.backupLimitPct,5);
 });
@@ -79,7 +82,7 @@ test('G5.1 preflight blocks when active course has inactive teacher or missing m
  assert.equal(report.counts.courseMasterRefIssues,1);
 });
 
-test('G5.1 preflight warns (not blocks) for inactive courses and backup capacity thresholds',()=>{
+test('G5.1 preflight warns (not blocks) for inactive courses and separates Core Documents / Capacity Status',()=>{
  const input=baseInput();
  input.courses.push({
   id:'T1__M1_1__MATH__2569_1',
@@ -95,26 +98,44 @@ test('G5.1 preflight warns (not blocks) for inactive courses and backup capacity
   fieldStudentId:'S003',
   active:true,
  });
- input.totalDocuments=6500;
+ input.coreDocuments=6500;
  input.maxCollectionCount=MAX_COLLECTION_ROWS+1;
  const report=evaluateProductionPreflight(input);
  assert.equal(report.verdict,'GO_FOR_RULES');
+ assert.equal(report.counts.capacityStatus,'OVER_LIMIT');
  const wCodes=report.warnings.map(w=>w.code);
  assert.ok(wCodes.includes('INACTIVE_COURSE_WITH_ACTIVE_ROSTER_ISSUE'));
  assert.ok(wCodes.includes('LEGACY_BACKUP_LIMIT_EXCEEDED'));
  assert.ok(wCodes.includes('OVER_BACKUP_LIMIT'));
  assert.equal(report.counts.legacyBackupLimitPct,Math.round((6500/LEGACY_MAX_ROWS)*100));
+
+ assert.equal(evaluateBackupCapacityStatus({documentCount:20000,sizeBytes:10*1024*1024,maxBytes:MAX_BYTES}),'APPROACHING_LIMIT');
+ assert.equal(evaluateBackupCapacityStatus({documentCount:1000,sizeBytes:MAX_BYTES+1,maxBytes:MAX_BYTES}),'OVER_LIMIT');
+ assert.equal(evaluateBackupCapacityStatus({documentCount:1000,sizeBytes:2*1024*1024,maxBytes:MAX_BYTES}),'OK');
 });
 
-test('sanitizePreflightReport produces PII-free export summary',()=>{
+test('180-A: sanitizePreflightReport exports aggregate counts only (omits studentId, courseId, and detail lines)',()=>{
  const input=baseInput();
- input.rosters.push({courseId:'T1__M1_1__MATH__2569_2',studentId:'S003',fieldStudentId:'S003',active:true});
+ input.rosters.push(
+  {courseId:'T1__M1_1__MATH__2569_2',studentId:'S003',fieldStudentId:'S003',active:true},
+  {courseId:'T1__M1_1__MATH__2569_2',studentId:'SECRET_STUDENT_77',fieldStudentId:'SECRET_STUDENT_77',active:true},
+ );
  const report=evaluateProductionPreflight(input);
  const exported=sanitizePreflightReport(report,{project:'radeflow-next-staging',checkedAt:'2027-01-02T00:00:00.000Z'});
+ const serialized=JSON.stringify(exported);
+
  assert.equal(exported.format,'gradeflow-g5-preflight-v1');
  assert.equal(exported.verdict,'BLOCKED_FIX_DATA_FIRST');
+ assert.equal(exported.scopeNote,'core-documents-only-excludes-teacherRequests-history-legacyArchives');
+ assert.equal(exported.totalBlockers,2);
  assert.equal(exported.blockerSummary.INACTIVE_GLOBAL_STUDENT,1);
- assert.equal(JSON.stringify(exported).includes('@'),false);
+ assert.equal(exported.blockerSummary.MISSING_GLOBAL_STUDENT,1);
+ // Must NOT contain per-student or per-course identifiers or raw detail arrays
+ assert.equal(Object.hasOwn(exported,'blockers'),false);
+ assert.equal(Object.hasOwn(exported,'warnings'),false);
+ assert.equal(serialized.includes('SECRET_STUDENT_77'),false);
+ assert.equal(serialized.includes('S003'),false);
+ assert.equal(serialized.includes('T1__M1_1__MATH__2569_2'),false);
 });
 
 test('upgraded V1 backup capacity supports 25,000 rows, 25 MB, and Term-scoped validation',()=>{
