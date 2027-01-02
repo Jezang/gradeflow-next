@@ -148,8 +148,15 @@ test('atomic synthetic recovery preserves scores and timestamps, refuses conflic
         }).firestore();
         const first = client(uidA);
         const second = client(uidB);
-        assert.equal((await getDoc(doc(first,viewWork(uidA)))).data().score,0);
-        assert.equal((await getDoc(doc(second,viewWork(uidB)))).data().score,17);
+        // Sakura Core serves published scores only through the verified school Google API.
+        // The trusted recovery assertions above still verify restored scores (0 and 17).
+        // Even an old authenticated student session must not read its own projection directly.
+        await assertFails(getDoc(doc(first,viewWork(uidA))));
+        await assertFails(getDoc(doc(second,viewWork(uidB))));
+        await assertFails(getDoc(doc(first,view(uidA))));
+        await assertFails(getDoc(doc(second,view(uidB))));
+        const anonymous = env.unauthenticatedContext().firestore();
+        await assertFails(getDoc(doc(anonymous,viewWork(uidA))));
         await assertFails(getDoc(doc(first,viewWork(uidB))));
         await assertFails(getDoc(doc(second,view(uidA))));
         await assertFails(getDoc(doc(first,submission(a))));

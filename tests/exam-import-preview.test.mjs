@@ -1,0 +1,8 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {parseExamCsv,previewExam} from '../lib/exam-import-preview.ts';
+const roster=[{id:'00001',score:null,submitted:false},{id:'00002',score:15,submitted:true},{id:'00003',score:null,submitted:false},{id:'00004',score:null,submitted:false}];
+const base={idCol:0,scoreCol:1,rawMax:40,targetMax:20,decimals:2,roster};
+test('manual columns preserve leading zeros, zero scores, conflicts, absent and outside rows',()=>{const f=parseExamCsv('\uFEFF"ID","Score"\r\n00001,0\r\n00002,32\r\n00003,\r\n99999,40');const p=previewExam({...base,rows:f.rows});assert.deepEqual(p.results.map(r=>[r.state,r.proposed]),[['proposed',0],['conflict',16],['missing',null],['missing',null]]);assert.equal(p.outside,1)});
+test('duplicates never select best or last score; invalid values do not convert',()=>{const p=previewExam({...base,rows:[['00001','10'],['00001','20'],['00002','41'],['00003','=5'],['00004','30']]});assert.deepEqual(p.results.map(r=>r.state),['duplicate','invalid','invalid','proposed']);assert.equal(p.results[3].proposed,15)});
+test('reject malformed CSV and scope',()=>{for(const f of ['A,A\n1,2','A,B\n1','A,B\n"1,2'])assert.throws(()=>parseExamCsv(f));assert.throws(()=>previewExam({...base,rows:[],rawMax:0}));assert.throws(()=>previewExam({...base,rows:[],roster:[...roster,roster[0]]}));});
+test('same existing score and explicit rounding',()=>{const p=previewExam({...base,rawMax:3,targetMax:20,rows:[['00001','1']],roster:[roster[0]]});assert.equal(p.results[0].proposed,6.67);assert.equal(previewExam({...base,rows:[['00002','30']]}).results[1].state,'same')});
